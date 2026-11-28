@@ -78,14 +78,28 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
 
   // ── Tomorrow onward, and not a day before it ──────────────────────────
   await step('it asks about tomorrow onward, never the days already worked', async () => {
-    const c = await calls();
-    const a = c.get_my_roster_buddies;
-    if (!a) throw new Error('the Week screen never asked who else is on');
-    const tomorrow = (() => {
-      const d = new Date(dates.today + 'T12:00:00Z');
-      d.setUTCDate(d.getUTCDate() + 1);
+    const plus = (iso, n) => {
+      const d = new Date(iso + 'T12:00:00Z');
+      d.setUTCDate(d.getUTCDate() + n);
       return d.toISOString().slice(0, 10);
-    })();
+    };
+    const tomorrow = plus(dates.today, 1);
+    const lastDayOfWeek = plus(dates.thisMon, 6);
+    const a = (await calls()).get_my_roster_buddies;
+
+    // ON THE LAST DAY OF THE WEEK there is no tomorrow inside the week
+    // on screen, so asking nothing is the rule being obeyed, not broken.
+    // Asserted that way round rather than skipped: this step failed for
+    // one day in seven -- in Kuala Lumpur, from midnight on Sunday --
+    // and a test that is wrong about the code once a week is a test
+    // somebody eventually deletes.
+    if (dates.today >= lastDayOfWeek) {
+      if (a && a.p_from <= dates.today)
+        throw new Error('nothing in this week is still ahead, and it asked about '
+          + a.p_from + ' anyway');
+      return;
+    }
+    if (!a) throw new Error('the Week screen never asked who else is on');
     if (a.p_from < tomorrow)
       throw new Error('asked from ' + a.p_from + ', which is ' + dates.today + ' or earlier');
   });
@@ -408,6 +422,55 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (!/Stage A/.test(pills[0])) throw new Error('rung 1 is not Stage A: ' + pills[0]);
     if (pills[1] !== 'B') throw new Error('rung 2 pill is not B: ' + JSON.stringify(pills[1]));
     if (pills[2] !== '1') throw new Error('rung 3 pill is not 1: ' + JSON.stringify(pills[2]));
+  });
+
+  // Eight rungs in one grey is a ladder a coach has to read to tell
+  // apart. The colours are what distinguishes them on the printed
+  // passport, and the pill is where that belongs on the screen.
+  await step('a stage pill is filled with that stage\u2019s own colour', async () => {
+    const pills = await page.locator('#gradePad .gms').evaluateAll(els => els.map(e => {
+      const p = e.querySelector('.gms-lvl');
+      return { c: e.style.getPropertyValue('--c').trim(),
+               ink: e.style.getPropertyValue('--ct').trim(),
+               bg: getComputedStyle(p).backgroundColor,
+               fg: getComputedStyle(p).color };
+    }));
+    // Tortoise is #159C8B in the ladder the mock serves.
+    if (pills[1].c !== '#159C8B')
+      throw new Error('the stage colour is not on the row: ' + JSON.stringify(pills[1].c));
+    if (pills[1].bg !== 'rgb(21, 156, 139)')
+      throw new Error('the pill is not filled with it: ' + pills[1].bg);
+    // Crab carries no colour of its own, so the syllabus colour stands
+    // in -- #0A435E -- rather than the pill dropping back to grey.
+    if (pills[2].bg !== 'rgb(10, 67, 94)')
+      throw new Error('a stage with no colour of its own did not fall back to the '
+        + 'syllabus colour: ' + pills[2].bg);
+    if (pills[0].bg === pills[1].bg)
+      throw new Error('two stages drew the same colour, which is the thing this fixes');
+  });
+
+  // The ink is chosen from the colour, not fixed. #159C8B takes black at
+  // 6.2:1 and would have been 3.4:1 in white -- below AA -- and the
+  // desktop panel wrote white whatever the colour was.
+  await step('the letter on the pill is readable on whatever colour that is', async () => {
+    const got = await page.locator('#gradePad .gms').evaluateAll(els => els.map(e => ({
+      c: e.style.getPropertyValue('--c').trim(),
+      ink: e.style.getPropertyValue('--ct').trim(),
+      fg: getComputedStyle(e.querySelector('.gms-lvl')).color
+    })));
+    const want = { '#F0713C': '#0F172A', '#159C8B': '#0F172A', '#0A435E': '#FFFFFF' };
+    got.forEach(p => {
+      if (want[p.c] === undefined)
+        throw new Error('a stage colour the test does not know about: ' + JSON.stringify(p.c));
+      if (p.ink !== want[p.c])
+        throw new Error(p.c + ' asked for ' + JSON.stringify(p.ink)
+          + ' when the readable choice is ' + want[p.c]);
+    });
+    if (got[2].fg !== 'rgb(255, 255, 255)')
+      throw new Error('the darkest stage did not end up with white text: ' + got[2].fg);
+    if (got[1].fg === 'rgb(255, 255, 255)')
+      throw new Error('a mid-tone stage still drew white text, which is the '
+        + 'unreadable case: ' + got[1].fg);
   });
 
   // A broken-image glyph with "Stage" beside it is what a missing icons

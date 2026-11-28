@@ -7547,6 +7547,25 @@ function ProgrammeTermsPanel({ lessonTypeId, months }){
 // the level itself -- the panel reads the answer back rather than working
 // it out, so the screen and the database cannot disagree about whether
 // that tick just earned something.
+// Black or white, whichever can be read on that colour.
+//
+// A stage colour is chosen to look like the badge a child is given.
+// Starfish is a deep orange and white sits on it well; a syllabus typed
+// in tomorrow may carry a pale yellow, where white is invisible -- and
+// this panel used to write color:'#fff' whatever the colour was. The
+// WCAG relative luminance, with the crossover at 0.179, answers it by
+// measurement instead of by eye. The coaches' pad does the same, so the
+// same stage is the same colour on both screens.
+function inkOn(c){
+  if (!/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(c || '')) return null;
+  let h = c.slice(1);
+  if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  const lin = v => { v = parseInt(v,16)/255;
+    return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
+  const L = 0.2126*lin(h.slice(0,2)) + 0.7152*lin(h.slice(2,4)) + 0.0722*lin(h.slice(4,6));
+  return L > 0.179 ? '#0F172A' : '#FFFFFF';
+}
+
 function StudentGradingPanel({ studentId, studentName, sessionId, onClose, historyOnly }){
   const [g, setG] = useState(null);
   const [err, setErr] = useState('');
@@ -7655,7 +7674,7 @@ function StudentGradingPanel({ studentId, studentName, sessionId, onClose, histo
       return <div key={m.id} className={`grade-ms${m.activated?' is-on':''}`}>
         <button type="button" className="grade-ms-head"
                 onClick={()=>setOpen(o => ({...o, [m.id]: !o[m.id]}))}>
-          <span className="grade-ms-lvl" style={m.colour?{background:m.colour,color:'#fff',borderColor:m.colour}:null}>
+          <span className="grade-ms-lvl" style={m.colour?{background:m.colour,color:inkOn(m.colour)||'#fff',borderColor:m.colour}:null}>
             {m.label || m.level_no}</span>
           <span className="grade-ms-nm">{m.name}
             {m.formal_name ? <small>{m.formal_name}</small> : null}</span>

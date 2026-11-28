@@ -1116,6 +1116,54 @@ const FILES = [
                'public.my_roster_grading(date,date)', 'execute')`) === 't')
         throw new Error('anon can read the roster, and the anon key is in every page');
     } },
+  { file: 'supabase_syllabus_icons_check.sql',
+    probe: () => {
+      // Read-only: it creates nothing. What is worth checking is that
+      // its verdicts are right, because the whole point of the file is
+      // to tell Anthony which roundel will not load and why.
+      //
+      // The file itself is run, not a re-typed copy of its query. An
+      // earlier test in this suite asserted on a copy of a CASE block
+      // and passed while the file said something else.
+      const sql = fs.readFileSync(path.join(ROOT, 'supabase_syllabus_icons_check.sql'), 'utf8');
+      const ms = q(`select id from grading_milestones order by level_no limit 3`).split('\n');
+      if (ms.length < 3) throw new Error('the fixture has fewer than three stages to mark up');
+      // Put back exactly what was there. Three stages in the Swim
+      // Passport carry real artwork and later steps read it; a probe
+      // that tidies up by setting null is a probe that breaks the
+      // steps after it for reasons that look nothing like its own.
+      const was = ms.map(id => [id,
+        q(`select coalesce(icon_path, '') from grading_milestones where id='${id}'`)]);
+      try {
+        q(`update grading_milestones set icon_path='/badges/ss-a-water-discovery.png' where id='${ms[0]}';
+           update grading_milestones set icon_path='ss-a-water-discovery.png'          where id='${ms[1]}';
+           update grading_milestones set icon_path='/badges/not-a-real-file.png'       where id='${ms[2]}'`);
+        const out = q(sql);
+        const line = (needle) => out.split('\n').filter(l => l.indexOf(needle) >= 0)[0] || '';
+        const good = line('/badges/ss-a-water-discovery.png');
+        const bucket = line('|ss-a-water-discovery.png|');
+        const missing = line('not-a-real-file.png');
+        if (!/fine — a file the website ships/.test(good))
+          throw new Error('a path that IS shipped was not called fine: ' + good);
+        // THE ONE THAT MATTERS. The same filename without the leading
+        // slash is looked for in the Storage bucket instead, and loads
+        // for nobody. One character, invisible in the admin screen.
+        if (!/grading-icons/.test(bucket) || !/leading \/badges\//.test(bucket))
+          throw new Error('a bare filename was not called out as a bucket key: ' + bucket);
+        if (!/NOT IN \/badges\//.test(missing))
+          throw new Error('a /badges/ path that is not in /badges/ was not flagged: ' + missing);
+        // And a stage with no artwork is not reported as a fault: most
+        // of them have none, and a check that cries wolf gets ignored.
+        q(`update grading_milestones set icon_path = null where id='${ms[0]}'`);
+        const none = q(sql).split('\n').filter(l => l.indexOf('|—|') >= 0)[0] || '';
+        if (!/fine — no artwork/.test(none))
+          throw new Error('a stage with no roundel was reported as a problem: ' + none);
+      } finally {
+        q(was.map(([id, v]) => `update grading_milestones set icon_path = `
+            + (v ? `'${v.replace(/'/g, "''")}'` : 'null')
+            + ` where id='${id}'`).join(';\n'));
+      }
+    } },
   { file: 'supabase_view_security_invoker.sql',
     probe: () => {
       // THE BELIEF THAT WAS WRONG, written down in the migration as a

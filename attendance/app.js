@@ -1486,6 +1486,30 @@
   // Checked where it is written into an attribute, not only where it
   // was stored.
   function hex(c) { return (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/).test(c || '') ? c : ''; }
+
+  // Black or white, whichever can be read on that colour.
+  //
+  // A stage colour is chosen to look like the badge a child is given --
+  // Starfish is a deep orange, but a syllabus typed in tomorrow may
+  // carry a pale yellow, and one hard-coded text colour makes one of
+  // the two unreadable. This is the WCAG relative luminance, and 0.179
+  // is where the contrast against black overtakes the contrast against
+  // white, so the answer is the better of the two by measurement rather
+  // than by eye.
+  function inkOn(c) {
+    var h = hex(c);
+    if (!h) return '';
+    h = h.slice(1);
+    if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1)
+                          + h.charAt(2) + h.charAt(2);
+    function lin(v) {
+      v = parseInt(v, 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+    var L = 0.2126 * lin(h.slice(0, 2)) + 0.7152 * lin(h.slice(2, 4))
+          + 0.0722 * lin(h.slice(4, 6));
+    return L > 0.179 ? '#0F172A' : '#FFFFFF';
+  }
   function webUrl(u) { return (/^https?:\/\//i).test(u || '') ? u : ''; }
 
   // What a rung is called. level_no orders the ladder; label is what the
@@ -1551,10 +1575,16 @@
       var done = Number(m.done) || 0, total = Number(m.total) || 0;
       var pct = total ? Math.round(done * 100 / total) : 0;
       var c = hex(m.colour) || hex(g.program.colour);
+      // --ct beside --c: the pill is filled with the stage's colour, so
+      // the letter on it has to be chosen from that colour rather than
+      // fixed. Both are set on .gms, which is where the bar reads --c
+      // from too -- three inline colours drift apart the first time one
+      // of them is edited.
+      var ink = inkOn(c);
       var open = (m.level_no === gradeOpenLvl);
       out += '<div class="gms' + (m.activated ? ' is-on' : '')
         + (open ? ' is-open' : '') + '"'
-        + (c ? ' style="--c:' + c + '"' : '') + '>'
+        + (c ? ' style="--c:' + c + (ink ? ';--ct:' + ink : '') + '"' : '') + '>'
         // A button, not a div: a coach taps this with a wet thumb, and
         // the keyboard and the screen reader get it for free.
         + '<button type="button" class="gms-head" data-lvl="' + esc(String(m.level_no)) + '"'

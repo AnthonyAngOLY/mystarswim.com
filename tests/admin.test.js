@@ -1268,6 +1268,23 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'which is how somebody cancels out of a class and thinks the grading went too');
   });
 
+  // Both stage colours in the fixture are mid-tone teals. The panel used
+  // to write color:'#fff' whatever the colour was, which on #2CBDBE is
+  // 2.3:1 -- well under AA, and on a 11px letter it is a smudge.
+  await step('the stage letter is readable on the stage colour', async () => {
+    const pills = await page.locator('#gp-host .grade-ms-lvl').evaluateAll(els =>
+      els.map(e => ({ bg: getComputedStyle(e).backgroundColor,
+                      fg: getComputedStyle(e).color, t: e.textContent.trim() })));
+    if (pills.length !== 2) throw new Error('expected 2 stage pills, found ' + pills.length);
+    if (pills[0].bg !== 'rgb(44, 189, 190)')
+      throw new Error('the pill is not filled with the stage colour: ' + pills[0].bg);
+    pills.forEach(p => {
+      if (p.fg === 'rgb(255, 255, 255)')
+        throw new Error('the letter ' + p.t + ' is white on ' + p.bg
+          + ', which is 2.3:1 — the colour has to choose the ink');
+    });
+  });
+
   await step('and a tick reaches the database, not just the screen', async () => {
     await page.locator('#gp-host .grade-ms-head').first().click();
     await page.waitForTimeout(400);
