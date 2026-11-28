@@ -249,6 +249,107 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (n !== 3) throw new Error('expected all 3 levels, drew ' + n);
   });
 
+  // It used to be appended to the class card, so it landed below every
+  // name in the class: a coach tapping the second of five swimmers had
+  // to scroll past the other four to find the pad they had just opened.
+  await step('the pad opens directly under the name it belongs to', async () => {
+    const where = await page.evaluate(() => {
+      const pad = document.getElementById('gradePad');
+      const prev = pad && pad.previousElementSibling;
+      return {
+        prevIsRow: !!(prev && prev.classList.contains('stu')),
+        prevName: prev ? (prev.querySelector('.stu-nm') || {}).textContent : null,
+        // Anything still between the pad and the end of the card means
+        // the names below it were NOT pushed down.
+        rowsAfter: pad ? pad.parentNode.querySelectorAll('.stu').length : 0
+      };
+    });
+    if (!where.prevIsRow)
+      throw new Error('the pad is not a sibling of the swimmer row — it is back '
+        + 'at the bottom of the card');
+    if (!/Mira Kwan/.test(where.prevName || ''))
+      throw new Error('it opened under the wrong name: ' + JSON.stringify(where.prevName));
+    if (where.rowsAfter < 2)
+      throw new Error('the pad is not inside the list of names at all');
+  });
+
+  await step('the row it belongs to is marked while it is open', async () => {
+    const n = await page.locator('#clsBody .stu.is-open').count();
+    if (n !== 1) throw new Error('expected exactly one marked row, found ' + n);
+  });
+
+  // Eight stages of nine tasks is seventy-two rows. Folded, a stage is
+  // its name and its bar.
+  await step('one stage is unfolded, the rest are folded', async () => {
+    const open = await page.locator('#gradePad .gms.is-open').count();
+    if (open !== 1) throw new Error('expected 1 unfolded stage, found ' + open);
+    const lists = await page.locator('#gradePad .gtasks').count();
+    if (lists !== 1) throw new Error('task lists drawn for ' + lists + ' stages');
+    // And it is the stage the swimmer is working on, not simply the first.
+    if (!(await page.locator('#gradePad .gms').first()
+            .evaluate(el => el.classList.contains('is-open'))))
+      throw new Error('it did not open on the lowest unfinished stage');
+  });
+
+  await step('unfolding another stage folds the one that was open', async () => {
+    await page.locator('#gradePad .gms').nth(1).locator('.gms-head').click();
+    await page.waitForTimeout(250);
+    if (await page.locator('#gradePad .gms.is-open').count() !== 1)
+      throw new Error('two stages are open at once, which is the whole problem');
+    if (!(await page.locator('#gradePad .gms').nth(1)
+            .evaluate(el => el.classList.contains('is-open'))))
+      throw new Error('the stage that was tapped did not open');
+    // Back to where the other steps expect it.
+    await page.locator('#gradePad .gms').first().locator('.gms-head').click();
+    await page.waitForTimeout(250);
+  });
+
+  // However many stages are unfolded, the pad cannot push the rest of
+  // the class off the screen: past its height it scrolls inside itself.
+  await step('the pad is bounded, so the names below stay reachable', async () => {
+    const box = await page.locator('#gradePad').evaluate(el => ({
+      h: el.getBoundingClientRect().height, vh: window.innerHeight,
+      scrolls: getComputedStyle(el).overflowY
+    }));
+    if (box.h > box.vh * 0.72)
+      throw new Error('the pad is ' + Math.round(box.h) + 'px of a ' + box.vh
+        + 'px screen');
+    if (!/auto|scroll/.test(box.scrolls))
+      throw new Error('nothing bounds it: overflow-y is ' + box.scrolls);
+  });
+
+  await step('tapping the name opens the same pad, and again closes it', async () => {
+    await page.locator('#gradePad #gradeClose').click();
+    await page.waitForTimeout(200);
+    if (await page.locator('#gradePad').count())
+      throw new Error('Close left it open');
+    await page.locator('#clsBody .stu-nm').first().click();
+    await page.waitForTimeout(700);
+    if (!(await page.locator('#gradePad .gms').count()))
+      throw new Error('tapping the name did nothing — the badge is a small target '
+        + 'on a wet phone and the name is what a coach is looking at');
+    await page.locator('#clsBody .stu-nm').first().click();
+    await page.waitForTimeout(250);
+    if (await page.locator('#gradePad').count())
+      throw new Error('tapping the name again did not close it');
+    if (await page.locator('#clsBody .stu.is-open').count())
+      throw new Error('the row is still marked as open');
+    // Re-open for the steps that follow.
+    await page.locator('#clsBody .lvlbtn').first().click();
+    await page.waitForTimeout(700);
+  });
+
+  await step('a row with no syllabus is not made to look tappable', async () => {
+    const rows = await page.locator('#clsBody .stu').evaluateAll(els => els.map(e => ({
+      nm: (e.querySelector('.stu-nm') || {}).textContent || '',
+      tappable: e.hasAttribute('data-grow')
+    })));
+    const ungraded = rows.filter(r => /Ungraded Child/.test(r.nm))[0];
+    if (!ungraded) throw new Error('the ungraded swimmer is not on the list');
+    if (ungraded.tappable)
+      throw new Error('a row that would open an empty pad invites the tap anyway');
+  });
+
   // A coach hands the certificate over at the poolside. If the sentence
   // about what a level here is NOT lives only in a SQL comment, the
   // person saying it out loud has never read it.
@@ -309,6 +410,27 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (pills[2] !== '1') throw new Error('rung 3 pill is not 1: ' + JSON.stringify(pills[2]));
   });
 
+  // A broken-image glyph with "Stage" beside it is what a missing icons
+  // bucket looked like on a coach's phone, and it read as a bug in the
+  // syllabus rather than a file that would not load.
+  await step('a roundel that will not load falls back to its pill', async () => {
+    const lvl = page.locator('#gradePad .gms').first().locator('.gms-lvl');
+    await lvl.locator('img').dispatchEvent('error');
+    await page.waitForTimeout(120);
+    const after = await lvl.evaluate(el => ({
+      cls: el.className, txt: el.textContent.trim(),
+      imgs: el.querySelectorAll('img').length, title: el.getAttribute('title')
+    }));
+    if (after.imgs) throw new Error('the broken image is still in the page');
+    if (/has-img/.test(after.cls))
+      throw new Error('it still styles itself as a roundel: ' + after.cls);
+    if (after.txt !== 'A')
+      throw new Error('the fallback pill does not say which stage: ' + JSON.stringify(after.txt));
+    if (after.title)
+      throw new Error('the title is now a second copy of the text, read out twice '
+        + 'by a screen reader: ' + JSON.stringify(after.title));
+  });
+
   await step('each level has a bar that is its own tasks done over total', async () => {
     const t = await page.locator('#gradePad').innerText();
     if (!/0\/2/.test(t)) throw new Error('Guppy does not read 0/2: ' + JSON.stringify(t));
@@ -355,12 +477,22 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
   });
 
   await step('a level with no certificate offers no button', async () => {
-    // Guppy was completed above and carries no certificate.
+    // Guppy was completed above and carries no certificate. It is the
+    // unfolded stage at this point, so the absence means something.
+    if (!(await page.locator('#gradePad .gms').first()
+            .evaluate(el => el.classList.contains('is-open'))))
+      throw new Error('Guppy is folded, so an absent button proves nothing');
     const n = await page.locator('#gradePad .gms').first().locator('.gcert:not(.gaward)').count();
     if (n) throw new Error('it offers a certificate on a level that has none');
   });
 
   await step('an unearned certificate level offers no button either', async () => {
+    // Unfolded first: a folded stage draws no buttons at all, so
+    // checking a folded one proves nothing about the rule.
+    await page.locator('#gradePad .gms').nth(1).locator('.gms-head').click();
+    await page.waitForTimeout(250);
+    if (!(await page.locator('#gradePad .gms').nth(1).locator('.gtask').count()))
+      throw new Error('the stage did not unfold, so this proves nothing');
     const n = await page.locator('#gradePad .gms').nth(1).locator('.gcert:not(.gaward)').count();
     if (n) throw new Error('it offers a certificate before the level is earned');
   });

@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 27;
+  var BUILD = 28;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -1308,7 +1308,14 @@
           + (g.level_no ? esc(stageTag(g.label, g.level_no)) : '—')
           + '<small>/' + esc(String(g.levels_total || '?')) + '</small></button>'
         : '';
-      return '<div class="stu">'
+      // The whole row opens the syllabus, not only the badge. A coach
+      // with a child in front of them taps the name, which is the thing
+      // they are looking at; a 40px pill is a small target on a wet
+      // phone. Only when there IS a syllabus -- a row that does nothing
+      // when tapped is worse than one that never offered.
+      return '<div class="stu' + (g ? ' stu-syl' : '') + '"'
+        + (g ? ' data-grow="' + esc(r.student_id) + '"'
+             + ' data-nm="' + esc(r.student_name || '') + '"' : '') + '>'
         + '<div class="stu-nm">' + esc(r.student_name || '—')
         +   (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</div>'
         + badge
@@ -1388,24 +1395,49 @@
   // wait or lie.
   var gradeOpenFor = null;
   var gradeSylOpen = false;
+  // Which stage inside the pad is unfolded. Eight stages of nine tasks
+  // is seventy-two rows, and a pad that opened all of them pushed the
+  // rest of the class off the screen. One at a time; null means "the
+  // one they are on", worked out when the ladder arrives.
+  var gradeOpenLvl = null;
 
-  function openGradePad(studentId, name, anchorCard) {
+  // ANCHORED TO THE ROW, not to the card. Appended to the card it
+  // landed below every name in the class, so a coach tapping the second
+  // of five swimmers had to scroll past the other four to find the pad
+  // they had just opened, with nothing saying whose it was.
+  function openGradePad(studentId, name, anchorRow) {
     var old = $('gradePad');
     if (old) old.remove();
+    Array.prototype.forEach.call(document.querySelectorAll('.stu.is-open'),
+      function (el) { el.classList.remove('is-open'); });
     if (gradeOpenFor === studentId) { gradeOpenFor = null; return; }
     gradeOpenFor = studentId;
+    gradeOpenLvl = null;
 
     var pad = document.createElement('div');
-    pad.className = 'notepad';
+    pad.className = 'notepad gradepad';
     pad.id = 'gradePad';
-    pad.innerHTML = '<div class="cls-sub" style="margin-bottom:6px">'
+    pad.innerHTML = '<div class="cls-sub gradepad-who">'
       + esc(name) + '\u2019s syllabus. Tick what you have seen today.</div>'
       + '<div id="gradeBody"><p class="cls-sub">Loading\u2026</p></div>'
       + '<button class="btn ghost" id="gradeClose" style="margin-top:7px">Close</button>';
-    if (anchorCard) anchorCard.appendChild(pad);
+    if (anchorRow && anchorRow.parentNode) {
+      anchorRow.classList.add('is-open');
+      // After the row, so the names below are pushed down and the one
+      // being graded stays where the coach's eye already is.
+      anchorRow.parentNode.insertBefore(pad, anchorRow.nextSibling);
+      // Tap the last name in a class and the pad opens below the fold.
+      // Bring the row to the nearest edge of what is on screen rather
+      // than leaving the coach to find what they just opened.
+      try {
+        anchorRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (e) { anchorRow.scrollIntoView(); }
+    }
 
     $('gradeClose').addEventListener('click', function () {
-      gradeOpenFor = null; pad.remove();
+      gradeOpenFor = null;
+      if (anchorRow) anchorRow.classList.remove('is-open');
+      pad.remove();
     });
     loadGradePad(studentId);
   }
@@ -1422,6 +1454,18 @@
         el.innerHTML = '<p class="cls-sub">This swimmer\u2019s lesson type has no '
           + 'syllabus. The office sets that in Settings \u2192 Lesson Types.</p>';
         return;
+      }
+      // Which stage to unfold first: the lowest one not yet finished,
+      // which is where the coach is working. Falling back to the last
+      // means a child who has completed the whole ladder opens on the
+      // top of it rather than on stage A.
+      if (gradeOpenLvl === null) {
+        var ms = g.milestones || [], pickLvl = null;
+        for (var i = 0; i < ms.length; i++) {
+          if ((Number(ms[i].done) || 0) < (Number(ms[i].total) || 0)) { pickLvl = ms[i].level_no; break; }
+        }
+        if (pickLvl === null && ms.length) pickLvl = ms[ms.length - 1].level_no;
+        gradeOpenLvl = pickLvl;
       }
       el.innerHTML = gradePadHtml(g);
       wireGradePad(studentId, g);
@@ -1498,41 +1542,60 @@
       }
     }
 
+    // ONE STAGE UNFOLDED AT A TIME. The Swim Passport is eight stages of
+    // eight to ten tasks; drawn open, the pad was seventy-odd tappable
+    // rows and it pushed the rest of the class clean off the screen. A
+    // collapsed stage is two lines -- its name and its bar -- which is
+    // what a coach reads to decide whether to open it.
     (g.milestones || []).forEach(function (m) {
       var done = Number(m.done) || 0, total = Number(m.total) || 0;
       var pct = total ? Math.round(done * 100 / total) : 0;
       var c = hex(m.colour) || hex(g.program.colour);
-      out += '<div class="gms' + (m.activated ? ' is-on' : '') + '"'
+      var open = (m.level_no === gradeOpenLvl);
+      out += '<div class="gms' + (m.activated ? ' is-on' : '')
+        + (open ? ' is-open' : '') + '"'
         + (c ? ' style="--c:' + c + '"' : '') + '>'
-        + '<div class="gms-head">'
+        // A button, not a div: a coach taps this with a wet thumb, and
+        // the keyboard and the screen reader get it for free.
+        + '<button type="button" class="gms-head" data-lvl="' + esc(String(m.level_no)) + '"'
+        +   ' aria-expanded="' + (open ? 'true' : 'false') + '">'
         +   (m.icon
               ? '<span class="gms-lvl has-img" title="' + esc(stageWord(m.label, m.level_no)) + '">'
+                // alt is the stage, and the fallback below swaps the
+                // whole span for the text pill if the file will not
+                // load. A broken-image glyph reading "Stage" is what a
+                // missing icons bucket looked like on the poolside.
                 + '<img src="' + esc(iconUrl(m.icon)) + '" alt="'
-                + esc(stageWord(m.label, m.level_no)) + '"></span>'
+                + esc(stageTag(m.label, m.level_no)) + '" data-icon="'
+                + esc(stageTag(m.label, m.level_no)) + '"></span>'
               : '<span class="gms-lvl">' + esc(stageTag(m.label, m.level_no)) + '</span>')
         +   '<span class="gms-nm">' + esc(m.name)
         +     (m.formal_name ? '<small>' + esc(m.formal_name) + '</small>' : '')
         +   '</span>'
         +   (m.certificate ? '<span class="gms-cert" title="A certificate can be claimed">\u2605</span>' : '')
         +   '<span class="gms-count">' + done + '/' + total + '</span>'
-        + '</div>'
+        +   '<span class="gms-chev" aria-hidden="true"></span>'
+        + '</button>'
         // The bar is the ratio and nothing else: a level with no tasks
-        // reads as an empty bar rather than a full one.
+        // reads as an empty bar rather than a full one. It stays visible
+        // folded, because it is the whole of what a folded stage says.
         + '<div class="gbar"><i style="width:' + pct + '%"></i></div>'
-        + '<div class="gtasks">'
-        + (m.tasks || []).map(function (t) {
-            return '<button class="gtask' + (t.done ? ' is-done' : '') + '"'
-              + ' data-task="' + esc(t.id) + '" data-on="' + (t.done ? '1' : '0') + '"'
-              + (t.done && t.marked_by ? ' title="' + esc(t.marked_by) + '"' : '')
-              + '><span class="gtick">' + (t.done ? '\u2713' : '') + '</span>'
-              + '<span>' + esc(t.name) + '</span></button>';
-          }).join('')
-        + (total === 0 ? '<p class="cls-sub">No tasks on this level yet.</p>' : '')
-        + '</div>'
+        + (open
+          ? '<div class="gtasks">'
+            + (m.tasks || []).map(function (t) {
+                return '<button class="gtask' + (t.done ? ' is-done' : '') + '"'
+                  + ' data-task="' + esc(t.id) + '" data-on="' + (t.done ? '1' : '0') + '"'
+                  + (t.done && t.marked_by ? ' title="' + esc(t.marked_by) + '"' : '')
+                  + '><span class="gtick">' + (t.done ? '\u2713' : '') + '</span>'
+                  + '<span>' + esc(t.name) + '</span></button>';
+              }).join('')
+            + (total === 0 ? '<p class="cls-sub">No tasks on this level yet.</p>' : '')
+            + '</div>'
+          : '')
         // Handing the certificate over usually happens right here, at the
         // poolside, by whoever is standing in front of the child. A
         // button that only the office had would mean nobody records it.
-        + (m.certificate && m.activated
+        + (open && m.certificate && m.activated
             ? '<button class="gcert' + (m.certificate_claimed_at ? ' is-given' : '') + '"'
               + ' data-cert="' + esc(m.id) + '" data-kind="certificate"'
               + ' data-given="' + (m.certificate_claimed_at ? '1' : '0') + '">'
@@ -1546,7 +1609,7 @@
         // Novice Swimmer, Competent Swimmer. Two separate buttons,
         // because they are two separate pieces of paper and the office
         // needs to know which of them actually reached the family.
-        + (m.award && m.activated
+        + (open && m.award && m.activated
             ? '<button class="gcert gaward' + (m.award_claimed_at ? ' is-given' : '') + '"'
               + ' data-cert="' + esc(m.id) + '" data-kind="award"'
               + ' data-given="' + (m.award_claimed_at ? '1' : '0') + '">'
@@ -1563,6 +1626,36 @@
   }
 
   function wireGradePad(studentId, g) {
+    // Unfold one stage, fold whatever was open. The state outlives the
+    // redraw after every tick, so a coach ticking four things on stage 2
+    // is not thrown back to stage A between taps.
+    Array.prototype.forEach.call($('gradeBody').querySelectorAll('[data-lvl]'), function (b) {
+      b.addEventListener('click', function () {
+        var lvl = Number(b.getAttribute('data-lvl'));
+        gradeOpenLvl = (gradeOpenLvl === lvl) ? -1 : lvl;
+        $('gradeBody').innerHTML = gradePadHtml(g);
+        wireGradePad(studentId, g);
+      });
+    });
+
+    // A stage roundel that will not load. The bucket may not be there,
+    // the key may be wrong, the phone may be offline with that file
+    // uncached -- and the browser's answer to all three is a torn-page
+    // glyph with the alt text beside it, which on a class list read as
+    // the word "Stage" and looked like a bug in the syllabus. Swap it
+    // for the text pill the app uses when there is no icon at all.
+    Array.prototype.forEach.call($('gradeBody').querySelectorAll('img[data-icon]'), function (im) {
+      im.addEventListener('error', function () {
+        var span = im.parentNode;
+        if (!span) return;
+        span.className = 'gms-lvl';
+        // The title went with the roundel: on the pill the stage is the
+        // text, and a title saying the same thing is read out twice.
+        span.removeAttribute('title');
+        span.textContent = im.getAttribute('data-icon') || '';
+      });
+    });
+
     // The syllabus paragraph, folded away by default. The flag
     // outlives this redraw and the one after every tick, so it does
     // not snap shut under a coach who has just opened it.
@@ -1750,7 +1843,18 @@
       b.addEventListener('click', function (e) {
         e.stopPropagation();
         openGradePad(b.getAttribute('data-grade'), b.getAttribute('data-nm'),
-          b.closest('.cls'));
+          b.closest('.stu'));
+      });
+    });
+
+    // And the row itself. Here and Away, the note pencil and the badge
+    // are all buttons, so anything that came from one of those has
+    // already done its own job -- the row only takes what is left,
+    // which is the name.
+    Array.prototype.forEach.call($('clsBody').querySelectorAll('.stu[data-grow]'), function (row) {
+      row.addEventListener('click', function (e) {
+        if (e.target.closest('button, a, input, label')) return;
+        openGradePad(row.getAttribute('data-grow'), row.getAttribute('data-nm'), row);
       });
     });
 
