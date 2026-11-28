@@ -59,7 +59,9 @@ comment on column leave_entitlements.days_taken_before is
 -- for the sake of column order nobody sees. days_used keeps its name and
 -- its position and simply counts both sources now, which is why every
 -- screen reading it stays right without being touched.
-create or replace view v_leave_balances as
+-- security_invoker carried over from supabase_leave_phase1_migration:
+-- create or replace keeps the view's options only if they are restated.
+create or replace view v_leave_balances with (security_invoker = true) as
 with taken as (
   select r.crew_id, r.leave_type_id,
          extract(year from r.start_date)::integer as year,

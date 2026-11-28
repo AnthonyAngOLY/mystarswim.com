@@ -69,53 +69,59 @@ returns table (
   levels_total integer,
   label        text
 )
+-- WHOSE SWIMMERS THESE ARE is decided by get_my_session_roster and
+-- nowhere else. An earlier version of this function compared
+-- session_instructors.instructor_id (a scheduler_instructors id)
+-- against attendance_my_crew_id() (an admin_employees id) -- two id
+-- spaces that are joined by scheduler_instructors.crew_id and are
+-- never equal. It was never true, so every coach got an empty answer,
+-- which means "nobody here is on a syllabus" and reads as normal.
+-- See supabase_grading_roster_identity.sql.
 language plpgsql stable security definer set search_path = public as $$
-declare v_me uuid := attendance_my_crew_id();
 begin
-  if v_me is null and not can_write_office() then return; end if;
-  if p_from is null or p_to is null or p_to < p_from or p_to > p_from + 62 then return; end if;
+  -- 31, not the 62 this used to allow. get_my_session_roster refuses
+  -- anything wider than 31 days and returns nothing, so a wider window
+  -- here would come back empty and read as "nobody is on a syllabus".
+  -- One limit, in the place that enforces it.
+  if p_from is null or p_to is null or p_to < p_from or p_to > p_from + 31 then return; end if;
 
   return query
   with mine as (
-    -- The children in water this person is rostered to, over the range.
-    select distinct wss.student_id
-      from weekly_sessions ws
-      join weekly_session_students wss on wss.session_id = ws.id
-     -- THE FIX. The table stores the week and the day, not a date, and
-     -- the old filter asked for a column that is not there. Derived
-     -- exactly as supabase_coach_roster.sql and
-     -- supabase_parent_messages_v2.sql derive it, so there is one way
-     -- of working out a session's date in this project and not three.
-     where (ws.week_start_date + (ws.weekday - 1))::date between p_from and p_to
-       and wss.student_id is not null
-       and (can_write_office() or exists (
-             select 1 from session_instructors si
-              where si.session_id = ws.id and si.instructor_id = v_me))
+    -- One question, one answer. This is the same call the class list is
+    -- drawn from, so the badge set and the swimmer set cannot drift
+    -- apart -- and the three ways of being a coach (crew id, a scheduler
+    -- seat that teaches, the office) are decided once, over there.
+    --
+    -- p_include_others is passed true to match what the attendance app
+    -- sends. It no longer narrows anything on the server; it is in the
+    -- signature because phones in the wild still send it.
+    select distinct r.student_id as sid
+      from get_my_session_roster(p_from, p_to, true) r
+     where r.student_id is not null
   ),
   prog as (
-    select m.student_id, lt.grading_program_id as pid
+    select m.sid, lt.grading_program_id as pid
       from mine m
-      join student_enrollments se on se.student_id = m.student_id
+      join student_enrollments se on se.student_id = m.sid
       join scheduler_lesson_types lt on lt.id = se.lesson_type_id
      where lt.grading_program_id is not null
   ),
   pick as (
-    -- Every column qualified. `student_id` is also one of this
-    -- function's OUT names, so bare it is "ambiguous: a PL/pgSQL
-    -- variable or a table column" -- which installs without a word and
-    -- raises on the first call. Same family of fault as the one above.
-    select distinct on (prog.student_id) prog.student_id, prog.pid
-      from prog order by prog.student_id, prog.pid
+    -- A swimmer enrolled in two lesson types with two syllabuses gets the
+    -- one badge. Which one is arbitrary and stable; two badges on one
+    -- name would be worse than either.
+    select distinct on (prog.sid) prog.sid, prog.pid
+      from prog order by prog.sid, prog.pid
   ),
   top as (
-    select p.student_id, p.pid,
+    select p.sid, p.pid,
            (select max(ms.level_no) from student_milestones sm
               join grading_milestones ms on ms.id = sm.milestone_id
-             where sm.student_id = p.student_id and sm.revoked_at is null
+             where sm.student_id = p.sid and sm.revoked_at is null
                and ms.program_id = p.pid)::integer as lvl
       from pick p
   )
-  select t.student_id,
+  select t.sid,
          g.name::text,
          t.lvl,
          (select count(*) from grading_milestones ms
@@ -149,7 +155,13 @@ select z.k as "#", z.thing, z.detail
                             join pg_namespace n on n.oid = p.pronamespace
                            where n.nspname = 'public'
                              and p.proname = 'my_roster_grading'
-                             and p.prosrc like '%week_start_date%'
+                             -- The function no longer narrows the week
+                             -- itself: it asks get_my_session_roster,
+                             -- which has always derived the date from
+                             -- week_start_date and weekday. Either shape
+                             -- is correct; the old filter is not.
+                             and (p.prosrc like '%get_my_session_roster%'
+                               or p.prosrc like '%week_start_date%')
                              -- The FILTER, not the words. An earlier
                              -- version of this check looked for the
                              -- column name anywhere in the body and
@@ -186,6 +198,11 @@ select z.k as "#", z.thing, z.detail
                and exists (select 1 from session_instructors si
                             where si.session_id = ws.id)) x)
       || ' swimmer(s) in a rostered class this week whose lesson type has a syllabus'
+      || '  — but this counts WITHOUT asking who the coach is, and that is '
+      || 'the half this row cannot see. It read 121 on a database where '
+      || 'every coach still got nothing, because the function was matching '
+      || 'a crew id against a timetable id. Run '
+      || 'supabase_grading_roster_identity.sql and read row 3 there.'
   union all
   select 5, 'next',
          'Nothing to deploy. Have a coach close the app fully and open it '

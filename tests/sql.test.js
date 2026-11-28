@@ -55,6 +55,37 @@ const DB = 'ssbtest';
 // `probe` runs immediately after that file installs, against whatever
 // exists at that point and nothing later. It is what makes this suite
 // able to catch a fault a subsequent file would paper over.
+// ─── Rostering a coach to a class, the way the database joins them ──────
+// session_instructors.instructor_id holds a SCHEDULER_INSTRUCTORS id.
+// scheduler_instructors.crew_id is the only thing tying that row to the
+// attendance system's idea of the same person, which is what
+// attendance_my_crew_id() returns.
+//
+// The probes this replaced wrote the crew id straight into
+// instructor_id -- the shape my_roster_grading was wrongly asking for --
+// and passed, while every coach's class list in Ipoh came up with no
+// badges at all. A fixture that cannot tell the two ids apart cannot
+// catch a function that confuses them, so the fixture now declares the
+// foreign key and these helpers go through it.
+const TEST_INSTRUCTOR = '33333333-3333-3333-3333-333333333333';
+function rosterCoachToClass(sessionId, weekday) {
+  const crew = q(`select crew from _test_state`);
+  q(`insert into scheduler_instructors (id, name, crew_id)
+       values ('${TEST_INSTRUCTOR}', 'Coach Sally', '${crew}')
+       on conflict (id) do update set crew_id = excluded.crew_id;
+     insert into weekly_sessions (id, week_start_date, weekday, start_minute, duration_minutes)
+       values ('${sessionId}', date_trunc('week', current_date)::date, ${weekday}, 600, 50);
+     insert into weekly_session_students (session_id, student_id)
+       values ('${sessionId}', (select id from students limit 1));
+     insert into session_instructors (session_id, instructor_id)
+       values ('${sessionId}', '${TEST_INSTRUCTOR}')`);
+}
+function unrosterCoach(sessionId) {
+  q(`delete from session_instructors where session_id='${sessionId}';
+     delete from weekly_session_students where session_id='${sessionId}';
+     delete from weekly_sessions where id='${sessionId}'`);
+}
+
 const FILES = [
   { file: 'supabase_parent_signin_guard.sql',
     probe: () => {
@@ -155,23 +186,30 @@ const FILES = [
       // not have: the suite was happy, and every coach's class list came
       // up with no badges and no error. So put a real session in the
       // week, roster this coach to it, and insist on a badge back.
-      const crew = q(`select crew from _test_state`);
-      const stu  = q(`select id from students limit 1`);
-      q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute, duration_minutes)
-           values ('11111111-1111-1111-1111-111111111111',
-                   date_trunc('week', current_date)::date, 1, 600, 50);
-         insert into weekly_session_students (session_id, student_id)
-           values ('11111111-1111-1111-1111-111111111111', '${stu}');
-         insert into session_instructors (session_id, instructor_id)
-           values ('11111111-1111-1111-1111-111111111111', '${crew}')`);
+      const SID = '11111111-1111-1111-1111-111111111111';
+      rosterCoachToClass(SID, 1);
       const from = q(`select date_trunc('week', current_date)::date`);
-      const got = q(`select count(*) from my_roster_grading('${from}', '${from}'::date + 6)`);
-      q(`delete from session_instructors;
-         delete from weekly_session_students where session_id='11111111-1111-1111-1111-111111111111';
-         delete from weekly_sessions where id='11111111-1111-1111-1111-111111111111'`);
+      // AS A COACH, not as the office. can_write_office() short-circuits
+      // the whole question of who this is, and with it left on the suite
+      // never once asked the question that was being got wrong: the
+      // office saw badges throughout while every coach saw none.
+      q(`update _test_state set office = false`);
+      let got, outside;
+      try {
+        got = q(`select count(*) from my_roster_grading('${from}', '${from}'::date + 6)`);
+        // A class three weeks out must not bring a badge with it.
+        q(`update weekly_sessions set week_start_date =
+             date_trunc('week', current_date)::date + 21 where id='${SID}'`);
+        outside = q(`select count(*) from my_roster_grading('${from}', '${from}'::date + 6)`);
+      } finally {
+        q(`update _test_state set office = true`);
+        unrosterCoach(SID);
+      }
       if (got !== '1')
         throw new Error('a coach rostered to a class with a graded swimmer in it got '
           + got + ' badges — this is what an empty class list looks like');
+      if (outside !== '0')
+        throw new Error('a class three weeks away was counted as this week: ' + outside);
       // The coach app signs in as `authenticated`, and a drop-and-create
       // drops the grants along with the function.
       if (q(`select has_function_privilege('authenticated',
@@ -919,26 +957,23 @@ const FILES = [
       if (/session_date\s+between/.test(q(`select prosrc from pg_proc
                                            where proname='my_roster_grading'`)))
         throw new Error('the file left the session_date filter in place');
-      const crew = q(`select crew from _test_state`);
-      const stu  = q(`select id from students limit 1`);
-      q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute, duration_minutes)
-           values ('22222222-2222-2222-2222-222222222222',
-                   date_trunc('week', current_date)::date, 3, 600, 50);
-         insert into weekly_session_students (session_id, student_id)
-           values ('22222222-2222-2222-2222-222222222222', '${stu}');
-         insert into session_instructors (session_id, instructor_id)
-           values ('22222222-2222-2222-2222-222222222222', '${crew}')`);
+      const SID = '22222222-2222-2222-2222-222222222222';
+      rosterCoachToClass(SID, 3);
       const from = q(`select date_trunc('week', current_date)::date`);
-      const row = q(`select program_name || '|' || coalesce(level_no::text,'-')
-                       || '|' || levels_total
-                       from my_roster_grading('${from}', '${from}'::date + 6)`);
-      // A class outside the week must not bring a badge with it.
-      q(`update weekly_sessions set week_start_date = date_trunc('week', current_date)::date + 21
-          where id='22222222-2222-2222-2222-222222222222'`);
-      const outside = q(`select count(*) from my_roster_grading('${from}', '${from}'::date + 6)`);
-      q(`delete from session_instructors;
-         delete from weekly_session_students where session_id='22222222-2222-2222-2222-222222222222';
-         delete from weekly_sessions where id='22222222-2222-2222-2222-222222222222'`);
+      q(`update _test_state set office = false`);
+      let row, outside;
+      try {
+        row = q(`select program_name || '|' || coalesce(level_no::text,'-')
+                   || '|' || levels_total
+                   from my_roster_grading('${from}', '${from}'::date + 6)`);
+        // A class outside the week must not bring a badge with it.
+        q(`update weekly_sessions set week_start_date = date_trunc('week', current_date)::date + 21
+            where id='${SID}'`);
+        outside = q(`select count(*) from my_roster_grading('${from}', '${from}'::date + 6)`);
+      } finally {
+        q(`update _test_state set office = true`);
+        unrosterCoach(SID);
+      }
       if (!row || !/\|/.test(row))
         throw new Error('a rostered coach still gets no badge: ' + JSON.stringify(row));
       if (outside !== '0')
@@ -1016,6 +1051,147 @@ const FILES = [
            delete from app_users;
            update _test_state set crew='${crew}', app_user=null`);
       }
+    } },
+  { file: 'supabase_grading_roster_identity.sql',
+    probe: () => {
+      // THE BUG THIS FILE IS FOR. my_roster_grading decided whose
+      // children to badge with
+      //
+      //     si.instructor_id = v_me
+      //
+      // where instructor_id is a scheduler_instructors id and v_me is an
+      // admin_employees id. Two id spaces, joined by
+      // scheduler_instructors.crew_id, compared directly. Never true. So
+      // every coach got an empty answer, which means "nobody here is on
+      // a syllabus" -- a normal thing to be told -- and nothing anywhere
+      // said a word for a week.
+      const src = q(`select prosrc from pg_proc where proname='my_roster_grading'`);
+      if (!/get_my_session_roster/.test(src))
+        throw new Error('it no longer asks the roster who the coach is, so it is '
+          + 'deciding that for itself again — which is the bug');
+      if (/instructor_id\s*=\s*v_me/.test(src))
+        throw new Error('the crew-id-against-timetable-id comparison is back');
+
+      const SID = '44444444-4444-4444-4444-444444444444';
+      rosterCoachToClass(SID, 2);
+      q(`update _test_state set office = false`);
+      let mine, unlinked, rejected = false;
+      try {
+        mine = q(`select count(*) from my_roster_grading(
+                    date_trunc('week', current_date)::date,
+                    date_trunc('week', current_date)::date + 6)`);
+        // Unlink the coach from their crew record and the badges must go
+        // — that link is the whole of the question this function asks.
+        q(`update scheduler_instructors set crew_id = null where id='${TEST_INSTRUCTOR}'`);
+        unlinked = q(`select count(*) from my_roster_grading(
+                        date_trunc('week', current_date)::date,
+                        date_trunc('week', current_date)::date + 6)`);
+        // And the database itself must refuse the shape the old probe
+        // used. If this insert succeeds, the fixture has stopped telling
+        // the two ids apart and the test above proves nothing.
+        try {
+          q(`insert into session_instructors (session_id, instructor_id)
+               values ('${SID}', (select crew from _test_state))`);
+        } catch (e) { rejected = true; }
+      } finally {
+        q(`update _test_state set office = true`);
+        unrosterCoach(SID);
+        q(`delete from scheduler_instructors where id='${TEST_INSTRUCTOR}'`);
+      }
+      if (mine !== '1')
+        throw new Error('a coach properly linked to their timetable row and rostered '
+          + 'to a class with a graded swimmer got ' + mine + ' badges');
+      if (unlinked !== '0')
+        throw new Error('a coach with no crew link still got ' + unlinked
+          + ' badges, so the link is not what is being checked');
+      if (!rejected)
+        throw new Error('a crew id went into session_instructors.instructor_id without '
+          + 'complaint — the fixture no longer models the two id spaces, and the '
+          + 'assertions above are worth nothing');
+
+      if (q(`select has_function_privilege('authenticated',
+               'public.my_roster_grading(date,date)', 'execute')`) !== 't')
+        throw new Error('re-creating it lost the grant the coach app signs in with');
+      if (q(`select has_function_privilege('anon',
+               'public.my_roster_grading(date,date)', 'execute')`) === 't')
+        throw new Error('anon can read the roster, and the anon key is in every page');
+    } },
+  { file: 'supabase_view_security_invoker.sql',
+    probe: () => {
+      // THE BELIEF THAT WAS WRONG, written down in the migration as a
+      // comment and never executed:
+      //
+      //   "Views inherit the RLS of their base tables (they are not
+      //    SECURITY DEFINER), so a worker reading these sees only their
+      //    own shifts."
+      //
+      // They do not. A view reads its base tables as the view's OWNER,
+      // and the owner is not subject to row security. So My summary
+      // handed every signed-in coach every other coach's hours.
+      //
+      // The views themselves are not installed here -- they come from
+      // the attendance and leave migrations, which this suite does not
+      // run -- so what is proved is the mechanism and the standing
+      // check, which is what would have caught it.
+      q(`drop view if exists _probe_invoker; drop view if exists _probe_plain;
+         drop table if exists _probe_rows; drop role if exists ssb_probe;
+         create role ssb_probe nologin;
+         create table _probe_rows (owner_name text, note text);
+         insert into _probe_rows values ('somebody else', 'their hours');
+         alter table _probe_rows enable row level security;
+         create policy own on _probe_rows for select
+           using (owner_name = current_user);
+         create view _probe_plain as select * from _probe_rows;
+         create view _probe_invoker with (security_invoker = true)
+           as select * from _probe_rows;
+         grant usage on schema public to ssb_probe;
+         grant select on _probe_rows, _probe_plain, _probe_invoker to ssb_probe`);
+      let plain, invoker;
+      try {
+        plain   = q(`set role ssb_probe; select count(*) from _probe_plain`);
+        invoker = q(`set role ssb_probe; select count(*) from _probe_invoker`);
+      } finally {
+        q(`drop view if exists _probe_invoker; drop view if exists _probe_plain;
+           drop table if exists _probe_rows;
+           revoke usage on schema public from ssb_probe;
+           drop role if exists ssb_probe`);
+      }
+      if (plain !== '1')
+        throw new Error('a plain view suddenly respects row security — if that is '
+          + 'true on this server the whole file is unnecessary, so check it rather '
+          + 'than deleting this test: ' + plain);
+      if (invoker !== '0')
+        throw new Error('security_invoker did not apply the policy: ' + invoker
+          + ' — this is the setting the fix depends on');
+
+      // The standing check, and the one that catches the NEXT one: a
+      // view over a per-person table that forgets this setting leaks
+      // every row and looks completely normal doing it.
+      const ALLOWED_OWNER_RIGHTS = ['public_schedule_preview'];
+      const offenders = [];
+      for (const f of fs.readdirSync(ROOT).filter(n => /^supabase_.*\.sql$/.test(n))) {
+        // Comment lines go first. The explanatory note above
+        // v_leave_balances begins "-- create or replace view can add
+        // columns at the end", and the scanner read "can" as a view
+        // nobody had secured — a check that cries wolf is a check that
+        // gets switched off.
+        const text = fs.readFileSync(path.join(ROOT, f), 'utf8')
+          .replace(/^[ \t]*--.*$/gm, '');
+        const re = /create\s+(?:or\s+replace\s+)?view\s+([a-z_][a-z0-9_]*)([\s\S]{0,120})/gi;
+        let m;
+        while ((m = re.exec(text))) {
+          const name = m[1].toLowerCase();
+          if (ALLOWED_OWNER_RIGHTS.includes(name)) continue;
+          if (!/security_invoker\s*=\s*true/i.test(m[2]))
+            offenders.push(f + ' → ' + name);
+        }
+      }
+      if (offenders.length)
+        throw new Error('view(s) created without security_invoker, so row security on '
+          + 'their base tables will not be consulted and every reader gets every row: '
+          + offenders.join(', ') + '. Add `with (security_invoker = true)`, or add the '
+          + 'name to ALLOWED_OWNER_RIGHTS here with a reason if it is meant to run as '
+          + 'its owner the way the public timetable does.');
     } }
 ];
 

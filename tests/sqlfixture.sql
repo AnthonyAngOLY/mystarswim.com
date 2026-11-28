@@ -55,8 +55,16 @@ create table students (
   is_active  boolean default true
 );
 
+-- A one-row settings table, keyed on a boolean. That is the shape the
+-- migrations prove it has: supabase_parent_messages.sql writes
+-- `insert into parent_message_settings (id) values (true)` and
+-- supabase_parent_messages_v2.sql reads `id` in a boolean context. This
+-- stub said `id integer`, so all three of those files failed to install
+-- here and could never be covered -- and the error blamed them, not the
+-- stub. Guessing at a column's type is the same mistake as guessing at
+-- its name.
 create table parent_message_settings (
-  id integer primary key default 1
+  id boolean primary key default true
 );
 
 -- Supabase's own auth table. parent_password_uptake counts how many
@@ -136,8 +144,6 @@ create table if not exists weekly_sessions (
   start_minute integer, duration_minutes integer);
 create table if not exists weekly_session_students (
   id uuid primary key default gen_random_uuid(), session_id uuid, student_id uuid);
-create table if not exists session_instructors (
-  session_id uuid, instructor_id uuid);
 create table if not exists student_enrollments (
   student_id uuid, lesson_type_id uuid);
 create table if not exists admin_employees (
@@ -149,11 +155,84 @@ create table if not exists admin_employees (
 -- query RUNS: without them the function installs perfectly and raises
 -- on the first tick somebody makes from the scheduler, which is the
 -- exact shape of the min(uuid) fault this suite exists for.
+-- crew_id is the ONLY thing joining the timetable's idea of a coach to
+-- the attendance system's idea of the same person. my_roster_grading
+-- used to ignore it and compare the two ids directly, which is never
+-- true, so every coach's class list came back empty and read as "nobody
+-- here is on a syllabus". The column is in the fixture because a test
+-- that cannot tell the two ids apart cannot catch that.
 create table if not exists scheduler_instructors (
   id uuid primary key default gen_random_uuid(), name text,
+  crew_id uuid references admin_employees(id),
   app_user_id uuid, is_active boolean not null default true);
 create table if not exists app_users (
   id uuid primary key default gen_random_uuid(), display_name text);
+
+-- The foreign key is the point, not decoration. instructor_id holds a
+-- scheduler_instructors id. An earlier probe rostered its coach by
+-- writing a CREW id into this column -- the shape the broken function
+-- wanted -- and passed. With the key declared, that insert is rejected
+-- and the test says so instead of agreeing with the bug.
+create table if not exists session_instructors (
+  session_id uuid, instructor_id uuid references scheduler_instructors(id));
+
+-- ─── get_my_session_roster: a STAND-IN, and the reason it is one ────────
+-- The real one lives in supabase_coach_roster.sql and this suite does
+-- not install it, because it stands on the whole attendance migration --
+-- which opens `create extension postgis`, for one generated column
+-- holding a geofence that no roster or syllabus query reads. Making
+-- every run of this suite depend on PostGIS for that is a bad trade, so
+-- the real function is still checked by reading. THAT IS A GAP AND IT IS
+-- WRITTEN DOWN HERE rather than left to be discovered.
+--
+-- What this stand-in does NOT do is the thing that made it necessary.
+-- It resolves the coach the way the database does -- through
+-- scheduler_instructors.crew_id, the only column joining the
+-- timetable's id for a person to the attendance system's id for the
+-- same person. my_roster_grading used to compare those two ids
+-- directly. A fixture that let that work is why the suite was content
+-- while every coach's class list came up blank.
+--
+-- The column list is the real function's, in the real order, including
+-- the fifteen columns nothing here fills. A stand-in narrower than the
+-- thing it stands for is how the next caller reads a column that is not
+-- there and finds out in production.
+create or replace function get_my_session_roster(
+  p_from date, p_to date, p_include_others boolean default false)
+returns table (
+  session_id uuid, session_date date, start_time time, end_time time,
+  pool_name text, lesson_type text, coach_names text, is_mine boolean,
+  is_cancelled boolean, row_id uuid, student_id uuid, student_name text,
+  is_replacement boolean, replacement_from text, attendance_status text,
+  remark text, credits_left numeric, marked_by text, marked_by_me boolean,
+  is_training boolean)
+language plpgsql stable as $f$
+declare v_me uuid := attendance_my_crew_id(); v_uid uuid;
+begin
+  begin
+    v_uid := (auth.jwt() -> 'app_metadata' ->> 'app_user_id')::uuid;
+  exception when others then v_uid := null;
+  end;
+  if v_me is null and v_uid is null and not can_write_office() then return; end if;
+  return query
+  select ws.id, (ws.week_start_date + (ws.weekday - 1))::date,
+         (ws.start_minute * interval '1 minute')::time,
+         ((ws.start_minute + coalesce(ws.duration_minutes, 60)) * interval '1 minute')::time,
+         null::text, null::text, null::text, true,
+         false, wss.id, wss.student_id, null::text,
+         false, null::text, 'pending'::text,
+         null::text, null::numeric, null::text, false,
+         false
+    from weekly_sessions ws
+    join weekly_session_students wss on wss.session_id = ws.id
+   where (ws.week_start_date + (ws.weekday - 1))::date between p_from and p_to
+     and (can_write_office() or exists (
+           select 1 from session_instructors si
+             join scheduler_instructors sc on sc.id = si.instructor_id
+            where si.session_id = ws.id
+              and ((v_me is not null and sc.crew_id = v_me)
+                or (v_uid is not null and sc.app_user_id = v_uid))));
+end $f$;
 
 -- A token, as the functions read one. Supabase's auth.jwt() raises when
 -- there is none, and the functions all catch that -- so the default here
@@ -185,4 +264,300 @@ language sql stable as $$ select id from parent_accounts order by created_at lim
 create table if not exists parent_messages (
   account_id uuid, read_at timestamptz);
 
-insert into parent_message_settings (id) values (1);
+insert into parent_message_settings (id) values (true);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+--  The rest of the schema this project was built on top of
+-- ═══════════════════════════════════════════════════════════════════════
+--  105 migration files, and for a long time this suite could install 21
+--  of them. The other 84 were checked by reading -- which is how
+--  my_roster_grading came to filter on a weekly_sessions.session_date
+--  that does not exist, install cleanly, and leave every coach's class
+--  list silently without badges.
+--
+--  Most of those 84 were not blocked by anything interesting. They
+--  needed the tables that predate this repository: the ones no
+--  migration here creates because they were already there. Those are
+--  below.
+--
+--  EVERY COLUMN HERE IS ONE A MIGRATION IN THIS REPOSITORY ACTUALLY
+--  ASKS FOR. None is invented to make a file install. That rule is the
+--  point: the fault this suite missed came from a fixture shaped to fit
+--  the code instead of the database, and a stand-in that is more
+--  forgiving than the real thing cannot catch anything.
+--
+--  Types are deliberately plain. What is under test is whether the SQL
+--  can resolve a name and run, not whether a numeric has the right
+--  scale.
+
+-- ─── The tables the migrations extend but never create ─────────────────
+alter table students add column if not exists account_id uuid;
+alter table students add column if not exists guardian_name text;
+alter table students add column if not exists guardian_phone text;
+alter table students add column if not exists guardian_email text;
+alter table students add column if not exists guardian_ic text;
+alter table students add column if not exists guardian_tin text;
+alter table students add column if not exists created_at timestamptz default now();
+
+alter table parent_accounts add column if not exists account_no text;
+alter table parent_accounts add column if not exists email text;
+alter table parent_accounts add column if not exists phone_secondary text;
+alter table parent_accounts add column if not exists auth_user_id uuid;
+
+alter table admin_employees add column if not exists staff_id text;
+alter table admin_employees add column if not exists auth_user_id uuid;
+alter table admin_employees add column if not exists archived_at timestamptz;
+alter table admin_employees add column if not exists probation_until date;
+
+alter table app_users add column if not exists username text;
+alter table app_users add column if not exists is_active boolean not null default true;
+alter table app_users add column if not exists role text;
+alter table app_users add column if not exists auth_user_id uuid;
+alter table app_users add column if not exists last_login_at timestamptz;
+
+alter table scheduler_lesson_types add column if not exists branch_id uuid;
+alter table scheduler_lesson_types add column if not exists students_per_instructor integer;
+alter table scheduler_lesson_types add column if not exists default_pool_id uuid;
+
+alter table weekly_sessions add column if not exists lesson_type_id uuid;
+alter table weekly_sessions add column if not exists pool_id uuid;
+alter table weekly_sessions add column if not exists cancelled_at timestamptz;
+alter table weekly_sessions add column if not exists cancelled_reason text;
+
+alter table weekly_session_students add column if not exists attendance_status text default 'pending';
+alter table weekly_session_students add column if not exists remark text;
+alter table weekly_session_students add column if not exists is_replacement boolean default false;
+alter table weekly_session_students add column if not exists replacement_from text;
+alter table weekly_session_students add column if not exists student_name text;
+alter table weekly_session_students add column if not exists marked_by_crew_id uuid;
+alter table weekly_session_students add column if not exists lesson_type_id uuid;
+
+alter table session_instructors add column if not exists id uuid default gen_random_uuid();
+
+-- ─── Tables no migration in this repository creates ────────────────────
+create table if not exists branches (
+  id uuid primary key default gen_random_uuid(),
+  name text, code text, is_active boolean not null default true);
+
+create table if not exists pools (
+  id uuid primary key default gen_random_uuid(),
+  name text, branch_id uuid, location_id uuid, capacity integer,
+  is_active boolean not null default true);
+
+create table if not exists invoices (
+  id uuid primary key default gen_random_uuid(),
+  invoice_number text, account_id uuid, account_name text, account_phone text,
+  account_email text, account_ic text, account_tin text,
+  branch_id uuid, issue_date date, due_date date,
+  total_amount numeric, amount_paid numeric, status text,
+  voided_at timestamptz, void_reason text,
+  created_at timestamptz default now(), updated_at timestamptz);
+
+create table if not exists payments (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid, receipt_number text, payment_date date, amount numeric,
+  payment_method text, kind text, proof_path text,
+  created_at timestamptz default now());
+
+create table if not exists credit_purchases (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid, lesson_type_id uuid, credits_added integer,
+  purchase_date date, source text);
+
+create table if not exists invoice_settings (
+  id integer primary key default 1,
+  invoice_prefix text, receipt_prefix text, credit_note_prefix text);
+
+create table if not exists tc_acceptances (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid, signature_name text, accepted_at timestamptz default now());
+
+-- Supabase's own. The migrations read it to find the signed-in user;
+-- here it answers from _test_state like auth.jwt() does, so a test can
+-- be somebody or nobody.
+create or replace function auth.uid() returns uuid
+language sql stable as $$ select app_user from _test_state limit 1 $$;
+
+-- ─── What the last few files still asked for ───────────────────────────
+-- Each of these is a name a migration uses and nothing creates. Found
+-- by installing all 84 and reading the error, one round at a time,
+-- rather than by guessing at a schema.
+alter table parent_messages add column if not exists id uuid default gen_random_uuid();
+alter table parent_messages add column if not exists kind text;
+alter table parent_messages add column if not exists title text;
+alter table parent_messages add column if not exists body text;
+alter table parent_messages add column if not exists created_at timestamptz default now();
+alter table parent_messages add column if not exists dedupe_key text;
+alter table parent_messages add column if not exists flagged_at timestamptz;
+
+alter table payments add column if not exists reference_number text;
+alter table admin_employees add column if not exists status text;
+alter table branches add column if not exists terms_content text;
+alter table credit_purchases add column if not exists created_at timestamptz default now();
+alter table auth.users add column if not exists raw_app_meta_data jsonb default '{}'::jsonb;
+
+create table if not exists invoice_lines (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid, line_type text, description text,
+  qty numeric, unit_price numeric, amount numeric);
+
+create table if not exists student_credit_balances (
+  student_id uuid, lesson_type_id uuid, remaining_balance numeric);
+
+create table if not exists promos (
+  id uuid primary key default gen_random_uuid(),
+  title text, body text, is_active boolean not null default true,
+  starts_on date, ends_on date, sort_order integer default 0);
+
+-- Supabase's storage schema. Only the two objects the migrations touch.
+create schema if not exists storage;
+create table if not exists storage.buckets (
+  id text primary key, name text, public boolean default false,
+  file_size_limit bigint, allowed_mime_types text[]);
+create table if not exists storage.objects (
+  id uuid primary key default gen_random_uuid(),
+  bucket_id text, name text, owner uuid,
+  created_at timestamptz default now());
+
+alter table app_users add column if not exists password_hash text;
+alter table payments add column if not exists notes text;
+alter table invoice_lines add column if not exists student_names text;
+alter table credit_purchases add column if not exists months integer;
+
+create table if not exists contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  name text, email text, phone text, body text,
+  created_at timestamptz default now(), handled_at timestamptz);
+
+-- Supabase splits an object path with this. One migration's policy uses
+-- it, so without it that file installs nowhere.
+create or replace function storage.foldername(name text) returns text[]
+language sql immutable as $$ select string_to_array(coalesce(name,''), '/') $$;
+
+alter table app_users add column if not exists password_salt text;
+alter table invoice_lines add column if not exists sort_order integer default 0;
+alter table credit_purchases add column if not exists notes text;
+
+-- The settings columns the message migrations READ but never add --
+-- they predate those files. Taken in one pass from every reference to
+-- this table across the message and correction migrations, rather than
+-- one error at a time: the list is the evidence, and a column added
+-- only because an error named it is a column nobody has checked the
+-- type of.
+--
+-- The migrations add their own on top of these; `if not exists` means
+-- whichever runs first wins and the other is a no-op.
+alter table parent_message_settings add column if not exists skip_cancelled boolean not null default true;
+alter table parent_message_settings add column if not exists reminders_enabled boolean not null default true;
+alter table parent_message_settings add column if not exists reminder_enabled boolean not null default true;
+alter table parent_message_settings add column if not exists reminder_title text;
+alter table parent_message_settings add column if not exists reminder_template text;
+alter table parent_message_settings add column if not exists reminder_line_template text;
+alter table parent_message_settings add column if not exists centre_name text;
+alter table parent_message_settings add column if not exists send_at_time time;
+alter table parent_message_settings add column if not exists quiet_start time;
+alter table parent_message_settings add column if not exists quiet_end time;
+
+
+-- ════════════════════════════════════════════════════════════════════════
+--  The attendance tables the coach roster stands on
+-- ════════════════════════════════════════════════════════════════════════
+-- Lifted from supabase_attendance_phase1_migration.sql, not written from
+-- what a function seemed to want. That migration cannot be run here: it
+-- begins `create extension postgis`, for one generated column on
+-- locations that holds the geofence, and making the whole suite depend on
+-- PostGIS for a column no grading query touches is a bad trade.
+--
+-- So these are that file's own column definitions, with ONE departure,
+-- named here because an unnamed departure is how the last two bugs got
+-- out: locations.geog is left off. Nothing in the roster or syllabus path
+-- reads it.
+--
+-- crew_id is uuid referencing admin_employees, which is what §8 of the
+-- migration resolves it to on this shape of database.
+-- One-row settings table, exactly as phase 1 declares it: the id is a
+-- boolean so the check constraint can hold it to a single row. Guessing
+-- at a column's type is the same mistake as guessing at its name.
+create table if not exists attendance_settings (
+  id boolean primary key default true,
+  constraint attendance_settings_singleton check (id)
+);
+insert into attendance_settings (id) values (true) on conflict (id) do nothing;
+
+create table if not exists locations (
+  id         uuid primary key default gen_random_uuid(),
+  name       text    not null,
+  lat        double precision not null,
+  lng        double precision not null,
+  radius_m   integer not null default 300,
+  is_active  boolean not null default true,
+  notes      text,
+  created_at timestamptz not null default now(),
+  constraint locations_lat_range check (lat between -90 and 90)
+);
+
+create table if not exists shift_categories (
+  id                       uuid primary key default gen_random_uuid(),
+  name                     text not null unique,
+  color                    text,
+  counts_in_total_default  boolean not null default true,
+  is_active                boolean not null default true,
+  sort_order               integer not null default 0
+);
+
+create table if not exists shift_patterns (
+  id          uuid primary key default gen_random_uuid(),
+  weekday     smallint not null,
+  start_time  time not null,
+  end_time    time not null,
+  location_id uuid not null references locations(id),
+  category_id uuid not null references shift_categories(id),
+  valid_from  date not null default current_date,
+  valid_to    date,
+  is_active   boolean not null default true,
+  created_at  timestamptz not null default now(),
+  constraint shift_patterns_weekday_range check (weekday between 1 and 7),
+  constraint shift_patterns_time_order check (end_time > start_time)
+);
+
+create table if not exists shifts (
+  id              uuid primary key default gen_random_uuid(),
+  crew_id         uuid references admin_employees(id),
+  shift_date      date not null,
+  start_time      time not null,
+  end_time        time not null,
+  location_id     uuid not null references locations(id),
+  category_id     uuid not null references shift_categories(id),
+  pattern_id      uuid references shift_patterns(id),
+  status          text not null default 'scheduled',
+  late_min        integer not null default 0,
+  early_min       integer not null default 0,
+  resolution      text,
+  pay_treatment   text,
+  is_unpaid_leave boolean not null default false,
+  remark          text,
+  is_void         boolean not null default false,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  constraint shifts_time_order check (end_time > start_time),
+  constraint shifts_status_valid check (status in
+    ('scheduled','on_time','late','early_leave','incomplete','absent','geofence_flag')),
+  constraint shifts_pay_treatment_valid check (pay_treatment is null or pay_treatment in ('full','half','none')),
+  constraint shifts_minutes_nonneg check (late_min >= 0 and early_min >= 0)
+);
+
+-- pools.location_id is how supabase_coach_roster.sql gets from a class to
+-- the shift that covers it. The pools stub above predates that file.
+alter table pools add column if not exists location_id uuid references locations(id);
+
+-- One of each, so a probe can roster somebody to a real class without
+-- inventing a location first.
+insert into locations (id, name, lat, lng)
+  values ('10000000-0000-0000-0000-0000000010c0', 'Star Swim Ipoh', 4.5975, 101.0901)
+  on conflict do nothing;
+insert into shift_categories (id, name)
+  values ('10000000-0000-0000-0000-0000000000ca', 'Teaching')
+  on conflict do nothing;
+update pools set location_id = '10000000-0000-0000-0000-0000000010c0'
+ where location_id is null;

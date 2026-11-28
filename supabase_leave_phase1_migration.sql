@@ -144,7 +144,11 @@ end $$;
 -- in that year. A request spanning New Year counts to the year it began in —
 -- one rule, applied the same way every time, beats a clever one nobody can
 -- reproduce by hand.
-create or replace view v_leave_balances as
+-- security_invoker: read as the caller, so leave_ent_own_read and
+-- leave_req_own_read decide what comes back -- their own, or
+-- everyone's for HR and admin. Without it the view reads as its owner
+-- and hands every crew member's balance to anyone signed in.
+create or replace view v_leave_balances with (security_invoker = true) as
 select e.crew_id,
        e.year,
        t.id    as leave_type_id,

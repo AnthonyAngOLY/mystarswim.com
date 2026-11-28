@@ -658,7 +658,14 @@ grant execute on function attendance_is_admin() to authenticated;
 
 -- ─── 14. Report views ───────────────────────────────────────────────────────
 -- Base view: one row per shift with the derived facts reports aggregate.
-create or replace view v_attendance_shift_facts as
+-- security_invoker: the base tables are read as the CALLER, so the
+-- policies on shifts decide what comes back. Without it a view reads
+-- them as its own owner and row security is not consulted at all --
+-- which is what this file used to do, and every worker could read
+-- every other worker's hours from My summary. See
+-- supabase_view_security_invoker.sql, which turns it on for databases
+-- where this migration has already run.
+create or replace view v_attendance_shift_facts with (security_invoker = true) as
 select
   s.id                as shift_id,
   s.crew_id,
@@ -683,7 +690,7 @@ join locations l        on l.id = s.location_id
 join shift_categories c on c.id = s.category_id
 where not s.is_void;
 
-create or replace view v_attendance_monthly as
+create or replace view v_attendance_monthly with (security_invoker = true) as
 select
   crew_id,
   date_trunc('month', shift_date)::date as period,
@@ -702,8 +709,10 @@ select
 from v_attendance_shift_facts
 group by 1, 2, 3;
 
--- Views inherit the RLS of their base tables (they are not SECURITY DEFINER),
--- so a worker reading these sees only their own shifts.
+-- Both views say security_invoker, so a worker reading them sees only
+-- their own shifts. This comment once claimed that happened by itself.
+-- It does not: a view without that setting reads its base tables as the
+-- view's owner, and the owner is not subject to row security.
 grant select on v_attendance_shift_facts, v_attendance_monthly to authenticated;
 revoke all on v_attendance_shift_facts, v_attendance_monthly from anon;
 
