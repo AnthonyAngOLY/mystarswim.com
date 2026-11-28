@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The coach app — Star Swim</title>
-<meta name="description" content="Checking in, marking the register, and writing progress notes in the Star Swim coach app.">
+<meta name="description" content="Checking in, marking the register, ticking off the syllabus and writing progress notes in the Star Swim coach app.">
 <meta name="theme-color" content="#0EA5E9">
 <link rel="icon" href="/logo.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -23,6 +23,15 @@
   .fake.away{background:var(--red-bg);   border-color:var(--red-bd);   color:var(--red-tx)}
   .fake.blue{background:var(--primary);  border-color:var(--primary);  color:#fff}
   .fake.grey{background:var(--slate-bg); border-color:var(--slate-bd); color:var(--slate-tx)}
+  /* The stage chip, as it sits beside a name on the class list. */
+  .chip{display:inline-block; min-width:40px; text-align:center; padding:4px 7px;
+        border-radius:9px; background:var(--primary-soft); border:1px solid #BAE6FD;
+        color:var(--primary); font-weight:800; font-size:13px; line-height:1.1}
+  .chip small{font-weight:600; opacity:.6; font-size:11px}
+  /* A stage pill, in a stage's own colour, as the pad draws it. */
+  .stg{display:inline-block; min-width:20px; text-align:center; padding:2px 6px;
+       border-radius:999px; font-size:10.5px; font-weight:800; letter-spacing:.03em;
+       box-shadow:inset 0 0 0 1px rgba(15,23,42,.10)}
 </style>
 </head>
 <body>
@@ -31,16 +40,16 @@
   <img src="/logo.png" alt="">
   <div>
     <div class="name">The coach app</div>
-    <div class="sub">Checking in · the register · progress notes</div>
+    <div class="sub">Checking in · the register · the syllabus · progress notes</div>
   </div>
 </div></header>
 
 <div class="wrap">
 
   <h1>Everything you do on the pool deck</h1>
-  <p class="lede">Check in when you arrive, mark who is in the water, and write
-     a note home when a swimmer does something worth telling their parent
-     about. That is the whole app.</p>
+  <p class="lede">Check in when you arrive, mark who is in the water, tick off
+     what you have just watched a swimmer do, and write a note home when it is
+     worth telling their parent about. That is the whole app.</p>
 
   <div class="note tip">
     <b>Where it lives</b>
@@ -150,6 +159,92 @@
      deliberate, so a mistake reaches somebody rather than being quietly
      rewritten a week later. The office can correct any day.</p>
 
+  <h2>The chip: the syllabus</h2>
+  <p>Beside each swimmer's name on the class list there is a small chip:</p>
+
+  <div class="btnrow">
+    <span class="chip">A<small>/8</small></span>
+    <span class="chip">3<small>/8</small></span>
+    <span class="chip">—<small>/8</small></span>
+  </div>
+
+  <p>That is the stage they are on, out of the stages in their syllabus. A
+     dash means they have not completed a stage yet — which is not the same
+     as having done nothing, and the bars inside will show you what they have
+     done.</p>
+
+  <div class="note tip">
+    <b>No chip at all beside a name</b>
+    That swimmer's lesson type has not been pointed at a syllabus. It is set
+    once, by the office, in Settings → Lesson Types — not something to fix
+    poolside. Everything else about that swimmer works normally.
+  </div>
+
+  <h3>Opening it</h3>
+  <p>Tap the chip, or tap anywhere on the swimmer's name. The syllabus opens
+     underneath that name and pushes the rest of the class down, so you are
+     never hunting for which one you opened. Tap again, or <b>Close</b>, to
+     fold it away. Only one is ever open at a time.</p>
+
+  <h3>One stage at a time</h3>
+  <p>A full syllabus is eight stages of eight to ten tasks, and all of it open
+     at once would bury the class. So it opens on the stage they are working
+     on and folds the rest down to a name and a bar:</p>
+
+  <div class="btnrow">
+    <span class="stg" style="background:#F0713C; color:#0F172A">A</span>
+    <span class="stg" style="background:#159C8B; color:#0F172A">B</span>
+    <span class="stg" style="background:#0A435E; color:#fff">1</span>
+    <span class="stg" style="background:#2CACE2; color:#0F172A">2</span>
+  </div>
+
+  <p>The letters and numbers are the stages as the swimmer's passport prints
+     them, in the same colours. Tap any stage's row to open it; whichever was
+     open folds itself.</p>
+
+  <h3>Ticking</h3>
+  <p>Tap a task when you have watched them do it. It saves immediately — same
+     as <b>Here</b> and <b>Away</b>, there is nothing to submit and no Save
+     button to miss. Tap a ticked one again to take it back off.</p>
+
+  <div class="note stop">
+    <b>Their parent sees it. Straight away.</b>
+    A tick appears in the family's app the moment you make it, with your name
+    against it. Tick what you have actually seen, in the lesson you saw it —
+    not what you think they could probably manage.
+  </div>
+
+  <div class="note tip">
+    <b>Unlike the register, this is not only for today</b>
+    The register closes at midnight; the syllabus does not. You can open any
+    swimmer you teach and tick something you watched last week but forgot to
+    record. The mark is dated when you make it, so write a progress note too
+    if the date matters.
+  </div>
+
+  <div class="note good">
+    <b>Not only the stage they are on</b>
+    Children do not learn in the order a syllabus is written. If you have just
+    watched a swimmer do something three stages up, open that stage and tick
+    it. The app will not make you wait, and it will not make you lie.
+  </div>
+
+  <h3>When a stage is finished</h3>
+  <p>Tick the last task on a stage and the app tells you out loud that they
+     have earned it. The chip beside their name moves up at the same time.</p>
+  <p>Where a stage carries a certificate — or one of the named awards, Self
+     Rescue, Novice Swimmer, Competent Swimmer — a button appears inside that
+     stage. <b>Tap it when the certificate is actually in the child's hand</b>,
+     not when they earn it. It records who handed it over, which is the whole
+     point: the office needs to know which pieces of paper reached which
+     family.</p>
+
+  <div class="note warn">
+    <b>It is called Syllabus to everybody outside the pool deck</b>
+    Parents, the office and the printed passport all say <b>syllabus</b> and
+    <b>stage</b>. If a parent asks about &ldquo;grading&rdquo;, they mean this.
+  </div>
+
   <h2>The pencil: progress notes</h2>
   <p>The <b>✎</b> beside a swimmer's name opens a note for that swimmer.</p>
 
@@ -235,6 +330,39 @@
   </details>
 
   <details class="qa">
+    <summary>Nobody in the class has a syllabus chip</summary>
+    <div class="body"><p>First close the app completely and open it again —
+      not just switch away. If the chips are still missing for everyone, the
+      office has not pointed those lesson types at a syllabus yet. Tell them
+      after the session; it is one setting and it covers every swimmer on that
+      lesson type at once.</p></div>
+  </details>
+
+  <details class="qa">
+    <summary>I ticked something for the wrong swimmer</summary>
+    <div class="body"><p>Open that swimmer's syllabus and tap the tick again.
+      It comes straight off, and the record keeps both the tick and its
+      withdrawal — nothing is hidden and nothing is lost. Then tick the right
+      one.</p></div>
+  </details>
+
+  <details class="qa">
+    <summary>A swimmer has moved to a different syllabus</summary>
+    <div class="body"><p>You will see the new one, with nothing ticked. Their
+      old ticks are not gone — their parent still sees the whole of the old
+      ladder, folded away under the new one, with every tick on the stage it
+      was made on. Nothing needs undoing, by you or by anybody.</p></div>
+  </details>
+
+  <details class="qa">
+    <summary>A stage has a broken picture instead of its badge</summary>
+    <div class="body"><p>You should not see this any more — a badge that will
+      not load now falls back to the plain lettered pill. If a stage you know
+      has artwork is showing the pill instead, mention it to the office: the
+      file is named wrongly somewhere, and it costs nothing poolside.</p></div>
+  </details>
+
+  <details class="qa">
     <summary>The app looks out of date</summary>
     <div class="body"><p>Close it completely and open it again — not just
       switch away. It updates itself on opening.</p></div>
@@ -247,7 +375,7 @@
       the credit comes back, and the family is told it was corrected.</p></div>
   </details>
 
-  <p class="foot">Star Swim Sdn Bhd (202501001260) · Anything the app will not
+  <p class="foot">STAR SWIM SDN. BHD. (202501001260) · Anything the app will not
      let you do, the office can. Ask rather than working around it.</p>
 </div>
 </body>

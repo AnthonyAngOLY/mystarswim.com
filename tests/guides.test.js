@@ -189,6 +189,91 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
        'the coach guide no longer warns that parents read notes immediately');
   });
 
+  // ── The syllabus, which both manuals were silent about ────────────────
+  // It was built, shipped, and named nowhere a coach or a parent reads.
+  // A coach reading the manual would have learnt that checking in,
+  // the register and progress notes were "the whole app".
+  await step('the coach manual tells coaches the syllabus is theirs to mark', () => {
+    const g = read('coach-guide.html');
+    ok(/syllabus/i.test(g), 'the coach manual never mentions the syllabus');
+    ok(/\bstage\b/i.test(g), 'it never uses the word the passport and the app use');
+    // Both ways in, because the app offers both and the chip alone is a
+    // small target on a wet phone.
+    ok(/tap the chip/i.test(g) && /name/i.test(g),
+       'it does not say how to open it');
+    ok(/saves immediately|save button/i.test(g),
+       'it does not say a tick needs no Save, which is what makes somebody '
+       + 'tick four things and then go looking for a button');
+  });
+
+  // The manual says both; the app has to offer both.
+  await step('both ways of opening it are really in the coach app', () => {
+    const app = read('attendance/app.js');
+    ok(/data-grade=/.test(app), 'the badge no longer carries the handle the manual promises');
+    ok(/\.stu\[data-grow\]/.test(app),
+       'the row is no longer clickable, and the manual tells coaches to tap the name');
+    ok(!/id="gradeSave"|gradeSave/.test(app),
+       'the pad has grown a Save button and the manual says there is none');
+  });
+
+  await step('the parent manual explains the syllabus, and where to find it', () => {
+    const g = read('guide.html');
+    ok(/<h2>The syllabus<\/h2>/.test(g), 'the parent manual has no syllabus section');
+    // It is the one part of the app that is not a bottom tab, which is
+    // exactly why a manual has to say so.
+    ok(/tap (a|your) swimmer\u2019s name/i.test(g),
+       'it does not tell a parent how to reach it \u2014 it is not a bottom tab, '
+       + 'so nobody finds it by looking');
+    ok(/Starting out/.test(g),
+       'it does not explain the words the app actually prints for a swimmer '
+       + 'with no stage yet');
+  });
+
+  // A swimmer who changes syllabus keeps everything. The manual promises
+  // it in as many words, so the app has to still do it.
+  await step('the promise that nothing is lost on a change of syllabus holds', () => {
+    const g = read('guide.html');
+    ok(/Nothing is ever lost|Nothing is deleted/i.test(g),
+       'the parent manual no longer makes the promise');
+    const app = read('parent/app.js');
+    ok(/previousHtml|prevsyl/.test(app),
+       'the parent app no longer draws the previous syllabus, and the manual '
+       + 'tells families it is kept');
+    ok(/\bprevious\b/.test(app),
+       'nothing in the parent app reads the previous-syllabus answer');
+  });
+
+  // It is called Syllabus to everyone outside this repository. The word
+  // "grading" may appear only in quotation marks, explaining what a
+  // parent means when they say it.
+  await step('no manual uses \u201cgrading\u201d as a label', () => {
+    for (const f of ['guide.html', 'coach-guide.html', 'staff-guide.html']) {
+      const t = read(f);
+      let m, re = /grading/gi;
+      while ((m = re.exec(t))) {
+        const before = t.slice(Math.max(0, m.index - 8), m.index);
+        const after = t.slice(m.index + m[0].length, m.index + m[0].length + 8);
+        const quoted = /(&ldquo;|\u201c|")\s*$/.test(before)
+                    && /^\s*(&rdquo;|\u201d|")/.test(after);
+        ok(quoted, f + ' uses the word "grading" unquoted at character ' + m.index
+          + '. Parents, coaches and the office see Syllabus; the word was ours. '
+          + 'It may appear only in quotation marks, saying what somebody else means by it.');
+      }
+    }
+  });
+
+  await step('every manual prints the legal name with its full stops', () => {
+    for (const f of ['guide.html', 'coach-guide.html', 'staff-guide.html']) {
+      const t = read(f);
+      ok(/STAR SWIM SDN\. BHD\./.test(t),
+         f + ' does not print the legal name as the certificate prints it');
+      ok(!/Sdn Bhd\b/.test(t),
+         f + ' still prints it without the full stops, which is the form an '
+         + 'exact-match registry lookup fails on');
+      ok(/202501001260/.test(t), f + ' does not carry the 12-digit SSM number');
+    }
+  });
+
   await step('the staff guide points at both manuals', () => {
     const staff = read('staff-guide.html');
     ok(staff.includes('/guide.html'), 'no link to the parent manual');
