@@ -98,10 +98,47 @@ begin
    where id = v_prog;
 
   -- ── Already done? ────────────────────────────────────────────────────
+  -- BY ITS LABEL, NOT BY ITS LEVEL NUMBER OR ITS NAME, because both of
+  -- those move and the label does not.
+  --
+  -- supabase_swim_starters_split.sql moves stages A and B onto a
+  -- syllabus of their own and renumbers what is left from 1, so the top
+  -- stage sits at 6 rather than 8 -- and this check was pinned to level
+  -- 8. It decided the ladder was missing, deleted the six stages that
+  -- were there and seeded eight fresh ones beside the two that had
+  -- moved: two stage As, one carrying every tick a coach had made and
+  -- one empty, with nothing on screen to say which was which.
+  --
+  -- Looking for the NAME instead does not fix it either:
+  -- supabase_grading_friendly_names.sql renames that stage to Ray and
+  -- files Stroke Mechanics as its formal name. The label '6' is what the
+  -- child's passport prints, and it is the one thing on a stage that no
+  -- later file moves.
   if exists (select 1 from grading_milestones
-              where program_id = v_prog and level_no = 8 and name = 'Stroke Mechanics') then
-    raise notice 'The eight stages are already installed. Nothing changed.';
+              where program_id = v_prog
+                and (label = '6' or name = 'Stroke Mechanics')) then
+    raise notice 'The Swim Passport stages are already installed. Nothing changed.';
     return;
+  end if;
+
+  -- ── Has this passport been split in two? ─────────────────────────────
+  -- Belt as well as braces. The check above catches the ordinary case;
+  -- this one catches a database where the Learn to Swim half was emptied
+  -- by hand and the toddler half is still out there holding ticks.
+  if exists (select 1 from grading_programs p
+               join grading_milestones m on m.program_id = p.id
+              where p.id <> v_prog and m.label in ('A', 'B')
+                and p.syllabus_name = 'Swim Passport') then
+    raise exception
+      'Stages A and B of this passport live on another syllabus (%). Seeding them '
+      'here as well would give a toddler two stage As -- one with their ticks on it '
+      'and one empty -- and nothing on screen would say which. If you genuinely need '
+      'to re-seed, tell Claude: this file has to be taught about the split, not '
+      'forced past it.',
+      (select p.name from grading_programs p
+         join grading_milestones m on m.program_id = p.id
+        where p.id <> v_prog and m.label in ('A', 'B')
+          and p.syllabus_name = 'Swim Passport' limit 1);
   end if;
 
   -- ── Is anything a child holds in the way? ────────────────────────────

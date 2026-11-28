@@ -110,7 +110,7 @@ create temporary table _passport as
 do $$
 begin
   if not exists (select 1 from _passport) then
-    raise exception 'No syllabus here has stages labelled A through 6, so there is no passport to correct. Run supabase_swim_passport_syllabus.sql and supabase_grading_bands.sql first, then this file again.';
+    raise exception 'No syllabus here has stages labelled A through 6, so there is no passport to correct. EITHER the passport files have not been run -- run supabase_swim_passport_syllabus.sql, then this file again -- OR supabase_swim_starters_split.sql has since moved stages A and B onto a syllabus of their own, in which case no syllabus holds both ends any more and this file cannot find what it was written against. Its corrections are already in the task rows and those moved with the stages, so there is normally no reason to re-run it. If you need it again, tell Claude: it has to be taught about the split, not forced.';
   end if;
   raise notice 'Correcting "%"',
     (select name from grading_programs where id = (select id from _passport));

@@ -943,6 +943,141 @@ const FILES = [
         throw new Error('this probe left ticks behind and the steps after it '
           + 'will assert against a dirty fixture');
     } },
+  { file: 'supabase_swim_starters_split.sql',
+    probe: () => {
+      // Installed HERE, after the bands file has folded Swim Starters
+      // back in, because that is the database Anthony is running it
+      // against. Probed on the state it leaves behind.
+      const stages = (name) => q(`select coalesce(string_agg(
+             coalesce(m.label, m.level_no::text), ',' order by m.level_no), '')
+           from grading_programs p join grading_milestones m on m.program_id = p.id
+          where p.name = '${name}'`);
+      if (stages('Swim Starters') !== 'A,B')
+        throw new Error('Swim Starters does not hold exactly A and B: '
+          + JSON.stringify(stages('Swim Starters')));
+      const pass = q(`select p.name from grading_programs p
+                        join grading_milestones m on m.program_id = p.id
+                       where m.label = '6' limit 1`);
+      if (stages(pass) !== '1,2,3,4,5,6')
+        throw new Error('the Passport is not 1 to 6 with no gap: '
+          + JSON.stringify(stages(pass)));
+      // Renumbering is where this goes wrong silently: a descending loop
+      // collides with the (program_id, level_no) unique index on its
+      // first row, and an off-by-one leaves a gap nothing complains
+      // about until a parent sees two stages called the same thing.
+      const lv = q(`select coalesce(string_agg(m.level_no::text, ',' order by m.level_no), '')
+                      from grading_programs p join grading_milestones m on m.program_id = p.id
+                     where p.name = '${pass}'`);
+      if (lv !== '1,2,3,4,5,6')
+        throw new Error('the level numbers are ' + JSON.stringify(lv));
+
+      // Swim Starters was turned off by the bands file. A revived
+      // syllabus nobody can point a lesson type at is no use.
+      if (q(`select is_active::text from grading_programs where name='Swim Starters'`) !== 'true')
+        throw new Error('Swim Starters is still switched off');
+      // And there must be ONE of it: the bands file leaves the row
+      // behind on purpose, so creating a second with the same name is
+      // the easy mistake.
+      if (q(`select count(*) from grading_programs where name='Swim Starters'`) !== '1')
+        throw new Error('there is more than one syllabus called Swim Starters');
+
+      // The bands that were right stay; the one that was the whole
+      // syllabus goes, or the name is printed twice on a two-stage
+      // ladder.
+      const bands = q(`select coalesce(string_agg(distinct coalesce(m.band,'—'), ',' order by coalesce(m.band,'—')), '')
+                         from grading_programs p join grading_milestones m on m.program_id = p.id
+                        where p.name = '${pass}'`);
+      if (bands !== 'Swim Basics,Swim Strokes')
+        throw new Error('the Passport bands are ' + JSON.stringify(bands));
+      if (q(`select count(*) from grading_programs p join grading_milestones m on m.program_id=p.id
+              where p.name='Swim Starters' and m.band is not null`) !== '0')
+        throw new Error('Swim Starters still carries a band, so its name is printed twice');
+
+      // NOTHING A COACH TICKED IS LOST is the promise in the header,
+      // and the whole file is a pile of UPDATEs that could break it.
+      const stu = q(`select id from students limit 1`);
+      const msA = q(`select m.id from grading_programs p join grading_milestones m on m.program_id=p.id
+                      where p.name='Swim Starters' and m.label='A'`);
+      const task = q(`select id from grading_tasks where milestone_id='${msA}' and is_active limit 1`);
+      if (task) {
+        q(`insert into student_task_marks (student_id, task_id, marked_by_name)
+             values ('${stu}', '${task}', 'probe')`);
+        try {
+          const held = q(`select count(*) from student_task_marks k
+                            join grading_tasks t on t.id = k.task_id
+                            join grading_milestones m on m.id = t.milestone_id
+                            join grading_programs p on p.id = m.program_id
+                           where k.student_id='${stu}' and k.removed_at is null
+                             and p.name='Swim Starters'`);
+          if (held !== '1')
+            throw new Error('a tick on stage A does not read back under Swim Starters');
+        } finally {
+          q(`delete from student_task_marks where student_id='${stu}' and task_id='${task}'`);
+        }
+      }
+
+      // THE CORRUPTION PATH, run for real. Re-running the passport
+      // seeder after the split used to decide the ladder was missing --
+      // its "already done?" check was pinned to level_no 8, and the
+      // split renumbers the top stage to 6 -- so it deleted the six
+      // stages that were there and seeded eight fresh ones beside the
+      // two that had moved. Two stage As, one holding every tick and
+      // one empty, and nothing on screen to tell them apart.
+      const seeder = fs.readFileSync(
+        path.join(ROOT, 'supabase_swim_passport_syllabus.sql'), 'utf8');
+      q(seeder);
+      if (stages('Swim Starters') !== 'A,B')
+        throw new Error('re-seeding the passport changed Swim Starters to '
+          + JSON.stringify(stages('Swim Starters')));
+      if (stages(pass) !== '1,2,3,4,5,6')
+        throw new Error('re-seeding the passport put stages back on it: '
+          + JSON.stringify(stages(pass)));
+      if (q(`select count(*) from grading_milestones m
+               join grading_programs p on p.id = m.program_id
+              where m.label = 'A' and p.syllabus_name = 'Swim Passport'`) !== '1')
+        throw new Error('there is now more than one stage A under this passport, '
+          + 'and only one of them has the ticks');
+
+      // The lesson types move with it. This is done inside the file
+      // rather than left as a note at the bottom, because the last time
+      // it was left as a note it was never done: Swim Starters sat with
+      // nobody pointed at it until the bands file folded it back in.
+      const splitSql = fs.readFileSync(
+        path.join(ROOT, 'supabase_swim_starters_split.sql'), 'utf8');
+      const startId = q(`select id from grading_programs where name='Swim Starters'`);
+      const passId = q(`select id from grading_programs where name='${pass}'`);
+      q(`insert into scheduler_lesson_types (name, grading_program_id, sort_order)
+           values ('Toddler Group', '${passId}', 91),
+                  ('LTS Adult', '${passId}', 92)`);
+      try {
+        q(splitSql);
+        const where = (n) => q(`select coalesce(p.name, 'NONE') from scheduler_lesson_types lt
+                                  left join grading_programs p on p.id = lt.grading_program_id
+                                 where lt.name = '${n}'`);
+        if (where('Toddler Group') !== 'Swim Starters')
+          throw new Error('a toddler lesson type was left on the six-stage ladder: '
+            + where('Toddler Group') + ' — which is the whole thing this file is for');
+        if (where('LTS Adult') !== pass)
+          throw new Error('a Learn to Swim lesson type was dragged onto the toddler '
+            + 'ladder: ' + where('LTS Adult'));
+      } finally {
+        q(`delete from scheduler_lesson_types where name in ('Toddler Group', 'LTS Adult')`);
+      }
+      void startId;
+
+      // It re-creates no function. That is the reason this file exists
+      // instead of re-running the October one, which would roll
+      // student_grading() back four generations in silence.
+      const src = fs.readFileSync(path.join(ROOT, 'supabase_swim_starters_split.sql'), 'utf8');
+      if (/create\s+(or\s+replace\s+)?function/i.test(src))
+        throw new Error('this file now creates a function, which is exactly what it '
+          + 'exists not to do — a later file owns every one of them');
+      // And the proof that matters: the newest student_grading is still
+      // the one installed.
+      if (!/'previous'/.test(q(`select prosrc from pg_proc where proname='student_grading'`)))
+        throw new Error('student_grading has lost its previous-syllabus key, so '
+          + 'something in this file rolled it back');
+    } },
   { file: 'supabase_grading_roster_date.sql',
     probe: () => {
       // The hand-off file: it re-creates my_roster_grading on its own,
