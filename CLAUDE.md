@@ -144,6 +144,70 @@ taught. The refusal lives in the database, not in the admin screen,
 because a confirmation that only exists in JavaScript is one a stray
 call skips.
 
+## Star_Swim_Passport_System.pdf is the passport. Nothing else is.
+
+Anthony uploads a file called **`Star_Swim_Passport_System.pdf`**. That
+file is the syllabus, the stage artwork, the stickers, the progression
+chart and every certificate. When he says "the passport", "the chart"
+or "the certs", he means that file and only that file.
+
+**The newest upload of that name wins, always.** He re-uploads it
+whenever anything changes and has said each time that previous versions
+are to be discarded. So: take the most recent by upload time, and
+**delete the older copies** rather than leaving them to be picked up by
+mistake. There is no merging and no "the old one said".
+
+**Never design a replacement.** The artwork exists, it is finished, and
+it is print-ready. A certificate or a badge invented in HTML because it
+was quicker to draw than to look up is wasted work and wrong.
+
+### NO MORE KURENANG
+
+The passport, the stickers and the certificates were originally another
+academy's — **KuRenang Swimming Academy**, koala mascot, "KuRenang
+Awards" roundel. Every one of those has been redrawn for Star Swim and
+is in `Star_Swim_Passport_System.pdf`.
+
+Nothing KuRenang-branded is a reference for anything, ever. Not for a
+layout, not for wording, not for a page order, not "to see what the old
+one did". The files it came in on have been deleted on his instruction.
+If a KuRenang-branded file turns up again, it is superseded by
+definition; say so and use the passport.
+
+`tests/files.test.js` asserts no committed sticker names the old
+academy. Read what it actually checks before trusting it: it searches
+the file's bytes for the string, which catches a name left in metadata
+and **cannot** catch a logo that is only pixels. The real control is
+this rule.
+
+### What is on which page
+
+16 pages, A4 landscape, so a page can be pulled without reading the
+whole file:
+
+| Page | What |
+|---|---|
+| 1–6 | Learn to Swim stage certificates: 1 Starfish · 2 Crab · 3 Octopus · 4 Turtle · 5 Whale · 6 Ray |
+| 7 | Water Discovery — stage **A** |
+| 8 | Water Explorer — stage **B** |
+| 9 | Level 3 milestone — Basic Survival and Self Rescue |
+| 10 | Level 4 milestone — Novice Swimmer |
+| 11 | Completion — Competent Swimmer |
+| 13 | The sticker sheet: every stage roundel and the three award badges |
+| 14 | The progression chart (the back page) |
+| 15–16 | The passport itself, cover and inside spread |
+
+Every stage certificate is the same layout: the stage's own colour, its
+character, the big stage mark (`2`, `B`), *Congratulations! This
+certificate is awarded to* over a ruled name line, **Examiner** and
+**Date** lines, the Star Swim Awards roundel top right, the StarSwim
+wordmark bottom right, and along the foot the strip
+`A B L1 L2 L3 L4 L5 L6 COMPLETION` with a small triangle under the one
+this certificate is for.
+
+Most of the text is converted to outlines, so `pdftotext` returns
+nothing for several pages. Render with `pdftoppm` and look.
+
 ## It is called Syllabus to everyone outside this repository
 
 Parents, coaches and the office see **Syllabus**. The word "grading"
