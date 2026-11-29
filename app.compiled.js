@@ -7456,7 +7456,14 @@ function App({
     alerts: attReportAlerts,
     locations: attLocations,
     categories: attCategories,
-    employees: adminEmployees,
+    employees: adminEmployees
+    // The monthly sheet marks a day of approved leave with the leave
+    // type's own code — AL, MC, UL — because "on leave" is not one
+    // thing to a payroll clerk. Both are already loaded for the Leave
+    // screen, so this costs no extra read.
+    ,
+    leaveRequests: leaveRequests,
+    leaveTypes: leaveTypes,
     mode: attReportMode,
     setMode: setAttReportMode,
     anchor: attReportAnchor,
@@ -29515,6 +29522,8 @@ function AttendanceReportView({
   locations,
   categories,
   employees,
+  leaveRequests,
+  leaveTypes,
   mode,
   setMode,
   anchor,
@@ -29710,30 +29719,372 @@ function AttendanceReportView({
     'Admin note': x.adminNote || '',
     'Decision': x.decision || 'Not reviewed'
   }));
+  // ── The sheet HR actually marks ────────────────────────────────────────
+  // A payroll clerk does not work from one row per worker per category.
+  // They work from a grid: names down the side, days across the top, a
+  // letter in every cell, and the month's totals on the right — the paper
+  // attendance book, which is what every one of these offices already has
+  // in a drawer. The totals table is what the figures are computed FROM;
+  // this is what a person reads, initials and files.
+  //
+  // One row per worker, not per worker-and-category: HR marks a person.
+  // The categories they worked are named in their own column, and the
+  // split that payroll needs is on the Totals sheet beside it.
+  const CODE_LEGEND = [['P', 'Present'], ['L', 'Late'], ['E', 'Left early'], ['LE', 'Late and left early'], ['?', 'Checked in, no check-out'], ['A', 'Absent'], ['AL / MC / …', 'Approved leave, by its own code'], ['*', 'Unpaid — the day is marked but not paid'], ['(blank)', 'Not scheduled']];
+  const leaveTypeById = useMemo(() => {
+    const m = {};
+    (leaveTypes || []).forEach(t => {
+      m[t.id] = t;
+    });
+    return m;
+  }, [leaveTypes]);
+
+  // crew_id|date → the leave code covering that day. Approved only: a
+  // request still waiting on a decision is not a day off yet, and marking
+  // it as one is how somebody gets paid for a day nobody agreed to.
+  const leaveByDay = useMemo(() => {
+    const m = {};
+    (leaveRequests || []).forEach(r => {
+      if (r.status !== 'approved') return;
+      const t = leaveTypeById[r.leave_type_id] || {};
+      const code = String(t.code || 'LV').toUpperCase();
+      let d = r.start_date;
+      // Bounded by the range on screen, so a year-long unpaid absence
+      // does not spin here.
+      let guard = 0;
+      while (d <= r.end_date && guard++ < 400) {
+        if (d >= from && d <= to) m[r.crew_id + '|' + d] = {
+          code,
+          paid: t.is_paid !== false
+        };
+        // addDays takes and returns a date STRING in this file. Handing
+        // it a Date gives "s.split is not a function" at render time,
+        // which React reports as a blank screen.
+        d = addDays(d, 1);
+      }
+    });
+    return m;
+  }, [leaveRequests, leaveTypeById, from, to]);
+  const sheet = useMemo(() => {
+    const days = [];
+    for (let k = from; k <= to; k = addDays(k, 1)) days.push(fromDateStr(k));
+    const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const byWorker = {};
+    const put = crew_id => {
+      const e = empById[crew_id] || {};
+      return byWorker[crew_id] = byWorker[crew_id] || {
+        crew_id,
+        worker: e.full_name || 'Unknown worker',
+        empNo: e.emp_no || '',
+        position: e.position || '',
+        department: e.department || '',
+        cats: {},
+        cell: {},
+        // Per day, for the one-page timesheet each worker signs. The
+        // grid above is what the office posts on the wall; this is what
+        // a part-timer is paid against, and it has to carry the numbers
+        // rather than the letters.
+        hrsBy: {},
+        sessBy: {},
+        lateBy: {},
+        earlyBy: {},
+        absBy: {},
+        lvBy: {},
+        scheduled: 0,
+        worked: 0,
+        absent: 0,
+        lateCount: 0,
+        lateMin: 0,
+        earlyCount: 0,
+        earlyMin: 0,
+        leave: 0,
+        unpaid: 0,
+        hours: 0
+      };
+    };
+    const bump = (o, k, n) => {
+      o[k] = (o[k] || 0) + n;
+    };
+    (shifts || []).forEach(s => {
+      const r = put(s.crew_id);
+      r.cats[(catById[s.category_id] || {}).name || '—'] = true;
+      r.scheduled += 1;
+      let code;
+      if (s.status === 'on_leave') {
+        const lv = leaveByDay[s.crew_id + '|' + s.shift_date];
+        code = lv ? lv.code : 'LV';
+        r.leave += 1;
+        bump(r.lvBy, code + '|' + s.shift_date, 1);
+      } else if (s.status === 'absent') {
+        code = 'A';
+        r.absent += 1;
+        bump(r.absBy, s.shift_date, 1);
+      } else {
+        r.worked += 1;
+        r.hours += hoursOf(s);
+        bump(r.hrsBy, s.shift_date, hoursOf(s));
+        bump(r.sessBy, s.shift_date, 1);
+        if (s.late_min > 0 && s.early_min > 0) code = 'LE';else if (s.late_min > 0) code = 'L';else if (s.early_min > 0) code = 'E';else if (s.status === 'incomplete') code = '?';else code = 'P';
+      }
+      if (s.late_min > 0) {
+        r.lateCount += 1;
+        r.lateMin += s.late_min;
+        bump(r.lateBy, s.shift_date, s.late_min);
+      }
+      if (s.early_min > 0) {
+        r.earlyCount += 1;
+        r.earlyMin += s.early_min;
+        bump(r.earlyBy, s.shift_date, s.early_min);
+      }
+      // The asterisk, not a letter of its own: a day can be absent AND
+      // unpaid, or leave AND unpaid, and collapsing those into one code
+      // would lose which it was.
+      if (s.is_unpaid_leave) {
+        r.unpaid += 1;
+        code += '*';
+      }
+      const k = s.shift_date;
+      r.cell[k] = r.cell[k] ? r.cell[k] + ' ' + code : code;
+    });
+
+    // Approved leave on a day with no shift rostered is still leave, and
+    // it is the ordinary case: nobody rosters somebody who has booked the
+    // day off. Without this the sheet shows a blank and reads as a rest
+    // day, which is the one thing HR must not be told.
+    Object.keys(leaveByDay).forEach(k => {
+      const [crew_id, date] = k.split('|');
+      if (!(employees || []).some(e => e.id === crew_id)) return;
+      const r = put(crew_id);
+      if (r.cell[date]) return;
+      const lv = leaveByDay[k];
+      r.cell[date] = lv.code + (lv.paid ? '' : '*');
+      r.leave += 1;
+      r.lvBy[lv.code + '|' + date] = 1;
+      if (!lv.paid) r.unpaid += 1;
+    });
+    const rowsOut = Object.values(byWorker).sort((a, b) => a.worker.localeCompare(b.worker));
+    return {
+      days,
+      DOW,
+      rows: rowsOut
+    };
+  }, [shifts, empById, catById, leaveByDay, employees, from, to]);
   function exportXLSX() {
     if (typeof XLSX === 'undefined') {
       alert('Excel library not loaded — use CSV export.');
       return;
     }
+    const {
+      days,
+      DOW,
+      rows: sheetRows
+    } = sheet;
+    const dayCols = days.map(d => d.getDate());
+    const TOT = ['Scheduled', 'Worked', 'Absent', 'Late', 'Late min', 'Early min', 'Leave', 'Unpaid', 'Hours'];
+    const FIXED = ['No', 'Worker', 'Employee #', 'Position', 'Category'];
+    const width = FIXED.length + dayCols.length + TOT.length;
+    const pad = n => new Array(n).fill('');
+    const aoa = [];
+    aoa.push(['STAR SWIM SDN. BHD. (202501001260)']);
+    aoa.push(['Monthly attendance — ' + rangeLabel]);
+    aoa.push(['Range ' + from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    })]);
+    aoa.push([]);
+    aoa.push(['Codes'].concat(CODE_LEGEND.map(c => c[0] + ' = ' + c[1])));
+    aoa.push([]);
+    // Weekday letters sit above the numbers, the way the paper book does
+    // it, so a weekend column is visible without counting.
+    aoa.push(pad(FIXED.length).concat(days.map(d => DOW[d.getDay()]), pad(TOT.length)));
+    aoa.push(FIXED.concat(dayCols, TOT));
+    sheetRows.forEach((r, i) => {
+      aoa.push([i + 1, r.worker, r.empNo, r.position, Object.keys(r.cats).sort().join(', ')].concat(days.map(d => r.cell[toDateStr(d)] || '')).concat([r.scheduled, r.worked, r.absent, r.lateCount, r.lateMin, r.earlyMin, r.leave, r.unpaid, Number(r.hours.toFixed(2))]));
+    });
+    aoa.push([]);
+    // How many people were in on each day. The column that answers "who
+    // was short-staffed on the 14th" without reading every row.
+    aoa.push(['', 'Present on the day', '', '', '']
+    // Counted off the sessions worked, not off the letter in the cell.
+    // Matching the code by its first letter counted LV -- leave -- as a
+    // day present, because it starts with an L.
+    .concat(days.map(d => {
+      const k = toDateStr(d);
+      return sheetRows.filter(r => (r.sessBy[k] || 0) > 0).length || '';
+    })).concat(pad(TOT.length)));
+    aoa.push([]);
+    aoa.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
+    aoa.push(['Date', '', '', 'Date', '', '', 'Date']);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{
+      wch: 4
+    }, {
+      wch: 26
+    }, {
+      wch: 12
+    }, {
+      wch: 18
+    }, {
+      wch: 16
+    }].concat(dayCols.map(() => ({
+      wch: 4.5
+    }))).concat(TOT.map(h => ({
+      wch: Math.max(9, h.length + 1)
+    })));
+    ws['!merges'] = [{
+      s: {
+        r: 0,
+        c: 0
+      },
+      e: {
+        r: 0,
+        c: Math.min(width - 1, 9)
+      }
+    }, {
+      s: {
+        r: 1,
+        c: 0
+      },
+      e: {
+        r: 1,
+        c: Math.min(width - 1, 9)
+      }
+    }, {
+      s: {
+        r: 2,
+        c: 0
+      },
+      e: {
+        r: 2,
+        c: Math.min(width - 1, 9)
+      }
+    }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Attendance sheet');
+
+    // The figures the sheet above is summarised from, split the way the
+    // two kinds of staff are paid: monthly people by unpaid days, session
+    // people by sessions attended.
     const head = FIELDS.map(f => f[1]);
-    const ws = XLSX.utils.json_to_sheet(exportRows(), {
+    const ws2 = XLSX.utils.json_to_sheet(exportRows(), {
       header: head
     });
-    ws['!cols'] = head.map(h => ({
+    ws2['!cols'] = head.map(h => ({
       wch: Math.max(11, h.length + 2)
     }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Attendance');
-    // Exceptions ride along as their own sheet — the totals say how much, this
-    // says why, and payroll needs both in the same file.
+    XLSX.utils.book_append_sheet(wb, ws2, 'Totals');
+
+    // Exceptions ride along as their own sheet — the totals say how much,
+    // this says why, and payroll needs both in the same file.
     if (exceptions.length) {
-      const ws2 = XLSX.utils.json_to_sheet(excRows(), {
+      const ws3 = XLSX.utils.json_to_sheet(excRows(), {
         header: EXC_HEAD
       });
-      ws2['!cols'] = EXC_HEAD.map(h => ({
+      ws3['!cols'] = EXC_HEAD.map(h => ({
         wch: h === 'Reason given' ? 38 : Math.max(12, h.length + 2)
       }));
-      XLSX.utils.book_append_sheet(wb, ws2, 'Exceptions');
+      XLSX.utils.book_append_sheet(wb, ws3, 'Exceptions');
+    }
+
+    // ── One timesheet per worker, each on its own tab ──────────────────
+    // The grid above is the office's copy: every name, one page, posted
+    // or filed. This is the worker's copy — hours per day, their leave
+    // broken out by type, and a line for three signatures — which is the
+    // thing a part-timer is actually paid against and the thing somebody
+    // queries when the money looks wrong.
+    //
+    // Hours, not letters. A letter says a day happened; payroll needs
+    // how long it was.
+    const activeTypes = (leaveTypes || []).filter(t => t.is_active !== false).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.label).localeCompare(String(b.label)));
+    const num = v => v ? Number(Number(v).toFixed(2)) : '';
+    const SHEET_CAP = 50;
+    const used = {};
+    const tabName = name => {
+      // Excel: 31 characters, and none of : \ / ? * [ ].
+      let t = ('TS ' + name).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31).trim();
+      let n = 2;
+      while (used[t.toLowerCase()]) {
+        const suf = ' ' + n++;
+        t = t.slice(0, 31 - suf.length) + suf;
+      }
+      used[t.toLowerCase()] = true;
+      return t;
+    };
+    sheetRows.slice(0, SHEET_CAP).forEach(r => {
+      const t = [];
+      const row = (label, byDay, totalOverride) => {
+        const vals = days.map(d => num(byDay[toDateStr(d)]));
+        const total = totalOverride !== undefined ? totalOverride : vals.reduce((n, v) => n + (Number(v) || 0), 0);
+        t.push([label].concat(vals, [num(total)]));
+      };
+      t.push(['MONTHLY TIMESHEET']);
+      t.push(['Staff member', r.worker, '', 'Employee #', r.empNo, '', 'Approver', '']);
+      t.push(['Position', r.position, '', 'Department', r.department, '', 'Date', '']);
+      t.push(['Period', rangeLabel, '', 'Signature', '', '', 'Signature', '']);
+      t.push([]);
+      t.push([''].concat(days.map(d => DOW[d.getDay()]), ['']));
+      t.push(['Day'].concat(dayCols, ['Total']));
+      row('Hours worked', r.hrsBy);
+      row('Sessions', r.sessBy);
+      row('Late (minutes)', r.lateBy);
+      row('Left early (minutes)', r.earlyBy);
+      t.push([]);
+      // Every leave type the company has, including the ones this person
+      // did not take. A row reading zero is an answer; a missing row is a
+      // question about whether it was counted at all.
+      activeTypes.forEach(ty => {
+        const code = String(ty.code || '').toUpperCase();
+        const byDay = {};
+        days.forEach(d => {
+          const k = toDateStr(d);
+          if (r.lvBy[code + '|' + k]) byDay[k] = 1;
+        });
+        t.push([ty.label + (ty.is_paid === false ? ' (unpaid)' : '')].concat(days.map(d => byDay[toDateStr(d)] ? 1 : ''), [Object.keys(byDay).length || 0]));
+      });
+      t.push(['Absent, unexcused'].concat(days.map(d => r.absBy[toDateStr(d)] ? 1 : ''), [r.absent || 0]));
+      t.push([]);
+      // The month's figures go in the Total column, under the totals of
+      // the rows above. Dropped into column G they sat in the middle of
+      // the day grid, under the 6th, which reads as a number for that
+      // day.
+      const summary = (label, v) => t.push([label].concat(pad(dayCols.length), [v]));
+      summary('Total hours worked', Number(r.hours.toFixed(2)));
+      summary('Sessions attended', r.worked);
+      summary('Days on approved leave', r.leave);
+      summary('Days unpaid', r.unpaid);
+      t.push([]);
+      t.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
+      t.push(['Date', '', '', 'Date', '', '', 'Date']);
+      const wsT = XLSX.utils.aoa_to_sheet(t);
+      wsT['!cols'] = [{
+        wch: 22
+      }].concat(dayCols.map(() => ({
+        wch: 4.5
+      })), [{
+        wch: 9
+      }]);
+      wsT['!merges'] = [{
+        s: {
+          r: 0,
+          c: 0
+        },
+        e: {
+          r: 0,
+          c: Math.min(dayCols.length, 9)
+        }
+      }];
+      XLSX.utils.book_append_sheet(wb, wsT, tabName(r.worker));
+    });
+    if (sheetRows.length > SHEET_CAP) {
+      // Said in the file rather than in an alert nobody keeps. Excel will
+      // open a workbook with two hundred tabs and nobody will use it.
+      const over = sheetRows.slice(SHEET_CAP).map(r => [r.worker]);
+      const wsO = XLSX.utils.aoa_to_sheet([['Timesheets were written for the first ' + SHEET_CAP + ' workers by name.'], ['These ' + over.length + ' are on the Attendance sheet and the Totals tab, ' + 'but have no tab of their own. Narrow the period or ask Claude to raise the cap.'], []].concat(over));
+      wsO['!cols'] = [{
+        wch: 60
+      }];
+      XLSX.utils.book_append_sheet(wb, wsO, 'Not timesheeted');
     }
     XLSX.writeFile(wb, `attendance_${from}_to_${to}.xlsx`);
   }

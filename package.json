@@ -21,6 +21,13 @@
     "app.html and intake.html, or the tests drive a different React from the one",
     "that is deployed.",
     "",
+    "xlsx is pinned to the same 0.18.5 the pages load from the CDN, and for the",
+    "same reason react is: tests/browser.js answers that CDN request from",
+    "node_modules, so a test that opens the monthly attendance workbook is",
+    "reading the library the office's copy was written by. A different version",
+    "would be a different writer, and the thing under test is the file it",
+    "produces.",
+    "",
     "qrcode, jsqr and pngjs are for scripts/make-qr.js and nothing else. The QR is",
     "generated and committed rather than drawn at view time, because the one place",
     "it is printed and pinned to a wall is the one place nobody sees a console",
@@ -32,10 +39,11 @@
     "@babel/core": "7.28.4",
     "@babel/preset-react": "7.27.1",
     "@babel/preset-typescript": "7.27.1",
+    "jsqr": "1.4.0",
+    "pngjs": "7.0.0",
+    "qrcode": "1.5.4",
     "react": "18.2.0",
     "react-dom": "18.2.0",
-    "qrcode": "1.5.4",
-    "jsqr": "1.4.0",
-    "pngjs": "7.0.0"
+    "xlsx": "0.18.5"
   }
 }

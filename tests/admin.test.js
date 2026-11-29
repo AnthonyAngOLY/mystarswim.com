@@ -1691,6 +1691,289 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'px — the rows are ragged again');
   });
 
+
+  // ── The monthly attendance workbook ───────────────────────────────────
+  // The Report screen's Excel button used to hand payroll one flat table,
+  // one row per worker per category. Nobody marks a month off a flat
+  // table: an office works from a grid — names down the side, days across
+  // the top — and a part-timer signs a page of their own. Both are now in
+  // the workbook, and both are read back here out of the real file the
+  // real component wrote, not out of the arrays it was given.
+  //
+  // AttendanceReportView is a top-level function in the bundle, so the
+  // component is rendered directly with a fixture rather than standing up
+  // a Supabase for six tables. What is under test is the writer.
+  const WB = await (async () => {
+    const out = await page.evaluate(async () => {
+      const C = 'c1aaaaaa-0000-0000-0000-000000000001';
+      const K = 'c2aaaaaa-0000-0000-0000-000000000002';
+      const sh = (crew, date, cat, start, end, extra) => Object.assign(
+        { id: crew + date + start, crew_id: crew, category_id: cat, shift_date: date,
+          start_time: start, end_time: end, status: 'on_time', late_min: 0, early_min: 0,
+          is_unpaid_leave: false, is_void: false, location_id: 'loc1' }, extra || {});
+      const props = {
+        employees: [
+          { id: C, full_name: 'Chuah Wei Tong', emp_no: 'C001', position: 'Coach', department: 'Teaching' },
+          { id: K, full_name: 'Khor Yong Ein',  emp_no: 'C002', position: 'Coach', department: 'Teaching' }
+        ],
+        categories: [{ id: 'cat1', name: 'Regular' }, { id: 'cat2', name: 'Part-time' }],
+        locations: [{ id: 'loc1', name: 'Main Pool' }],
+        alerts: [],
+        leaveTypes: [
+          { id: 'lt1', code: 'AL', label: 'Annual leave', is_paid: true,  sort_order: 1, is_active: true },
+          { id: 'lt2', code: 'UL', label: 'Unpaid leave', is_paid: false, sort_order: 2, is_active: true },
+          // Coded LWP on purpose. It begins with an L, and the headcount
+          // row used to decide who was in by the first letter of the
+          // code — so a day of unpaid leave counted as a day present.
+          { id: 'lt3', code: 'LWP', label: 'Leave without pay', is_paid: false, sort_order: 3, is_active: true }
+        ],
+        leaveRequests: [
+          // Approved: two days, the second of which has no shift rostered
+          // against it, which is the ordinary case.
+          { crew_id: C, leave_type_id: 'lt1', start_date: '2026-11-05', end_date: '2026-11-06',
+            days: 2, status: 'approved' },
+          // Still waiting on a decision. Not a day off yet.
+          { crew_id: C, leave_type_id: 'lt1', start_date: '2026-11-20', end_date: '2026-11-20',
+            days: 1, status: 'pending' },
+          { crew_id: K, leave_type_id: 'lt3', start_date: '2026-11-12', end_date: '2026-11-12',
+            days: 1, status: 'approved' }
+        ],
+        shifts: [
+          sh(C, '2026-11-02', 'cat1', '09:00', '11:00'),
+          sh(C, '2026-11-03', 'cat1', '09:00', '11:00', { status: 'late', late_min: 15 }),
+          sh(C, '2026-11-04', 'cat1', '09:00', '11:00', { status: 'early_leave', early_min: 20 }),
+          sh(C, '2026-11-05', 'cat1', '09:00', '11:00', { status: 'on_leave' }),
+          sh(C, '2026-11-09', 'cat1', '09:00', '11:00', { status: 'absent', is_unpaid_leave: true }),
+          sh(C, '2026-11-10', 'cat1', '09:00', '11:00', { status: 'incomplete' }),
+          // Two sessions in one day, and a second category for the same
+          // person — which is why the Totals tab splits and this grid
+          // does not.
+          sh(K, '2026-11-02', 'cat2', '14:00', '15:00'),
+          sh(K, '2026-11-02', 'cat1', '16:00', '17:00'),
+          sh(K, '2026-11-12', 'cat2', '14:00', '15:00', { status: 'on_leave' })
+        ],
+        mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
+        rangeLabel: 'November 2026', from: '2026-11-01', to: '2026-11-30'
+      };
+
+      const host = document.createElement('div');
+      host.id = '__hr-host';
+      document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(AttendanceReportView, props));
+      await new Promise(r => setTimeout(r, 300));
+
+      // The workbook, not the download. writeFile would hand the browser
+      // a file; what matters is what went into it.
+      let wb = null;
+      const real = XLSX.writeFile;
+      XLSX.writeFile = (w, name) => { wb = w; wb.__name = name; };
+      const btn = [...host.querySelectorAll('button')].find(b => /Excel/.test(b.textContent));
+      if (!btn) { XLSX.writeFile = real; return { error: 'no Excel button on the Report screen' }; }
+      btn.click();
+      XLSX.writeFile = real;
+      if (!wb) return { error: 'the Excel button wrote nothing' };
+
+      const sheets = {};
+      wb.SheetNames.forEach(n => {
+        sheets[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', blankrows: true });
+      });
+      root.unmount(); host.remove();
+      return { names: wb.SheetNames, file: wb.__name, sheets };
+    });
+    return out;
+  })();
+
+  await step('the Excel button writes a workbook at all', async () => {
+    if (WB.error) throw new Error(WB.error);
+    if (!/attendance_2026-11-01_to_2026-11-30\.xlsx/.test(WB.file || ''))
+      throw new Error('the file is named ' + JSON.stringify(WB.file));
+  });
+
+  await step('the workbook leads with the sheet an office marks', async () => {
+    const n = WB.names || [];
+    if (n[0] !== 'Attendance sheet')
+      throw new Error('the first tab is ' + JSON.stringify(n[0])
+        + ' — the grid is what somebody opens the file for');
+    if (n[1] !== 'Totals')
+      throw new Error('the payroll figures are not the second tab: ' + JSON.stringify(n));
+    // One tab per worker, after the summaries rather than before them.
+    if (!n.includes('TS Chuah Wei Tong') || !n.includes('TS Khor Yong Ein'))
+      throw new Error('no per-worker timesheet tabs: ' + JSON.stringify(n));
+    if (n.indexOf('TS Chuah Wei Tong') < n.indexOf('Totals'))
+      throw new Error('twenty name tabs before the totals buries them');
+  });
+
+  // The grid itself: a letter per worker per day.
+  const grid = () => {
+    const rows = WB.sheets['Attendance sheet'];
+    const hdr = rows.findIndex(r => r[0] === 'No' && r[1] === 'Worker');
+    const dayCol = (d) => rows[hdr].indexOf(d, 5);
+    const row = (who) => rows.find(r => r[1] === who);
+    return { rows, hdr, dayCol, row };
+  };
+
+  await step('every day of the month is a column, with its weekday above it', async () => {
+    const { rows, hdr } = grid();
+    if (hdr < 0) throw new Error('no header row on the attendance sheet');
+    const days = rows[hdr].slice(5, 35).filter(v => typeof v === 'number');
+    if (days.length !== 30 || days[0] !== 1 || days[29] !== 30)
+      throw new Error('November is not 1..30 across the top: ' + JSON.stringify(days));
+    // The weekday letters sit on the row above, the way the paper book
+    // does it, so a weekend is visible without counting.
+    const dow = rows[hdr - 1];
+    if (dow[5] !== 'Sun')      // 1 Nov 2026 is a Sunday
+      throw new Error('the weekday row does not line up with the dates: '
+        + JSON.stringify(dow.slice(5, 12)));
+  });
+
+  await step('each kind of day gets its own letter', async () => {
+    const { dayCol, row } = grid();
+    const r = row('Chuah Wei Tong');
+    if (!r) throw new Error('the worker is not on the sheet');
+    const on = (d) => r[dayCol(d)];
+    const want = { 2: 'P', 3: 'L', 4: 'E', 9: 'A*', 10: '?' };
+    for (const [d, code] of Object.entries(want)) {
+      if (on(Number(d)) !== code)
+        throw new Error('day ' + d + ' reads ' + JSON.stringify(on(Number(d)))
+          + ', expected ' + JSON.stringify(code));
+    }
+    // Not scheduled is blank, not a zero and not a dash: a rest day is
+    // not an event.
+    if (on(11) !== '') throw new Error('an unrostered day is not blank: ' + JSON.stringify(on(11)));
+  });
+
+  await step('approved leave carries its own code, pending leave carries none', async () => {
+    const { dayCol, row } = grid();
+    const r = row('Chuah Wei Tong');
+    if (r[dayCol(5)] !== 'AL')
+      throw new Error('a day on approved leave does not say which leave: '
+        + JSON.stringify(r[dayCol(5)]));
+    // The second day of that request has no shift rostered against it,
+    // which is the ordinary case — nobody rosters somebody who has booked
+    // the day off. A blank there would read as a rest day.
+    if (r[dayCol(6)] !== 'AL')
+      throw new Error('approved leave on a day with no shift reads as a rest day: '
+        + JSON.stringify(r[dayCol(6)]));
+    if (r[dayCol(20)] !== '')
+      throw new Error('leave nobody has approved yet is on the sheet: '
+        + JSON.stringify(r[dayCol(20)]));
+  });
+
+  await step('two sessions in one day appear as two', async () => {
+    const { dayCol, row } = grid();
+    if (row('Khor Yong Ein')[dayCol(2)] !== 'P P')
+      throw new Error('a double session reads as one: '
+        + JSON.stringify(row('Khor Yong Ein')[dayCol(2)]));
+  });
+
+  await step('the month totals sit at the end of the row', async () => {
+    const { rows, hdr, row } = grid();
+    const col = (name) => rows[hdr].indexOf(name, 35);
+    const r = row('Chuah Wei Tong');
+    const got = { Scheduled: r[col('Scheduled')], Worked: r[col('Worked')],
+                  Absent: r[col('Absent')], Late: r[col('Late')],
+                  Leave: r[col('Leave')], Unpaid: r[col('Unpaid')],
+                  Hours: r[col('Hours')] };
+    // 6 shifts: 4 worked (P, L, E, ?), 1 absent, 1 on leave. Plus the
+    // approved day with no shift, so leave is 2.
+    const want = { Scheduled: 6, Worked: 4, Absent: 1, Late: 1, Leave: 2, Unpaid: 1, Hours: 8 };
+    for (const [k, v] of Object.entries(want)) {
+      if (got[k] !== v)
+        throw new Error(k + ' reads ' + JSON.stringify(got[k]) + ', expected ' + v
+          + ' — totals: ' + JSON.stringify(got));
+    }
+  });
+
+  await step('a footer row says how many were in on each day', async () => {
+    const { rows, hdr, dayCol } = grid();
+    const f = rows.find(r => r[1] === 'Present on the day');
+    if (!f) throw new Error('no per-day headcount');
+    if (f[dayCol(2)] !== 2)
+      throw new Error('2 November had two people in and the row says '
+        + JSON.stringify(f[dayCol(2)]));
+    if (f[dayCol(5)] !== '')
+      throw new Error('a day when the only rostered person was on leave counts '
+        + JSON.stringify(f[dayCol(5)]) + ' present');
+    // LWP begins with an L. Deciding who was in by the first letter of
+    // the code counted a day of unpaid leave as a day worked, which is
+    // the direction that costs money.
+    if (f[dayCol(12)] !== '')
+      throw new Error('12 November was one person on leave without pay and nobody '
+        + 'else rostered, and the headcount says ' + JSON.stringify(f[dayCol(12)]));
+  });
+
+  await step('the per-worker timesheet carries hours, not letters', async () => {
+    const t = WB.sheets['TS Chuah Wei Tong'];
+    if (!t) throw new Error('no timesheet tab for that worker');
+    const hdr = t.findIndex(r => r[0] === 'Day');
+    if (hdr < 0) throw new Error('the timesheet has no day header');
+    const dayCol = (d) => t[hdr].indexOf(d, 1);
+    const row = (label) => t.find(r => r[0] === label);
+    const hrs = row('Hours worked');
+    if (!hrs) throw new Error('no hours row');
+    if (hrs[dayCol(2)] !== 2)
+      throw new Error('2 November was a two-hour session and the sheet says '
+        + JSON.stringify(hrs[dayCol(2)]));
+    const total = t[hdr].indexOf('Total');
+    if (hrs[total] !== 8)
+      throw new Error('the hours do not total 8: ' + JSON.stringify(hrs[total]));
+    if (row('Sessions')[dayCol(2)] !== 1) throw new Error('the session count is wrong');
+    if (row('Late (minutes)')[dayCol(3)] !== 15)
+      throw new Error('fifteen minutes late is not on the timesheet');
+  });
+
+  await step('the timesheet names every leave type, including the ones untaken', async () => {
+    const t = WB.sheets['TS Chuah Wei Tong'];
+    const hdr = t.findIndex(r => r[0] === 'Day');
+    const dayCol = (d) => t[hdr].indexOf(d, 1);
+    const total = t[hdr].indexOf('Total');
+    const al = t.find(r => r[0] === 'Annual leave');
+    const ul = t.find(r => r[0] === 'Unpaid leave (unpaid)');
+    if (!al) throw new Error('no annual leave row');
+    if (!ul) throw new Error('a leave type nobody took has no row — a row reading zero '
+      + 'is an answer, a missing row is a question about whether it was counted');
+    if (al[dayCol(5)] !== 1 || al[dayCol(6)] !== 1)
+      throw new Error('the two approved days are not both on the leave row');
+    if (al[total] !== 2) throw new Error('annual leave does not total 2: ' + JSON.stringify(al[total]));
+    if (ul[total] !== 0) throw new Error('untaken leave does not total 0');
+    if (!t.some(r => r[0] === 'Absent, unexcused')) throw new Error('nothing counts absences');
+    // The month's figures belong under the Total column, with the totals
+    // of the rows above them. Dropped into the middle of the day grid
+    // they read as a number for that day.
+    const hoursRow = t.find(r => r[0] === 'Total hours worked');
+    if (!hoursRow) throw new Error('no month summary on the timesheet');
+    if (hoursRow[total] !== 8)
+      throw new Error('the month total is not in the Total column: '
+        + JSON.stringify(hoursRow.filter(v => v !== '')));
+    if (t.find(r => r[0] === 'Days unpaid')[total] !== 1)
+      throw new Error('the unpaid day count is not where the others are');
+  });
+
+  await step('every sheet carries a line for the three signatures', async () => {
+    for (const name of ['Attendance sheet', 'TS Chuah Wei Tong']) {
+      const rows = WB.sheets[name];
+      const sig = rows.find(r => r[0] === 'Prepared by');
+      if (!sig) throw new Error(name + ' has nowhere to sign');
+      if (!sig.includes('Checked by') || !sig.includes('Approved by'))
+        throw new Error(name + ' names fewer than three signatures: ' + JSON.stringify(sig));
+    }
+  });
+
+  await step('the codes are explained on the sheet, not in somebody’s head', async () => {
+    const rows = WB.sheets['Attendance sheet'];
+    const legend = rows.find(r => r[0] === 'Codes');
+    if (!legend) throw new Error('no legend row');
+    const text = legend.join(' ');
+    for (const c of ['P = Present', 'A = Absent', 'L = Late', '* = Unpaid']) {
+      if (!text.includes(c)) throw new Error('the legend does not explain ' + c + ': ' + text);
+    }
+    if (!/STAR SWIM SDN\. BHD\./.test((rows[0] || []).join(' ')))
+      throw new Error('the sheet does not say whose it is');
+    if (!/November 2026/.test((rows[1] || []).join(' ')))
+      throw new Error('the sheet does not say which month it is');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

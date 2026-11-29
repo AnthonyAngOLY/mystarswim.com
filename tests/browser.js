@@ -44,7 +44,11 @@ const CDN = {
   'react.production.min.js':     'react/umd/react.production.min.js',
   'react.development.js':        'react/umd/react.development.js',
   'react-dom.production.min.js': 'react-dom/umd/react-dom.production.min.js',
-  'react-dom.development.js':    'react-dom/umd/react-dom.development.js'
+  'react-dom.development.js':    'react-dom/umd/react-dom.development.js',
+  // Without this the admin bundle loads with XLSX undefined, every export
+  // button takes its "library not loaded" branch, and a suite that
+  // believed it was covering the exports was covering the alert.
+  'xlsx.full.min.js':            'xlsx/dist/xlsx.full.min.js'
 };
 
 async function offline(page) {
