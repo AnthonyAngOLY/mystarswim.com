@@ -144,29 +144,61 @@ taught. The refusal lives in the database, not in the admin screen,
 because a confirmation that only exists in JavaScript is one a stray
 call skips.
 
-## Star_Swim_Passport_System.pdf is the passport. Nothing else is.
+## The passport is the file Anthony last uploaded. Nothing else is.
 
-Anthony uploads a file called **`Star_Swim_Passport_System.pdf`**. That
-file is the syllabus, the stage artwork, the stickers, the progression
-chart and every certificate. When he says "the passport", "the chart"
-or "the certs", he means that file and only that file.
+Currently **`STAR_SWIM_PASSPORT_SYLLABUS.pdf`** (30 November 2026).
+Before that it was `Star_Swim_Passport_System.pdf`, which has been
+deleted. That one file is the syllabus, the stage artwork, the
+stickers, the progression chart and every certificate. When he says
+"the passport", "the chart" or "the certs", he means it and only it.
 
-**The newest upload of that name wins, always.** He re-uploads it
-whenever anything changes and has said each time that previous versions
-are to be discarded. So: take the most recent by upload time, and
-**delete the older copies** rather than leaving them to be picked up by
-mistake. There is no merging and no "the old one said".
+**The newest upload wins, always — and the name is not the rule.** It
+has already changed once. Go by upload time and by what the file
+contains, not by matching a filename, or a re-upload under a new name
+reads as a second document to reconcile against the first. There is no
+merging and no "the old one said".
+
+**Delete the older copies** rather than leaving them to be picked up by
+mistake. He has said this each time he re-uploads.
 
 **Never design a replacement.** The artwork exists, it is finished, and
 it is print-ready. A certificate or a badge invented in HTML because it
 was quicker to draw than to look up is wasted work and wrong.
+
+### If the art looks wrong, measure the file before blaming the art
+
+The 28 November upload drew the background's stripes and dots *over*
+the dolphin, with a faint rectangle around him. It was not a drawing
+mistake. That PDF had been written with **transparency flattening** on:
+page 1 alone held **526 JPEG tiles at 150 ppi**, and the whole 16-page
+file contained not one `/SMask`, `/Group /Transparency` or `/BM`. 150
+ppi is the gradient-and-mesh resolution of Illustrator's Medium
+Resolution flattener preset — a fingerprint. The rectangle was an
+atomic-region seam; the wash over the dolphin was a blend that had been
+isolated in the `.ai` and lost its isolation when flattened.
+
+The 30 November upload is the same art exported unflattened: 2 images
+on page 1 instead of 526, 300 soft masks, 1188 transparency groups,
+7.2 MB instead of 21.9 MB, and the dolphin renders clean at 600 dpi.
+
+So the check, when a page looks wrong:
+
+```
+pdfimages -list -f 1 -l 1 <file> | wc -l      # hundreds = flattened
+grep -c /SMask <file>                          # zero = flattened
+```
+
+And the fix is always in Illustrator, never in the PDF — flattening
+cannot be undone. Save As → Adobe PDF, Compatibility **Acrobat 5 (PDF
+1.4)** or higher. `PDF/X-1a:2001` and `Acrobat 4 (PDF 1.3)` force
+flattening and grey the option out.
 
 ### NO MORE KURENANG
 
 The passport, the stickers and the certificates were originally another
 academy's — **KuRenang Swimming Academy**, koala mascot, "KuRenang
 Awards" roundel. Every one of those has been redrawn for Star Swim and
-is in `Star_Swim_Passport_System.pdf`.
+is in the passport file named above.
 
 Nothing KuRenang-branded is a reference for anything, ever. Not for a
 layout, not for wording, not for a page order, not "to see what the old
