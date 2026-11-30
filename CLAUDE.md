@@ -284,9 +284,28 @@ people use. SSM and the NRIC both read ANG KANG KEAM; a form filled in
 as "Anthony Ang" cannot be reconciled with the photo ID uploaded beside
 it, which is what Twilio's error 18604 is about.
 
-The invoice and receipt layouts in `app.js` still print only the old
-number, in `printInvoice`, `printInvoiceAndReceipt` and `printReceipt`.
-That is worth correcting — LHDN e-invoicing works off the new one.
+**Both numbers are already on every financial document**, in the order
+`202501001260 (1602674-U)` — new first, because that is the one LHDN
+e-invoicing and any registry lookup works off, with the old one beside
+it for anyone who has filed with us before. That covers `printInvoice`,
+`printReceipt`, `printCreditNote`, `printInvoiceAndReceipt`, `printPV`,
+`printDirectory`, `printRevenueStatement` and
+`printReplacementTracker`, and `tests/files.test.js` fails on a bare
+`1602674-U` that is not preceded by the new number. The schedule and
+account-summary prints carry no company block at all, which is right:
+they are internal, not financial.
+
+This paragraph used to say the opposite — that the layouts printed only
+the old number — long after it had been fixed, and that stale sentence
+got repeated to Anthony as a finding. A note about work still to do has
+to be deleted when the work is done, or it becomes a false report with
+the repo's own authority behind it.
+
+Still genuinely wrong, and small: `ADMIN_COMPANY.name` in `app.js`
+reads `STAR SWIM SDN BHD` without the full stops, and the printed
+layouts say `Star Swim Sdn Bhd` in title case. The legal name is
+`STAR SWIM SDN. BHD.`, and on an invoice — which LHDN matches against
+SSM — it should be exact.
 
 **Not recorded here, deliberately:** the Maybank account number. A
 payment instrument does not belong in version control, and nothing in
