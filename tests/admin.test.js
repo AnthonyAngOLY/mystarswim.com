@@ -921,7 +921,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
           syllabus_body: 'Malaysia Aquatics',
           syllabus_name: 'BADGES \u2014 Swimming Proficiency Test',
           syllabus_version: '1.0', syllabus_note: 'A MAS award is separate.' },
-        { id: 'pr2', name: 'Water Discovery', subtitle: 'Toddlers', is_active: true }
+        { id: 'pr2', name: 'Water Discovery', subtitle: 'Toddlers', is_active: true },
+        { id: 'pr3', name: 'Swim Starters', subtitle: 'Toddlers', is_active: true }
       ],
       milestones: [
         { id: 'ms1', program_id: 'pr1', level_no: 1, name: 'Guppy', certificate: false, is_active: true },
@@ -929,15 +930,21 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         // Water Discovery needs a level of its own, or the "no levels"
         // empty state fires and the assertion below passes on the wrong
         // sentence -- which is exactly what it did.
-        { id: 'ms3', program_id: 'pr2', level_no: 1, name: 'Droplet', certificate: false, is_active: true }
+        { id: 'ms3', program_id: 'pr2', level_no: 1, name: 'Droplet', certificate: false, is_active: true },
+        { id: 'ms4', program_id: 'pr3', level_no: 1, name: 'Starfish', certificate: false, is_active: true }
       ],
       tasks: [
         { id: 't1', milestone_id: 'ms1', name: 'Submerges whole head', sort_order: 1, is_active: true },
         { id: 't2', milestone_id: 'ms1', name: 'Blows bubbles', sort_order: 2, is_active: true },
         { id: 't3', milestone_id: 'ms3', name: 'Enters without distress', sort_order: 1, is_active: true }
       ],
-      // pr1 is graded by a lesson type; pr2 is pointed at by nothing.
-      lessonTypes: [{ id: 'lt1', name: 'Learn to Swim', grading_program_id: 'pr1' }],
+      // pr1 is graded by a lesson type; pr3 is reached ONLY through a
+      // package, which is the case that reads as unused if this screen
+      // still counts lesson types alone; pr2 is pointed at by nothing.
+      lessonTypes: [{ id: 'lt1', name: 'Learn to Swim', grading_program_id: 'pr1' },
+                    { id: 'lt2', name: 'Toddler Splash', grading_program_id: null }],
+      packages: [{ id: 'pk1', lesson_type_id: 'lt2', name: 'Term of 8',
+                   grading_program_id: 'pr3' }],
       onReload: () => Promise.resolve()
     }));
   });
@@ -1097,8 +1104,27 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const t = await page.locator('#gr-host').innerText();
     // The exact phrase, not "grades nobody" -- the empty-state sentence
     // for a programme with no levels ends in those same two words.
-    if (!/no lesson type points at this/i.test(t))
+    if (!/no lesson type or package points at this/i.test(t))
       throw new Error('an unused programme looks live: ' + JSON.stringify(t.slice(0, 300)));
+  });
+
+  // THE ONE THE MOVE BREAKS. Since the syllabus moved onto the package,
+  // a ladder half the school is climbing can be reached without a single
+  // lesson type naming it. A screen counting lesson types alone prints
+  // "nobody is on it" over it -- and prints it on the delete warning,
+  // where it is the one sentence somebody reads before confirming.
+  await step('a syllabus reached only through a package is not called unused', async () => {
+    await page.locator('#gr-host button').filter({ hasText: 'Swim Starters' }).first().click();
+    await page.waitForTimeout(400);
+    const t = await page.locator('#gr-host').innerText();
+    if (/points at this/i.test(t))
+      throw new Error('a syllabus a package points at reads as used by nothing: '
+        + JSON.stringify(t.slice(0, 300)));
+    // And it names which package, through its lesson type, because
+    // "Term of 8" on its own is not findable in a settings screen.
+    if (!/Toddler Splash · Term of 8/.test(t))
+      throw new Error('it does not say where the syllabus is reached from: '
+        + JSON.stringify(t.slice(0, 300)));
   });
 
   await step('a level that offers a certificate is marked as one', async () => {
@@ -2298,14 +2324,96 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
     const i = src.indexOf('function ParentsView(');
     const t = src.slice(i, i + 40000);
-    // Gated on the lesson type carrying a syllabus. A button that opens
-    // an empty panel is worse than no button.
-    if (!/syllabusFor/.test(t))
-      throw new Error('the account view does not work out whether there is a syllabus');
-    if (!/grading_program_id/.test(t))
-      throw new Error('it is not reading the lesson type\'s syllabus to decide');
-    if (!/swSyl && <button/.test(t))
-      throw new Error('the Syllabus button is drawn whether or not there is one');
+    // Gated on there being a ladder. A button that opens an empty panel
+    // is worse than no button.
+    //
+    // And through the shared rule, not its own copy of it: two screens
+    // each deciding what a swimmer is on is how the badge in one table
+    // and the panel on another come to name different syllabuses for
+    // the same child, with nothing on screen to say which is right.
+    if (!/enrolmentSyllabusId\(/.test(t))
+      throw new Error('the account view works the syllabus out for itself instead of '
+        + 'asking enrolmentSyllabusId, which is the one place the rule lives');
+    if (!/rowProg\s*$|rowProg\s*\n\s*\?/m.test(t) && !/rowProg\s*\?/.test(t))
+      throw new Error('the Syllabus cell is drawn whether or not there is a syllabus');
+    // In the enrolment row, beside the package that decides it -- not up
+    // in the swimmer's header, where one button has to stand for a
+    // swimmer who may be on two lesson types and so two syllabuses.
+    const head = t.slice(t.indexOf('parent-swimmer-actions'),
+                         t.indexOf('parent-swimmer-actions') + 1200);
+    if (/Syllabus/.test(head))
+      throw new Error('the Syllabus button is back in the swimmer header rather than '
+        + 'in the row with the lesson type and the package');
+    if (!/<th>Syllabus<\/th>/.test(t))
+      throw new Error('the enrolment table has no Syllabus column');
+  });
+
+  // AND THE RULE ITSELF, RUN. The check above asks whether the right
+  // words are in the file, which is how the lessonTypeById[id] fault got
+  // past its predecessor. This one calls the function.
+  //
+  // The rule has to be student_syllabus_id()'s rule exactly: the package
+  // first, the lesson type behind it, and across several enrolments the
+  // first by the lesson type's sort order. A swimmer reads the same here
+  // as on their parent's phone or they read wrong on one of them.
+  await step('the package decides the syllabus, and the lesson type still catches', async () => {
+    const out = await page.evaluate(() => {
+      const lts = {
+        lt1: { id:'lt1', name:'Learn to Swim',  sort_order:1, grading_program_id:'pr1' },
+        lt2: { id:'lt2', name:'Toddler Splash', sort_order:2, grading_program_id:'pr2' }
+      };
+      const pks = {
+        pk1: { id:'pk1', lesson_type_id:'lt1', grading_program_id:'pr3' },
+        pk2: { id:'pk2', lesson_type_id:'lt1', grading_program_id:null }
+      };
+      const ltBy = (id) => lts[id] || null;
+      const pkBy = (id) => pks[id] || null;
+      const go = (stu) => {
+        const h = swimmerSyllabus(stu, ltBy, pkBy);
+        return h ? h.programId : null;
+      };
+      return {
+        pkgWins:   go({ enrollments:[{ lessonTypeId:'lt1', packageId:'pk1' }] }),
+        pkgBlank:  go({ enrollments:[{ lessonTypeId:'lt1', packageId:'pk2' }] }),
+        noPkg:     go({ enrollments:[{ lessonTypeId:'lt1', packageId:null }] }),
+        legacy:    go({ lessonTypeIds:['lt1'] }),
+        order:     go({ enrollments:[{ lessonTypeId:'lt2', packageId:null },
+                                     { lessonTypeId:'lt1', packageId:null }] }),
+        none:      go({ enrollments:[] }),
+        // An id that resolves to nothing must not crash the row it is on.
+        ghost:     go({ enrollments:[{ lessonTypeId:'nope', packageId:'nope' }] }),
+        // And the half the Accounts row uses on its own, per enrolment.
+        rowPkg:    enrolmentSyllabusId(lts.lt1, pks.pk1),
+        rowFall:   enrolmentSyllabusId(lts.lt1, pks.pk2),
+        rowNoPkg:  enrolmentSyllabusId(lts.lt1, null),
+        rowNone:   enrolmentSyllabusId(null, null)
+      };
+    });
+    const want = { pkgWins:'pr3', pkgBlank:'pr1', noPkg:'pr1', legacy:'pr1',
+                   order:'pr1', none:null, ghost:null,
+                   rowPkg:'pr3', rowFall:'pr1', rowNoPkg:'pr1', rowNone:null };
+    const why = {
+      pkgWins: 'the package did not outrank the lesson type, which is the whole move',
+      pkgBlank: 'a package naming no syllabus blanked the swimmer instead of falling '
+              + 'back to the lesson type',
+      noPkg: 'an enrolment with no package at all lost its ladder — package_id is '
+           + 'nullable, so this is an ordinary swimmer, not an edge case',
+      legacy: 'a swimmer loaded without enrolment rows lost their ladder',
+      order: 'it did not take the first lesson type by sort order, so this screen and '
+           + 'the parent app can name different syllabuses for one child',
+      none: 'a swimmer on nothing was given a syllabus',
+      ghost: 'an unresolvable id was treated as a syllabus',
+      rowPkg: 'the Accounts row would show the lesson type\'s syllabus over the '
+            + 'package\'s, which is the setting it sits next to',
+      rowFall: 'a package naming none left the Accounts row blank instead of '
+             + 'falling back to the lesson type',
+      rowNoPkg: 'an enrolment with no package showed no syllabus in the row',
+      rowNone: 'a row with neither was given a syllabus'
+    };
+    for (const k of Object.keys(want))
+      if (out[k] !== want[k])
+        throw new Error(why[k] + ' (' + k + ': expected ' + JSON.stringify(want[k])
+          + ', got ' + JSON.stringify(out[k]) + ')');
   });
 
   // THE BUG THE CHECK ABOVE DID NOT CATCH, because it asked whether the

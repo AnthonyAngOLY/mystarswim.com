@@ -1490,6 +1490,155 @@ const FILES = [
           + offenders.join(', ') + '. Add `with (security_invoker = true)`, or add the '
           + 'name to ALLOWED_OWNER_RIGHTS here with a reason if it is meant to run as '
           + 'its owner the way the public timetable does.');
+    } },
+  { file: 'supabase_syllabus_on_package.sql',
+    probe: () => {
+      const PKG  = '55555555-5555-5555-5555-555555555555';
+      const PKG2 = '66666666-6666-6666-6666-666666666666';
+      const stu = q(`select id from students limit 1`);
+      const lt  = q(`select id from scheduler_lesson_types
+                      where grading_program_id is not null limit 1`);
+      if (!lt) throw new Error('no graded lesson type in the fixture, so there is '
+        + 'nothing to prove the fallback against');
+      const was  = q(`select grading_program_id from scheduler_lesson_types where id='${lt}'`);
+      const wasName = q(`select name from grading_programs where id='${was}'`);
+      // Any other syllabus will do. Named by lookup rather than by
+      // string so a rename somewhere else cannot quietly turn this probe
+      // into a comparison of two nulls.
+      const other = q(`select id from grading_programs where id <> '${was}'
+                        order by sort_order nulls last, name limit 1`);
+      const otherName = q(`select name from grading_programs where id='${other}'`);
+      if (!other) throw new Error('only one syllabus exists, so nothing here can move');
+      const prog = () => q(`select student_grading('${stu}')->'program'->>'name'`);
+      const rerun = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+                       + path.join(WORK, 'supabase_syllabus_on_package.sql'));
+        if (r.status !== 0)
+          throw new Error('the file does not survive a second run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      };
+
+      try {
+        // ── 1. The column, and the key that keeps it honest ──────────
+        if (q(`select count(*) from information_schema.columns
+                where table_schema='public' and table_name='packages'
+                  and column_name='grading_program_id'`) !== '1')
+          throw new Error('the package has nowhere to carry a syllabus');
+        if (q(`select count(*) from pg_constraint
+                where conname='packages_grading_program_fkey'`) !== '1')
+          throw new Error('a package can point at a syllabus id that does not exist');
+
+        // ── 2. THE ONE THAT MATTERS. Nothing moved on the day it ran ──
+        // This fixture's enrolment has no package at all, which is
+        // exactly the case the lesson-type fallback exists for --
+        // student_enrollments.package_id is nullable in the live table.
+        // Without the fallback this swimmer's ladder would vanish, and
+        // an empty answer from student_grading means "not on a
+        // syllabus", which is a normal thing to be told. Nothing would
+        // say a word.
+        if (q(`select coalesce(package_id::text,'') from student_enrollments
+                where student_id='${stu}'`) !== '')
+          throw new Error('the enrolment already carries a package, so this is not '
+            + 'testing the fallback at all');
+        if (prog() !== wasName)
+          throw new Error('a swimmer whose enrolment has no package lost their '
+            + 'syllabus: expected ' + wasName + ', got ' + JSON.stringify(prog()));
+
+        // ── 3. One function answers it, and both callers ask it ──────
+        // The last time two functions worked this out in their own
+        // words, every coach's class list came up blank for a week.
+        if (q(`select coalesce(student_syllabus_id('${stu}')::text,'')`) !== was)
+          throw new Error('the one function disagrees with the panel it feeds');
+        for (const fn of ['student_grading', 'my_roster_grading']) {
+          if (!/student_syllabus_id/.test(q(`select prosrc from pg_proc where proname='${fn}'`)))
+            throw new Error(fn + ' works the syllabus out for itself again, so the '
+              + 'badge and the ladder can disagree');
+        }
+
+        // ── 4. The package outranks the lesson type ──────────────────
+        q(`insert into packages (id, lesson_type_id, name, grading_program_id)
+             values ('${PKG}', '${lt}', 'Term of 8', '${other}');
+           update student_enrollments set package_id='${PKG}' where student_id='${stu}'`);
+        if (prog() !== otherName)
+          throw new Error('the package was ignored: still on ' + JSON.stringify(prog()));
+        if (q(`select name from grading_programs
+                where id = student_syllabus_id('${stu}')`) !== otherName)
+          throw new Error('the two answers parted company the moment they differed');
+
+        // ── 5. A package that names none falls back, it does not blank ─
+        q(`update packages set grading_program_id = null where id='${PKG}'`);
+        if (prog() !== wasName)
+          throw new Error('a package with no syllabus of its own took the swimmer off '
+            + 'the ladder instead of falling back to the lesson type: '
+            + JSON.stringify(prog()));
+
+        // ── 6. Run it twice: it seeds the blank and spares the chosen ─
+        // The seed is the whole reason nothing changes on the day it
+        // runs, and a seed that overwrote would undo the office's work
+        // every time the file was re-run.
+        q(`insert into packages (id, lesson_type_id, name, grading_program_id)
+             values ('${PKG2}', '${lt}', 'Trial', '${other}')`);
+        rerun();
+        if (q(`select coalesce(grading_program_id::text,'') from packages where id='${PKG}'`) !== was)
+          throw new Error('re-running did not carry the lesson type down to a blank package');
+        if (q(`select coalesce(grading_program_id::text,'') from packages where id='${PKG2}'`) !== other)
+          throw new Error('re-running overwrote a syllabus somebody had already chosen '
+            + 'on the package — every re-run would undo the office');
+
+        // ── 7. The badge on the class list reads the package too ─────
+        const SID = '77777777-7777-7777-7777-777777777777';
+        q(`update packages set grading_program_id='${other}' where id='${PKG}'`);
+        rosterCoachToClass(SID, 2);
+        q(`update _test_state set office = false`);
+        let badge;
+        try {
+          badge = q(`select program_name from my_roster_grading(
+                       date_trunc('week', current_date)::date,
+                       date_trunc('week', current_date)::date + 6)`);
+        } finally {
+          q(`update _test_state set office = true`);
+          unrosterCoach(SID);
+          q(`delete from scheduler_instructors where id='${TEST_INSTRUCTOR}'`);
+        }
+        if (badge !== otherName)
+          throw new Error('the badge on the class list still reads the lesson type '
+            + 'while the panel under the name reads the package: ' + JSON.stringify(badge));
+
+        // ── 8. Who may ask ───────────────────────────────────────────
+        // It takes a student id and checks nobody's ownership, like
+        // grading_ladder. Left to PUBLIC it is a way to read any child's
+        // placement with the anon key, which is printed in every page.
+        if (q(`select has_function_privilege('anon',
+                 'public.student_syllabus_id(uuid)', 'execute')`) === 't')
+          throw new Error('anon can call student_syllabus_id');
+        mayCall('student_syllabus_id(uuid)');
+        if (q(`select has_function_privilege('authenticated',
+                 'public.my_roster_grading(date,date)', 'execute')`) !== 't')
+          throw new Error('re-creating my_roster_grading lost the grant the coach app '
+            + 'signs in with');
+        mayCall('student_grading(uuid)');
+
+        // ── 9. The office is told what is actually pointing at it ────
+        // Before this, usage named only lesson types. A syllabus
+        // reached entirely through packages read as "nobody is on it",
+        // which is the wrong thing to be told on a delete warning.
+        const u = JSON.parse(q(`select grading_program_usage('${other}')`));
+        if (!Array.isArray(u.packages))
+          throw new Error('usage does not report packages at all');
+        if (!u.packages.some(x => /Term of 8/.test(x.name || '')))
+          throw new Error('a package pointing at this syllabus is not named: '
+            + JSON.stringify(u.packages));
+        // The key goes LAST so an old screen ignores it; everything that
+        // was there before it must still be there.
+        for (const k of ['lesson_types', 'stages', 'tasks', 'swimmers', 'awards'])
+          if (!(k in u)) throw new Error('re-creating usage dropped ' + k);
+      } finally {
+        // Put the fixture back exactly as it was found. A later file
+        // would otherwise see a swimmer on a syllabus nobody pointed
+        // them at, and fail for a reason that looks nothing like its own.
+        q(`update student_enrollments set package_id = null where student_id='${stu}';
+           delete from packages where id in ('${PKG}','${PKG2}')`);
+      }
     } }
 ];
 

@@ -144,8 +144,20 @@ create table if not exists weekly_sessions (
   start_minute integer, duration_minutes integer);
 create table if not exists weekly_session_students (
   id uuid primary key default gen_random_uuid(), session_id uuid, student_id uuid);
+-- package_id is nullable in the live table and that matters: a swimmer
+-- enrolled without one has no package to carry a syllabus, which is why
+-- the lesson type stays as the fallback.
 create table if not exists student_enrollments (
-  student_id uuid, lesson_type_id uuid);
+  student_id uuid, lesson_type_id uuid, package_id uuid, quantity integer);
+
+-- The scheduler's own. Columns taken from what app.js actually inserts
+-- into it, not from what a function seemed to want.
+create table if not exists packages (
+  id uuid primary key default gen_random_uuid(),
+  lesson_type_id uuid, branch_id uuid, name text,
+  pax integer, amount numeric, billing_mode text, billing_count integer,
+  is_group boolean, fallback_per_pax numeric,
+  sort_order integer, is_active boolean not null default true);
 create table if not exists admin_employees (
   id uuid primary key default gen_random_uuid(), full_name text);
 

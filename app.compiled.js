@@ -4930,6 +4930,7 @@ function App({
           billing_count: extra.billingCount === '' || extra.billingCount == null ? null : Number(extra.billingCount),
           is_group: !!extra.isGroup,
           fallback_per_pax: extra.fallbackPerPax === '' || extra.fallbackPerPax == null ? null : Number(extra.fallbackPerPax),
+          grading_program_id: extra.gradingProgramId || null,
           sort_order: siblings.length + 1,
           is_active: true
         });
@@ -7665,6 +7666,7 @@ function App({
     packages: activePackages(),
     products: products,
     packageById: packageById,
+    gradingPrograms: gradingPrograms,
     familyGroups: currentBranchId && currentBranchId !== 'all' ? (familyGroups || []).filter(g => {
       const gid = g.id;
       return (studentsWithGroups || []).some(s => (s.familyGroupIds || []).includes(gid) && (!s.branchId || s.branchId === currentBranchId));
@@ -7894,6 +7896,7 @@ function App({
     milestones: gradingMilestones,
     tasks: gradingTasks,
     lessonTypes: options.lessonTypes,
+    packages: options.packages,
     onReload: loadGrading
   }), adminSection === 'classPolicy' && /*#__PURE__*/React.createElement(ClassPolicyView, null), adminSection === 'summary' && /*#__PURE__*/React.createElement(SummaryView, {
     summary: summary,
@@ -9709,9 +9712,17 @@ function PackageEditor({
   row,
   onSave,
   onCancel,
-  training
+  training,
+  gradingPrograms
 }) {
   const [name, setName] = useState(row.name || '');
+  // Which ladder a swimmer on THIS package climbs. The package is what
+  // the family bought, and two families in the same class can be on
+  // different ones -- a trial, a term, a family bundle -- so this is
+  // where the question belongs. Blank means "whatever the lesson type
+  // says", which is not a tidy-up: an enrolment can have no package at
+  // all, and the lesson type is the only thing left holding the answer.
+  const [prog, setProg] = useState(row.grading_program_id || '');
   const [pax, setPax] = useState(row.pax == null ? '' : String(row.pax));
   const [amount, setAmount] = useState(row.amount == null ? '' : String(row.amount));
   const [mode, setMode] = useState(row.billing_mode === 'credit' ? 'credit' : 'monthly');
@@ -9770,7 +9781,27 @@ function PackageEditor({
     onMode: setMode,
     onCount: setCount,
     training: training
-  })), /*#__PURE__*/React.createElement("label", {
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      marginTop: 10,
+      maxWidth: 380
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Syllabus"), /*#__PURE__*/React.createElement("select", {
+    className: "input",
+    value: prog,
+    onChange: e => setProg(e.target.value)
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, "Use the lesson type's"), (gradingPrograms || []).filter(p => p.is_active !== false).map(p => /*#__PURE__*/React.createElement("option", {
+    key: p.id,
+    value: p.id
+  }, p.name, p.subtitle ? ` — ${p.subtitle}` : ''))), /*#__PURE__*/React.createElement("div", {
+    className: "hint",
+    style: {
+      marginTop: 4
+    }
+  }, "Which ladder a swimmer on this package is graded against. Left as “use the lesson type's”, they stay on whatever the lesson type is set to.")), /*#__PURE__*/React.createElement("label", {
     className: "gb-check",
     style: {
       marginTop: 10
@@ -9815,7 +9846,8 @@ function PackageEditor({
         billing_mode: mode,
         billing_count: count === '' ? null : Number(count),
         is_group: isGroup,
-        fallback_per_pax: fallback === '' ? null : Number(fallback)
+        fallback_per_pax: fallback === '' ? null : Number(fallback),
+        grading_program_id: prog || null
       });
     }
   }, "Save")));
@@ -9954,6 +9986,7 @@ function GradingAdminView({
   milestones,
   tasks,
   lessonTypes,
+  packages,
   onReload
 }) {
   const [progId, setProgId] = useState(null);
@@ -9979,9 +10012,25 @@ function GradingAdminView({
   const prog = (programs || []).find(p => p.id === progId) || (programs || [])[0] || null;
   const levels = (milestones || []).filter(m => m.program_id === prog?.id).sort((a, b) => (a.level_no || 0) - (b.level_no || 0));
   const tasksFor = msId => (tasks || []).filter(t => t.milestone_id === msId).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  // Which lesson types send children up this ladder. Worth showing: a
-  // programme nothing points at grades nobody.
-  const usedBy = pid => (lessonTypes || []).filter(lt => lt.grading_program_id === pid);
+  // What sends children up this ladder. Worth showing: a programme
+  // nothing points at grades nobody.
+  //
+  // Both halves of the rule, because since the syllabus moved onto the
+  // package a ladder can be reached entirely through packages and never
+  // be named by a lesson type. Counting only lesson types would print
+  // "nobody is on it" over a syllabus half the school is climbing, and
+  // the delete warning would understate what it is about to orphan.
+  const usedBy = pid => {
+    const lts = (lessonTypes || []).filter(lt => lt.grading_program_id === pid);
+    const pks = (packages || []).filter(pk => pk.grading_program_id === pid).map(pk => {
+      const lt = (lessonTypes || []).find(x => x.id === pk.lesson_type_id);
+      return {
+        id: pk.id,
+        name: (lt ? lt.name + ' · ' : '') + pk.name
+      };
+    });
+    return lts.concat(pks);
+  };
   async function run(fn) {
     setBusy(true);
     setErr('');
@@ -10314,7 +10363,7 @@ function GradingAdminView({
     style: {
       color: '#B45309'
     }
-  }, "no lesson type points at this — nobody is on it"), usage && usage.program?.id === prog.id && usage.swimmers > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, ' · ', /*#__PURE__*/React.createElement("b", null, usage.swimmers, " swimmer", usage.swimmers === 1 ? '' : 's', " with progress recorded"))), usage && usage.program?.id === prog.id && usage.swimmers > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "no lesson type or package points at this — nobody is on it"), usage && usage.program?.id === prog.id && usage.swimmers > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, ' · ', /*#__PURE__*/React.createElement("b", null, usage.swimmers, " swimmer", usage.swimmers === 1 ? '' : 's', " with progress recorded"))), usage && usage.program?.id === prog.id && usage.swimmers > 0 && /*#__PURE__*/React.createElement("div", {
     className: "small",
     style: {
       marginTop: 4,
@@ -11537,6 +11586,7 @@ function SettingsView({
       }, /*#__PURE__*/React.createElement(LessonTypePackages, {
         lessonType: r,
         packages: (options.packages || []).filter(p => p.lesson_type_id === r.id).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)),
+        gradingPrograms: gradingPrograms,
         editPkgId: editPkgId,
         setEditPkgId: setEditPkgId,
         addOption: addOption,
@@ -12461,6 +12511,7 @@ function InstructorEditor({
 function LessonTypePackages({
   lessonType,
   packages,
+  gradingPrograms,
   editPkgId,
   setEditPkgId,
   addOption,
@@ -12470,6 +12521,15 @@ function LessonTypePackages({
   reorderOption
 }) {
   const [name, setName] = useState('');
+  const [prog, setProg] = useState('');
+  // What the row says it grades on. A package with none is not silent
+  // about it: it names the lesson type it is inheriting from, because
+  // "nothing here" and "the same as upstairs" look identical otherwise
+  // and only one of them is a thing to go and fix.
+  const progName = id => {
+    const p = (gradingPrograms || []).find(x => x.id === id);
+    return p ? p.name : null;
+  };
   const [pax, setPax] = useState('');
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState('monthly');
@@ -12484,6 +12544,7 @@ function LessonTypePackages({
     setCount('');
     setIsGroup(false);
     setFallback('');
+    setProg('');
   }
   return /*#__PURE__*/React.createElement("div", {
     className: "lt-packages"
@@ -12510,6 +12571,7 @@ function LessonTypePackages({
   }, /*#__PURE__*/React.createElement(PackageEditor, {
     row: r,
     training: lessonType.programme_type === 'training',
+    gradingPrograms: gradingPrograms,
     onCancel: () => setEditPkgId(null),
     onSave: patch => {
       patchOption('packages', r.id, patch);
@@ -12549,7 +12611,12 @@ function LessonTypePackages({
     }
   }, r.name), /*#__PURE__*/React.createElement("span", {
     className: "small subtle"
-  }, r.pax != null ? `${r.pax}${r.is_group ? ' pax req.' : ' pax'}` : '—', " · ", r.amount != null ? `RM${r.amount}${r.is_group ? ' bundle' : ''}` : 'no amount', billingText(r.billing_mode, r.billing_count) ? ` · ${billingText(r.billing_mode, r.billing_count)}` : '', r.is_group ? ` · 👪 family${r.fallback_per_pax != null ? `, RM${r.fallback_per_pax}/pax fallback` : ''}` : '')), /*#__PURE__*/React.createElement("div", {
+  }, r.pax != null ? `${r.pax}${r.is_group ? ' pax req.' : ' pax'}` : '—', " · ", r.amount != null ? `RM${r.amount}${r.is_group ? ' bundle' : ''}` : 'no amount', billingText(r.billing_mode, r.billing_count) ? ` · ${billingText(r.billing_mode, r.billing_count)}` : '', r.is_group ? ` · 👪 family${r.fallback_per_pax != null ? `, RM${r.fallback_per_pax}/pax fallback` : ''}` : ''), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle",
+    style: {
+      fontWeight: 700
+    }
+  }, "📘 ", progName(r.grading_program_id) || (progName(lessonType.grading_program_id) ? `${progName(lessonType.grading_program_id)} (from the lesson type)` : 'No syllabus'))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 6
@@ -12613,6 +12680,21 @@ function LessonTypePackages({
     value: amount,
     onChange: e => setAmount(e.target.value)
   }))), /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      marginTop: 10,
+      maxWidth: 380
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Syllabus"), /*#__PURE__*/React.createElement("select", {
+    className: "input",
+    value: prog,
+    onChange: e => setProg(e.target.value)
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, "Use the lesson type's"), (gradingPrograms || []).filter(p => p.is_active !== false).map(p => /*#__PURE__*/React.createElement("option", {
+    key: p.id,
+    value: p.id
+  }, p.name, p.subtitle ? ` — ${p.subtitle}` : '')))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -12640,7 +12722,8 @@ function LessonTypePackages({
         billingMode: mode,
         billingCount: count,
         isGroup,
-        fallbackPerPax: fallback
+        fallbackPerPax: fallback,
+        gradingProgramId: prog
       });
       reset();
     }
@@ -13195,7 +13278,7 @@ function LessonTypeEditor({
     style: {
       gridColumn: '1 / 3'
     }
-  }, /*#__PURE__*/React.createElement("label", null, "Syllabus"), /*#__PURE__*/React.createElement("select", {
+  }, /*#__PURE__*/React.createElement("label", null, "Syllabus (fallback)"), /*#__PURE__*/React.createElement("select", {
     className: "input",
     value: draft.grading_program_id,
     onChange: e => setF('grading_program_id', e.target.value)
@@ -13204,7 +13287,12 @@ function LessonTypeEditor({
   }, "No syllabus"), (gradingPrograms || []).filter(p => p.is_active !== false).map(p => /*#__PURE__*/React.createElement("option", {
     key: p.id,
     value: p.id
-  }, p.name, p.subtitle ? ` — ${p.subtitle}` : '')))), /*#__PURE__*/React.createElement("div", {
+  }, p.name, p.subtitle ? ` — ${p.subtitle}` : ''))), /*#__PURE__*/React.createElement("div", {
+    className: "hint",
+    style: {
+      marginTop: 4
+    }
+  }, "Set the syllabus on the package — Packages, below. This answers for packages that name none, and for a swimmer enrolled with no package at all.")), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, "Default duration (min)"), /*#__PURE__*/React.createElement("input", {
     className: "input",
@@ -15936,6 +16024,79 @@ function swimmerAccent(idx) {
 }
 
 // ============================================================================
+// enrolmentSyllabusId — which ladder ONE enrolment grades against.
+//
+// The coalesce, and the only copy of it on this side: the package the
+// family bought answers first, the lesson type answers for a package
+// that names none. Both halves are needed. package_id is nullable, so a
+// swimmer can be enrolled with no package at all and the lesson type is
+// then the only thing holding the answer.
+//
+// It is a function rather than two lines written out wherever they are
+// wanted because two copies drift, and this one drifting means the
+// Accounts row and the swimmer's own panel naming different syllabuses
+// for the same enrolment.
+function enrolmentSyllabusId(lessonType, pkg) {
+  return pkg && pkg.grading_program_id || lessonType && lessonType.grading_program_id || null;
+}
+
+// ============================================================================
+// swimmerSyllabus — the browser's copy of student_syllabus_id().
+//
+// ONE OF THEM. Two screens worked this out in their own words before
+// this existed, and the moment the rule gained a second half they would
+// have started disagreeing: the badge in the Swimmers table saying one
+// syllabus and the panel on the Accounts page another, for the same
+// child, with nothing on screen to say which was right.
+//
+// THE RULE, which is the database's rule and has to stay it:
+//   1. the package the enrolment is on, if it names a syllabus
+//   2. otherwise the lesson type's
+// and across several enrolments, the FIRST by the lesson type's sort
+// order then its name -- the order the office set, which is the order
+// student_syllabus_id() reads them in.
+//
+// Step 2 is not a tidy-up. student_enrollments.package_id is nullable,
+// so a swimmer enrolled with no package has nothing but the lesson type
+// holding the answer, and dropping it would take their ladder away
+// without a word -- "not on a syllabus" is a normal thing for a swimmer
+// to be.
+//
+// lessonTypeById and packageById are FUNCTIONS in this file, not lookup
+// objects. Indexing one returns undefined, every swimmer reads as
+// ungraded, and the button simply never draws -- no error, nothing on
+// screen, which is exactly how that shipped once and had to be reported
+// from the Accounts page.
+function swimmerSyllabus(stu, lessonTypeById, packageById) {
+  // enrollments carries the package; lessonTypeIds is the older, flatter
+  // list and is read only when there is no enrolment row, so a swimmer
+  // loaded by a screen that does not fetch enrolments still gets the
+  // lesson type's answer rather than none.
+  const rows = stu && stu.enrollments && stu.enrollments.length ? stu.enrollments.map(e => ({
+    ltId: e.lessonTypeId,
+    pkId: e.packageId
+  })) : (stu && stu.lessonTypeIds || []).map(id => ({
+    ltId: id,
+    pkId: null
+  }));
+  const graded = [];
+  for (const r of rows) {
+    const lt = r.ltId && typeof lessonTypeById === 'function' ? lessonTypeById(r.ltId) : null;
+    if (!lt) continue;
+    const pk = r.pkId && typeof packageById === 'function' ? packageById(r.pkId) : null;
+    const programId = enrolmentSyllabusId(lt, pk);
+    if (programId) graded.push({
+      lt,
+      programId,
+      viaPackage: !!(pk && pk.grading_program_id)
+    });
+  }
+  if (!graded.length) return null;
+  graded.sort((a, b) => (a.lt.sort_order ?? 1e9) - (b.lt.sort_order ?? 1e9) || String(a.lt.name || '').localeCompare(String(b.lt.name || '')));
+  return graded[0];
+}
+
+// ============================================================================
 // ParentsView — the de facto administration page. Every operation that
 // concerns a parent or their child(ren) happens here:
 //   • Create a new parent (which seeds them with their first swimmer)
@@ -16002,6 +16163,7 @@ function ParentsView({
   lessonTypeById,
   packages,
   packageById,
+  gradingPrograms,
   products,
   familyGroups,
   groupById,
@@ -16060,16 +16222,6 @@ function ParentsView({
   // the button simply never draws -- no error, nothing on screen, which
   // is how this shipped and had to be reported from the Accounts page.
   //
-  // Reading sw.lessonTypeIds rather than sw.enrollments for the same
-  // reason: it is the list the table beside this renders from, so the
-  // button cannot disagree with the row it sits above.
-  const syllabusFor = sw => {
-    for (const ltId of sw.lessonTypeIds || []) {
-      const lt = ltId && lessonTypeById ? lessonTypeById(ltId) : null;
-      if (lt && lt.grading_program_id) return lt;
-    }
-    return null;
-  };
   const [groupPanelKey, setGroupPanelKey] = useState(null);
   const [billingKey, setBillingKey] = useState(null);
   const [selectedAccountKeys, setSelectedAccountKeys] = useState(new Set());
@@ -16646,7 +16798,6 @@ function ParentsView({
       const isBound = !!(grp && grp.groupType === 'bound');
       const isEditingSwimmer = editingSwimmerId === sw.id;
       const notesOpen = notesForSwimmer === sw.id;
-      const swSyl = syllabusFor(sw);
       const sylOpen = sylForSwimmer === sw.id;
       const acc = swimmerAccent(swi);
       return /*#__PURE__*/React.createElement("div", {
@@ -16693,15 +16844,7 @@ function ParentsView({
           background: '#E0F2FE',
           border: '1px solid #BAE6FD'
         } : {}
-      }, notesOpen ? '✕ Notes' : '📝 Notes'), swSyl && /*#__PURE__*/React.createElement("button", {
-        className: "btn btn-ghost small",
-        title: `Mark the ${swSyl.name} syllabus for ${sw.name}`,
-        onClick: () => setSylForSwimmer(sylOpen ? null : sw.id),
-        style: sylOpen ? {
-          background: '#E0F2FE',
-          border: '1px solid #BAE6FD'
-        } : {}
-      }, sylOpen ? '✕ Syllabus' : '📘 Syllabus'), /*#__PURE__*/React.createElement("button", {
+      }, notesOpen ? '✕ Notes' : '📝 Notes'), /*#__PURE__*/React.createElement("button", {
         className: "btn btn-danger small",
         onClick: () => deleteStudent(sw)
       }, "Del"))), isEditingSwimmer && /*#__PURE__*/React.createElement("div", {
@@ -16731,7 +16874,7 @@ function ParentsView({
         className: "parent-swimmer-empty subtle small"
       }, "No lesson type enrolments yet — click ✎ Edit to add one.") : /*#__PURE__*/React.createElement("table", {
         className: "lt-mini-table"
-      }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Lesson Type"), /*#__PURE__*/React.createElement("th", null, "Package"), /*#__PURE__*/React.createElement("th", null, "Scheduled Session"), /*#__PURE__*/React.createElement("th", null, "Credits"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, (sw.lessonTypeIds || []).map(ltId => {
+      }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Lesson Type"), /*#__PURE__*/React.createElement("th", null, "Package"), /*#__PURE__*/React.createElement("th", null, "Syllabus"), /*#__PURE__*/React.createElement("th", null, "Scheduled Session"), /*#__PURE__*/React.createElement("th", null, "Credits"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, (sw.lessonTypeIds || []).map(ltId => {
         const lt = lessonTypeById ? lessonTypeById(ltId) : null;
         if (!lt) return null;
         const bal = creditByKey[`${sw.id}:${ltId}`];
@@ -16739,6 +16882,14 @@ function ParentsView({
         const initial = bal ? Number(bal.initial_balance) || 0 : 0;
         const enrol = (sw.enrollments || []).find(e => e.lessonTypeId === ltId);
         const pkg = enrol?.packageId ? packageById(enrol.packageId) : null;
+        // THIS row's ladder, by this row's rule: the
+        // package first, the lesson type behind it. Per
+        // enrolment rather than per swimmer, because a
+        // child on two lesson types can be on two
+        // syllabuses and one button over the lot cannot
+        // say which it opens.
+        const rowProgId = enrolmentSyllabusId(lt, pkg);
+        const rowProg = rowProgId ? (gradingPrograms || []).find(p => p.id === rowProgId) : null;
         const ltSessions = (sessions || []).filter(s => s.weekStartDate === selectedWeekStart && s.type === lt.name && (s.students || []).some(st => st.studentId === sw.id)).sort((a, b) => a.day - b.day || a.startMinute - b.startMinute);
         const schedLabel = ltSessions.length ? ltSessions.map(s => `${DAYS_F[s.day].slice(0, 3)} ${shortTime(s.startMinute)}`).join(', ') : null;
         const quickAddSub = n => addSubscription({
@@ -16762,6 +16913,22 @@ function ParentsView({
         }, lt.name)), /*#__PURE__*/React.createElement("td", {
           className: "col-pkg"
         }, pkg ? pkg.name : /*#__PURE__*/React.createElement("em", {
+          className: "subtle"
+        }, "—")), /*#__PURE__*/React.createElement("td", {
+          className: "col-syl"
+        }, rowProg ? /*#__PURE__*/React.createElement("button", {
+          type: "button",
+          className: "syl-link",
+          title: `${sylOpen ? 'Close' : 'Open'} the ${rowProg.name} syllabus for ${sw.name}`,
+          onClick: () => setSylForSwimmer(sylOpen ? null : sw.id),
+          style: rowProg.colour ? {
+            background: rowProg.colour,
+            borderColor: rowProg.colour,
+            color: inkOn(rowProg.colour)
+          } : null
+        }, /*#__PURE__*/React.createElement("span", {
+          "aria-hidden": "true"
+        }, "📘"), " ", sylOpen ? 'Close' : rowProg.name) : /*#__PURE__*/React.createElement("em", {
           className: "subtle"
         }, "—")), /*#__PURE__*/React.createElement("td", {
           className: `col-session${schedLabel ? '' : ' no-sched'}`
@@ -20144,10 +20311,10 @@ function StudentsView({
   // already in memory with their grading_program_id, and every earned
   // stage came down in one read. Four hundred rows, no round trips.
   //
-  // The rule is student_grading()'s rule, kept deliberately identical --
-  // the FIRST lesson type that points at a syllabus, in the order the
-  // office sorted them. A swimmer in two graded lesson types shows the
-  // same one here as on their parent's phone, which is the only way the
+  // The rule is student_syllabus_id()'s rule, and it is not restated
+  // here: swimmerSyllabus holds it, and the Accounts page reads the same
+  // function. A swimmer in two graded lesson types shows the same
+  // syllabus here as on their parent's phone, which is the only way the
   // office can answer a question about what a parent is looking at.
   const syllabusFor = useMemo(() => {
     const msById = {};
@@ -20167,10 +20334,9 @@ function StudentsView({
     });
     const stagesOf = pid => (gradingMilestones || []).filter(m => m.program_id === pid && m.is_active !== false).length;
     return stu => {
-      const lts = (stu.lessonTypeIds || []).map(id => lessonTypeById ? lessonTypeById(id) : null).filter(lt => lt && lt.grading_program_id);
-      if (!lts.length) return null;
-      lts.sort((a, b) => (a.sort_order ?? 1e9) - (b.sort_order ?? 1e9) || String(a.name || '').localeCompare(String(b.name || '')));
-      const prog = progById[lts[0].grading_program_id];
+      const hit = swimmerSyllabus(stu, lessonTypeById, packageById);
+      if (!hit) return null;
+      const prog = progById[hit.programId];
       if (!prog) return null;
       const mine = (heldByStudent[stu.id] || []).filter(m => m.program_id === prog.id);
       mine.sort((a, b) => (a.level_no || 0) - (b.level_no || 0));
@@ -20182,7 +20348,7 @@ function StudentsView({
         total: stagesOf(prog.id)
       };
     };
-  }, [gradingPrograms, gradingMilestones, gradingHeld, lessonTypeById]);
+  }, [gradingPrograms, gradingMilestones, gradingHeld, lessonTypeById, packageById]);
   const [name, setName] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState(null);
@@ -20576,7 +20742,7 @@ function StudentsView({
         type: "button",
         className: "syl-btn is-none",
         onClick: open,
-        title: "No syllabus on this swimmer's lesson type — open their particulars anyway"
+        title: "No syllabus on this swimmer's package or lesson type — open their particulars anyway"
       }, /*#__PURE__*/React.createElement("span", {
         className: "syl-btn-prog"
       }, "No syllabus"), /*#__PURE__*/React.createElement("span", {

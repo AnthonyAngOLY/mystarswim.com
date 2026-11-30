@@ -1403,6 +1403,18 @@
     .lt-mini-table .col-actions .btn{padding:2px 7px !important;font-size:10.5px !important}
     .lt-chip{display:inline-block;padding:2px 8px;border:1px solid;border-radius:4px;font-size:10.5px;font-weight:800;white-space:nowrap}
     .col-pkg{color:var(--text-2);font-size:11.5px}
+    /* The way into a swimmer's ladder, sitting in the row beside the
+       package that decides which ladder it is. Shaped as a button rather
+       than underlined text: on a row of four plain cells, a link reads
+       as another value until somebody happens to hover it. */
+    .syl-link{display:inline-flex;align-items:center;gap:5px;
+      padding:2px 9px;border-radius:999px;cursor:pointer;
+      font-size:11px;font-weight:700;line-height:1.5;white-space:nowrap;
+      background:var(--primary-soft);color:var(--primary-on-soft);
+      border:1px solid transparent;transition:.12s ease}
+    .syl-link:hover,.syl-link:focus-visible{filter:brightness(.94);
+      border-color:currentColor}
+    .lt-mini-table .col-syl{padding-right:14px}
 
     /* T&C strip — single horizontal line, no contained box look. */
     .account-tc-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:transparent;border:none;border-bottom:1px dashed var(--border-2);margin:-4px -2px 9px;font-size:11px}
