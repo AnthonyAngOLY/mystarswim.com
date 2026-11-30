@@ -68,6 +68,32 @@ const LADDER = {
   // repointed. student_grading() builds this from real progress, not
   // from a stored flag, so a syllabus nobody ticked anything on never
   // appears and reinstating the old one empties this list by itself.
+  // Two CURRENT ladders. Learn to Swim on Wednesday and Toddler on
+  // Saturday is two classes, and until tracks existed the second one
+  // vanished from "current" and turned up under "Previously on …" --
+  // about a class the child goes to every week.
+  //
+  // The primary is listed first and carries primary:true; the app draws
+  // it from `program`/`milestones` as it always has and skips it here,
+  // so a build that has never heard of tracks is unaffected.
+  tracks: [
+    { id: 'pr1', name: 'Swim Passport', subtitle: 'Learn to Swim',
+      icon: null, colour: '#0EA5E9', is_active: true, primary: true,
+      syllabus: null, levels_total: 3, level: 1, milestones: [] },
+    { id: 'pr9', name: 'Swim Starters', subtitle: 'Toddlers',
+      icon: null, colour: '#2CBDBE', is_active: true, primary: false,
+      syllabus: null, levels_total: 2, level: 1,
+      milestones: [
+        { id: 'k1', level_no: 1, label: 'A', name: 'Water Discovery',
+          icon: null, colour: '#2CBDBE', certificate: false,
+          activated: true, total: 1, done: 1,
+          tasks: [{ id: 'k1a', name: 'Enters the water happily', done: true }] },
+        { id: 'k2', level_no: 2, label: 'B', name: 'Water Explorer',
+          icon: null, colour: '#2CACE2', certificate: false,
+          activated: false, total: 2, done: 1,
+          tasks: [{ id: 'k2a', name: 'Floats with support', done: true },
+                  { id: 'k2b', name: 'Kicks with a woggle', done: false }] } ] }
+  ],
   previous: [
     { id: 'pr0', name: 'Swim Starters', subtitle: 'Parent & child',
       icon: null, colour: '#2CBDBE', is_active: true,

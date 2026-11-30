@@ -1338,16 +1338,22 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('a withdrawn certificate is in the live register');
   });
 
-  await step('and a withdrawn one can be looked up when asked for', async () => {
+  await step('and a voided one can be looked up when asked for', async () => {
     await page.locator('#ct-host .gb-check input').check();
     await page.waitForTimeout(700);
     const t = await page.locator('#ct-host').innerText();
-    if (!/Kobe Kwan/.test(t)) throw new Error('a withdrawn certificate cannot be found at all');
+    if (!/Kobe Kwan/.test(t)) throw new Error('a voided certificate cannot be found at all');
     // innerText applies text-transform and the badge is uppercased, so
     // this matches either way rather than on the spelling in the JSX.
-    if (!/withdrawn/i.test(t)) throw new Error('it is not marked as withdrawn');
+    // The badge itself, not a regex over the panel's innerText: the
+    // badge sits flush against the serial, so the text reads
+    // "…SSP0002VOID" and a word-boundary match finds nothing while the
+    // screen is perfectly correct.
+    const badges = await page.locator('#ct-host .cert-kind').allInnerTexts();
+    if (!badges.some(b => /void/i.test(b)))
+      throw new Error('it is not marked as void: ' + JSON.stringify(badges));
     if (!/printed in error/.test(t))
-      throw new Error('the reason it was withdrawn is not shown, and in a year that '
+      throw new Error('the reason it was voided is not shown, and in a year that '
         + 'sentence is the only thing that explains an unlocked level');
   });
 
@@ -1364,13 +1370,19 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the search returned a row that does not match it');
   });
 
-  await step('withdrawing asks why, and will not go without one', async () => {
+  await step('voiding asks why, and will not go without one', async () => {
     await page.locator('#ct-host .cert-reg-head input.input').fill('');
     await page.waitForTimeout(700);
-    await page.locator('#ct-host button').filter({ hasText: /^Withdraw$/ }).first().click();
+    await page.locator('#ct-host button').filter({ hasText: /^Issued in error$/ }).first().click();
     await page.waitForTimeout(400);
-    const go = page.locator('.modal-card button').filter({ hasText: 'Withdraw certificate' });
-    if (!await go.count()) throw new Error('no withdraw dialog');
+    const go = page.locator('.modal-card button').filter({ hasText: 'Void this certificate' });
+    if (!await go.count()) throw new Error('no void dialog');
+    // It has to say, in words, that it is not a way to re-open a level.
+    // Left unsaid, it becomes the answer to "a coach thinks this tick is
+    // wrong", which is the one thing the lock exists to refuse.
+    const warn = await page.locator('.cert-void-warn').innerText();
+    if (!/not a way to re-open a level/i.test(warn))
+      throw new Error('the dialog does not say what this is NOT for: ' + JSON.stringify(warn));
     if (!await go.isDisabled())
       throw new Error('it would withdraw a certificate with no reason given, and the '
         + 'reason is the only thing that later explains an unlocked level');

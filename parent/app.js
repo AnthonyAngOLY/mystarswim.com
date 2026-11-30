@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 19;
+  var BUILD = 20;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -598,8 +598,34 @@
   function gradingHtml(g) {
     return toCollectHtml(g)
          + ladderHtml(g.program, g.milestones, g.band, g.levels_total, g.level, true)
+         + otherTracksHtml(g)
          + earnedEarlierHtml(g)
          + previousHtml(g);
+  }
+
+  // ── The other ladder, for a child who is on two ────────────────────
+  // Learn to Swim on Wednesday and Toddler on Saturday is two classes
+  // and two ladders. Until now the second vanished from "current" and
+  // turned up below under "Previously on …" -- about a class the child
+  // goes to every week, which is the kind of mistake a parent corrects
+  // you on rather than reports.
+  //
+  // Drawn open, not folded. It is not history; it is this week.
+  //
+  // `tracks` includes the primary, which is already drawn above, so it
+  // is skipped here rather than filtered out of the data -- the server
+  // sends the whole set deliberately, so a build that wanted to draw
+  // them all in one place could.
+  function otherTracksHtml(g) {
+    var ts = (g.tracks || []).filter(function (t) { return !t['primary']; });
+    if (!ts.length) return '';
+    return ts.map(function (t) {
+      return '<div class="track2">'
+        + '<div class="track2-h">Also on ' + esc(t.name)
+        +   (t.subtitle ? ' <small>' + esc(t.subtitle) + '</small>' : '') + '</div>'
+        + ladderHtml(t, t.milestones, null, t.levels_total, t.level, true)
+        + '</div>';
+    }).join('');
   }
 
   // ── What is waiting at the centre ──────────────────────────────────
@@ -672,7 +698,9 @@
       return '<div class="prevsyl' + (open ? ' is-open' : '') + '">'
         + '<div class="prevsyl-h">'
         +   '<b>Previously on ' + esc(p.name) + esc(tally) + '</b>'
-        +   '<small>Now on ' + esc(g.program.name) + '.'
+        +   '<small>Now on ' + esc(((g.tracks || []).length > 1
+              ? g.tracks.map(function (t) { return t.name; }).join(' and ')
+              : g.program.name)) + '.'
         +     ' Everything marked here is kept.' + esc(when) + '</small>'
         + '</div>'
         + '<button type="button" class="prevsyl-t" data-prev="' + esc(p.id) + '"'

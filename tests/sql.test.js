@@ -2159,6 +2159,119 @@ const FILES = [
       } finally {
         clear();
       }
+    } },
+  { file: 'supabase_syllabus_multi_track.sql',
+    probe: () => {
+      const LT2 = 'aaaaaaaa-0000-0000-0000-000000000002';
+      const PK1 = 'bbbbbbbb-0000-0000-0000-000000000001';
+      const PK2 = 'bbbbbbbb-0000-0000-0000-000000000002';
+      const stu = q(`select id from students limit 1`);
+      const lt1 = q(`select id from scheduler_lesson_types
+                      where grading_program_id is not null limit 1`);
+      const sylA = q(`select grading_program_id from scheduler_lesson_types where id='${lt1}'`);
+      const nameA = q(`select name from grading_programs where id='${sylA}'`);
+      const sylB = q(`select id from grading_programs where id <> '${sylA}'
+                       order by sort_order nulls last, name limit 1`);
+      const nameB = q(`select name from grading_programs where id='${sylB}'`);
+      const tracks = () => JSON.parse(q(`select coalesce(student_grading('${stu}')->'tracks','[]')`));
+      const prev = () => JSON.parse(q(`select coalesce(student_grading('${stu}')->'previous','[]')`));
+
+      try {
+        // ── 1. TWO PACKAGES, SAME SYLLABUS → ONE LADDER ──────────────
+        // The normal package and a three-month promotion package. They
+        // must not give a swimmer two copies of one progression, and
+        // they never did: progress is stored per (student, milestone),
+        // not per package. This proves it rather than assuming it.
+        q(`insert into packages (id, lesson_type_id, name, grading_program_id)
+             values ('${PK1}', '${lt1}', 'Normal',   '${sylA}'),
+                    ('${PK2}', '${lt1}', 'Promo 3M', '${sylA}');
+           insert into student_enrollments (student_id, lesson_type_id, package_id)
+             values ('${stu}', '${lt1}', '${PK1}'), ('${stu}', '${lt1}', '${PK2}')`);
+        let t = tracks();
+        if (t.length !== 1)
+          throw new Error('two packages on the SAME syllabus gave ' + t.length
+            + ' ladders. A normal package and a promotion are one progression.');
+        if (t[0].name !== nameA)
+          throw new Error('the one ladder is the wrong one: ' + t[0].name);
+        if (t[0]['primary'] !== true)
+          throw new Error('the only track is not marked primary');
+
+        // ── 2. TWO LESSON TYPES, TWO SYLLABUSES → TWO LADDERS ────────
+        // THE BUG. The second used to vanish from "current" and turn up
+        // under "the syllabus they were on before" — about a class the
+        // child goes to every week.
+        q(`insert into scheduler_lesson_types (id, name, grading_program_id, sort_order)
+             values ('${LT2}', 'Saturday Toddler', '${sylB}', 90);
+           insert into student_enrollments (student_id, lesson_type_id)
+             values ('${stu}', '${LT2}')`);
+        t = tracks();
+        if (t.length !== 2)
+          throw new Error('a swimmer on two different syllabuses got ' + t.length
+            + ' ladder(s): ' + JSON.stringify(t.map(x => x.name)));
+        if (t[0].name !== nameA || t[1].name !== nameB)
+          throw new Error('the tracks are not in lesson-type order, so the primary is '
+            + 'not the one it has always been: ' + JSON.stringify(t.map(x => x.name)));
+        if (t[0]['primary'] !== true || t[1]['primary'] !== false)
+          throw new Error('more or fewer than one track is marked primary');
+        if (!Array.isArray(t[1].milestones) || !t[1].milestones.length)
+          throw new Error('the second track carries no ladder, so there is nothing to draw');
+
+        // ── 3. "Previous" stops lying about it ───────────────────────
+        // A ladder somebody is ON is not a ladder they came off. Give
+        // the second syllabus a tick so it would qualify under the old
+        // rule — real progress, not current — and it still must not
+        // appear.
+        const t2 = q(`select t.id from grading_tasks t
+                        join grading_milestones m on m.id = t.milestone_id
+                       where m.program_id='${sylB}' and t.is_active limit 1`);
+        if (t2) {
+          q(`insert into student_task_marks (student_id, task_id, marked_by_name)
+               values ('${stu}', '${t2}', 'Coach Sally')`);
+          const p = prev();
+          if (p.some(x => x.id === sylB))
+            throw new Error('a syllabus the swimmer is currently on is listed as one '
+              + 'they were on before: ' + JSON.stringify(p.map(x => x.name)));
+          if (p.some(x => x.id === sylA))
+            throw new Error('the primary syllabus is listed as previous');
+        }
+
+        // ── 4. The badge still answers with ONE ──────────────────────
+        // A class list has room for one. Two badges on one name would be
+        // worse than either.
+        const one = q(`select coalesce(student_syllabus_id('${stu}')::text,'')`);
+        if (one !== t[0].id)
+          throw new Error('the singular form and the first track disagree: '
+            + one + ' vs ' + t[0].id);
+        if (q(`select count(*) from student_syllabus_ids('${stu}')`) !== '2')
+          throw new Error('the set does not hold both');
+
+        // ── 5. The old keys still mean the primary ───────────────────
+        // A phone on last month's build draws `program` and
+        // `milestones` and knows nothing about tracks.
+        const g = JSON.parse(q(`select student_grading('${stu}')`));
+        if (g.program.name !== nameA)
+          throw new Error('program stopped meaning the primary ladder: ' + g.program.name);
+        if (!Array.isArray(g.milestones) || !g.milestones.length)
+          throw new Error('milestones is empty, so an older build draws nothing');
+        if (JSON.stringify(g.milestones) !== JSON.stringify(t[0].milestones))
+          throw new Error('the primary track and the top-level milestones are different '
+            + 'ladders, so two screens on one phone would disagree');
+
+        // ── 6. Who may ask ──────────────────────────────────────────
+        if (q(`select has_function_privilege('anon',
+                 'public.student_syllabus_ids(uuid)','execute')`) === 't')
+          throw new Error('anon can read any child\'s placement');
+        mayCall('student_syllabus_ids(uuid)');
+        mayCall('student_grading(uuid)');
+      } finally {
+        q(`delete from student_task_marks where student_id='${stu}';
+           delete from student_milestones where student_id='${stu}';
+           delete from student_enrollments
+             where student_id='${stu}' and (package_id in ('${PK1}','${PK2}')
+                                            or lesson_type_id='${LT2}');
+           delete from packages where id in ('${PK1}','${PK2}');
+           delete from scheduler_lesson_types where id='${LT2}'`);
+      }
     } }
 ];
 

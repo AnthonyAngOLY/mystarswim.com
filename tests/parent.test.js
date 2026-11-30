@@ -500,10 +500,16 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
       throw new Error('the chip names the programme over the band: ' + JSON.stringify(t));
   });
 
+  // `> .msrow` throughout the steps below, not `.msrow`. The primary
+  // ladder's rows are direct children of #childGrading; a second CURRENT
+  // ladder's live inside .track2 and a previous syllabus's inside
+  // .prevsyl-b. Without the child combinator these steps count across
+  // every ladder on the screen and report the primary one as having
+  // five levels.
   await step('opening the child draws every level, earned and not', async () => {
     await page.locator('#homeKids [data-kid]').first().click();
     await page.waitForTimeout(1000);
-    const n = await page.locator('#childGrading .msrow').count();
+    const n = await page.locator('#childGrading > .msrow').count();
     if (n !== 3) throw new Error('expected 3 levels, drew ' + n);
     const t = await page.locator('#childGrading').innerText();
     if (!/Guppy/.test(t) || !/Crab/.test(t))
@@ -511,21 +517,21 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   });
 
   await step('the bubble reads 5/10, not a percentage', async () => {
-    const t = await page.locator('#childGrading .msrow').nth(1).innerText();
+    const t = await page.locator('#childGrading > .msrow').nth(1).innerText();
     if (!/5\/10/.test(t)) throw new Error('the count is not 5/10: ' + JSON.stringify(t));
     if (/%/.test(t)) throw new Error('it shows a percentage: ' + JSON.stringify(t));
   });
 
   await step('and the bar is filled to match, measured not described', async () => {
-    const row = page.locator('#childGrading .msrow').nth(1);
+    const row = page.locator('#childGrading > .msrow').nth(1);
     const fill = await row.locator('.msbar i').evaluate(el => el.getBoundingClientRect().width);
     const track = await row.locator('.msbar').evaluate(el => el.getBoundingClientRect().width);
     if (Math.abs(fill - track / 2) > track * 0.08)
       throw new Error('5 of 10 did not draw as half: ' + Math.round(fill) + ' of ' + Math.round(track));
     // An earned level is full; an untouched one is empty.
-    const full = await page.locator('#childGrading .msrow').nth(0).locator('.msbar i')
+    const full = await page.locator('#childGrading > .msrow').nth(0).locator('.msbar i')
       .evaluate(el => el.getBoundingClientRect().width);
-    const empty = await page.locator('#childGrading .msrow').nth(2).locator('.msbar i')
+    const empty = await page.locator('#childGrading > .msrow').nth(2).locator('.msbar i')
       .evaluate(el => el.getBoundingClientRect().width);
     if (full < track * 0.9) throw new Error('an earned level is not full: ' + Math.round(full));
     if (empty > 1) throw new Error('an untouched level is not empty: ' + Math.round(empty));
@@ -542,9 +548,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   // against, not to a different description of it.
   await step('a skill with a clip links to it in the family app too', async () => {
     // The clip in the fixture is on stage A's first task.
-    await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
+    await page.locator('#childGrading > .msrow').nth(0).locator('.msrow-head').click();
     await page.waitForTimeout(400);
-    const vid = page.locator('#childGrading .msrow').nth(0).locator('.mstask .msvid');
+    const vid = page.locator('#childGrading > .msrow').nth(0).locator('.mstask .msvid');
     if (await vid.count() !== 1)
       throw new Error('expected one pointer to a clip on that stage, found '
         + await vid.count());
@@ -555,16 +561,16 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     if (!/noopener/.test(await vid.getAttribute('rel') || ''))
       throw new Error('a new tab without noopener hands the opener to that page');
     // And a skill with no clip gets no pointer, rather than a dead one.
-    const tasks = await page.locator('#childGrading .msrow').nth(0).locator('.mstask').count();
+    const tasks = await page.locator('#childGrading > .msrow').nth(0).locator('.mstask').count();
     if (tasks !== 2) throw new Error('expected two tasks on that stage, found ' + tasks);
-    await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
+    await page.locator('#childGrading > .msrow').nth(0).locator('.msrow-head').click();
     await page.waitForTimeout(250);
   });
 
   await step('tapping a level shows the passport\u2019s list in the passport\u2019s order', async () => {
-    await page.locator('#childGrading .msrow').nth(1).locator('.msrow-head').click();
+    await page.locator('#childGrading > .msrow').nth(1).locator('.msrow-head').click();
     await page.waitForTimeout(400);
-    const rows = await page.locator('#childGrading .msrow').nth(1)
+    const rows = await page.locator('#childGrading > .msrow').nth(1)
       // The name is the second span; the first is the tick, whose
       // glyph is in the DOM for both states and only coloured away.
       .locator('.mstask').evaluateAll(els => els.map(e => ({
@@ -690,10 +696,41 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
         + 'forgotten: ' + JSON.stringify(t));
   });
 
+  // THE SECOND LADDER. A child on two classes is on two syllabuses, and
+  // the second used to be shown under "Previously on …" — history, about
+  // a class they go to every week.
+  await step('a swimmer on two syllabuses is shown both, and neither is history', async () => {
+    const n = await page.locator('#childGrading .track2').count();
+    if (n !== 1)
+      throw new Error('the second current ladder is not drawn at all, so a parent sees '
+        + 'one of their child\'s two classes');
+    const t = await page.locator('#childGrading .track2').innerText();
+    if (!/Also on Swim Starters/i.test(t))
+      throw new Error('the second ladder does not say what it is: ' + JSON.stringify(t.slice(0,120)));
+    if (!/Water Discovery/.test(t) || !/Water Explorer/.test(t))
+      throw new Error('the second ladder is empty: ' + JSON.stringify(t.slice(0,200)));
+    // Drawn OPEN, like the current ladder — not folded away like the
+    // "previously on" block, which is what it used to be mistaken for.
+    if (await page.locator('#childGrading .track2 .msrow').count() !== 2)
+      throw new Error('the second ladder is collapsed, so it still reads as history');
+    // And the primary is NOT drawn twice: `tracks` carries it too, and
+    // the app renders it from program/milestones as it always has.
+    const heads = await page.locator('#childGrading .track2-h').allInnerTexts();
+    if (heads.some(h => /Swim Passport/i.test(h)))
+      throw new Error('the primary ladder is drawn a second time under "Also on"');
+  });
+
+  await step('and the previous-syllabus note names every current ladder', async () => {
+    const t = await page.locator('#childGrading .prevsyl-h').first().innerText();
+    if (!/Swim Passport and Swim Starters/.test(t))
+      throw new Error('a child on two ladders is told they moved to one of them: '
+        + JSON.stringify(t));
+  });
+
   await step('a level with a certificate waiting says so', async () => {
-    await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
+    await page.locator('#childGrading > .msrow').nth(0).locator('.msrow-head').click();
     await page.waitForTimeout(400);
-    const t = await page.locator('#childGrading .msrow').nth(0).innerText();
+    const t = await page.locator('#childGrading > .msrow').nth(0).innerText();
     // Guppy carries no certificate, so it must NOT offer one.
     if (/certificate/i.test(t))
       throw new Error('a level with no certificate offers one: ' + JSON.stringify(t));
@@ -737,7 +774,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   });
 
   await step('the roundel is round — no grey tile behind it', async () => {
-    const badge = page.locator('#childGrading .msrow').nth(0).locator('.msrow-badge');
+    const badge = page.locator('#childGrading > .msrow').nth(0).locator('.msrow-badge');
     if (!(await badge.evaluate(el => el.classList.contains('has-img'))))
       throw new Error('a level with artwork still draws the lettered tile');
     const bg = await badge.evaluate(el => getComputedStyle(el).backgroundColor);
@@ -750,13 +787,13 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     if (!(w > 0)) throw new Error('the roundel did not load — the path is wrong');
     // A level with no artwork keeps the glyph, so the fallback is not
     // quietly dead code.
-    const plain = page.locator('#childGrading .msrow').nth(1).locator('.msrow-badge');
+    const plain = page.locator('#childGrading > .msrow').nth(1).locator('.msrow-badge');
     if (await plain.evaluate(el => el.classList.contains('has-img')))
       throw new Error('a level with no artwork was given the transparent treatment');
   });
 
   await step('each level is drawn in its own colour', async () => {
-    const fill = (i) => page.locator('#childGrading .msrow').nth(i).locator('.msbar i')
+    const fill = (i) => page.locator('#childGrading > .msrow').nth(i).locator('.msbar i')
       .evaluate(el => getComputedStyle(el).backgroundColor);
     const one = await fill(0), two = await fill(1);
     if (one === two)
@@ -790,7 +827,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     // A heading must sit above the rungs it covers, not after them.
     const yHead = await page.locator('#childGrading .bandh').nth(1)
       .evaluate(el => el.getBoundingClientRect().top);
-    const yRow = await page.locator('#childGrading .msrow').nth(2)
+    const yRow = await page.locator('#childGrading > .msrow').nth(2)
       .evaluate(el => el.getBoundingClientRect().top);
     if (!(yHead < yRow)) throw new Error('a band heading is drawn below its own rungs');
   });
@@ -799,7 +836,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   // is stage 1. A child holding a sticker that says "Learn to Swim 1"
   // must not be told by the app that she is on level 3.
   await step('a level says what its badge says, not what number rung it is', async () => {
-    const rows = await page.locator('#childGrading .msrow .msrow-nm span')
+    const rows = await page.locator('#childGrading > .msrow .msrow-nm span')
       .evaluateAll(els => els.map(e => e.textContent.trim()));
     if (rows.length !== 3) throw new Error('expected 3 levels, read ' + rows.length);
     if (!/^Stage A/.test(rows[0]) || !/^Stage B/.test(rows[1]) || !/^Stage 1/.test(rows[2]))
@@ -822,7 +859,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   // child's name leading — a parent holding the certificate should not
   // have to work out which rung it is.
   await step('a level carries both the names it is printed under', async () => {
-    const row = page.locator('#childGrading .msrow').nth(2);
+    const row = page.locator('#childGrading > .msrow').nth(2);
     const head = await row.locator('.msrow-nm').innerText();
     if (!/Crab/.test(head))
       throw new Error('the child\'s name is missing: ' + JSON.stringify(head));
@@ -832,7 +869,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     if (head.indexOf('Crab') > head.indexOf('Water Stamina'))
       throw new Error('the syllabus name leads over the child\'s: ' + JSON.stringify(head));
     // And a stage with only one name must not print a stray separator.
-    const first = await page.locator('#childGrading .msrow').nth(0)
+    const first = await page.locator('#childGrading > .msrow').nth(0)
       .locator('.msrow-nm span').innerText();
     if (/\u00b7\s*\u00b7|\u00b7\s*$/.test(first))
       throw new Error('a stage with one name printed an empty separator: '
@@ -843,7 +880,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     // The award sits inside the level's own panel, so the level has to
     // be open for any of this to mean anything — a closed accordion
     // shows nothing and an assertion against it passes for ever.
-    const rows = page.locator('#childGrading .msrow');
+    const rows = page.locator('#childGrading > .msrow');
     // Earlier steps have been tapping these open and shut, so open by
     // checking rather than by toggling — a blind click here closed it.
     const open = async (i) => {
@@ -886,7 +923,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     // Below the current ladder, not above it: the rung she is on now is
     // what she came to see.
     const yEarlier = await row.evaluate(el => el.getBoundingClientRect().top);
-    const yLast = await page.locator('#childGrading .msrow').last()
+    const yLast = await page.locator('#childGrading > .msrow').last()
       .evaluate(el => el.getBoundingClientRect().top);
     if (!(yEarlier > yLast))
       throw new Error('history is drawn above the ladder it precedes');

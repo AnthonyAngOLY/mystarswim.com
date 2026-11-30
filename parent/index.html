@@ -162,6 +162,18 @@
   .tocollect small{display:block; font-size:12px; line-height:1.45;
     margin-top:2px; color:#92400E}
 
+  /* A second ladder, for a child who is on two classes. Separated from
+     the first with a rule and a heading rather than run on: two ladders
+     with no break between them read as one very long one, and a parent
+     counting stages would count across both.
+
+     Drawn like the current ladder, not like the folded "previously on"
+     block below it. It is not history; it is this week. */
+  .track2{margin-top:22px; padding-top:16px; border-top:2px solid var(--border)}
+  .track2-h{font-size:12px; font-weight:800; letter-spacing:.3px;
+    text-transform:uppercase; color:var(--muted); margin-bottom:8px}
+  .track2-h small{font-weight:600; text-transform:none; letter-spacing:0}
+
   /* The milestone award — Self Rescue, Novice Swimmer, Competent
      Swimmer. Not a level, and it should not look like one. */
   .msaward{display:flex; align-items:center; gap:10px; margin-top:9px;

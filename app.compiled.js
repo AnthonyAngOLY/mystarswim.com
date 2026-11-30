@@ -955,6 +955,7 @@ function App({
   const canEditSess = canEditSessions(currentUser?.role);
   const canWrite = canWriteOffice(currentUser?.role);
   const canSystem = canUseAdminSystem(currentUser?.role);
+  const canCerts = canIssueCertificates(currentUser?.role);
   const canSettings = canUseSettings(currentUser?.role);
   // Two-side app: 'schedule' or 'system'. Which one a person opens on follows
   // from their seat, and anyone with both can cross over.
@@ -7683,7 +7684,13 @@ function App({
     ariaLabel: "Accounts section",
     value: accountSection,
     onChange: setAccountSection,
-    items: [['accounts', 'Accounts'], ['familyGroups', 'Groups'], ['swimmers', 'Swimmers'], ['invoices', 'Invoices'], ['receipts', 'Receipts'], ['pendingCredits', 'Pending Credits'], ['replacements', 'Replacements'], ['aging', 'Aging'], ['codes', 'Discounts'], ['signin', 'Sign-in codes'], ...(canSystem ? [['reports', 'Reports']] : [])]
+    items: [['accounts', 'Accounts'], ['familyGroups', 'Groups'], ['swimmers', 'Swimmers'], ['invoices', 'Invoices'], ['receipts', 'Receipts'], ['pendingCredits', 'Pending Credits'], ['replacements', 'Replacements'], ['aging', 'Aging'], ['codes', 'Discounts'], ['signin', 'Sign-in codes'],
+    // Its own item, with the number on it. It used to live
+    // inside Settings → Syllabus, which only the owner can
+    // open -- so the one person who could print a
+    // certificate was the one person least likely to be at
+    // the counter when a family asked for it.
+    ...(canCerts ? [['certificates', 'Certificates', certsToIssue || null]] : []), ...(canSystem ? [['reports', 'Reports']] : [])]
   }), /*#__PURE__*/React.createElement("div", {
     className: "side-content"
   }, ['accounts', 'familyGroups', 'swimmers', 'invoices', 'receipts'].includes(accountSection) && /*#__PURE__*/React.createElement("div", {
@@ -7773,6 +7780,8 @@ function App({
     updateStudent: updateStudent,
     deleteStudent: deleteStudent,
     deleteAccount: deleteAccount
+  }), !loading && view === 'accounts' && accountSection === 'certificates' && canCerts && /*#__PURE__*/React.createElement(CertificatesPanel, {
+    onIssued: loadGrading
   }), !loading && view === 'accounts' && accountSection === 'invoices' && /*#__PURE__*/React.createElement(InvoicesView, {
     externalSearchQ: accountSearchQ,
     branches: options.branches || [],
@@ -10331,7 +10340,7 @@ function CertificateRegisterPanel({
       setShowVoid(e.target.checked);
       load(undefined, e.target.checked);
     }
-  }), "Include withdrawn"), /*#__PURE__*/React.createElement("button", {
+  }), "Include voided"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     onClick: () => load()
   }, "Refresh")), err && /*#__PURE__*/React.createElement("div", {
@@ -10357,7 +10366,7 @@ function CertificateRegisterPanel({
       background: '#FEE2E2',
       color: '#991B1B'
     }
-  }, "Withdrawn")), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("span", {
+  }, "Void")), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("span", {
     style: {
       fontWeight: 700
     }
@@ -10394,7 +10403,7 @@ function CertificateRegisterPanel({
       setVoidFor(r);
       setVoidWhy('');
     }
-  }, "Withdraw")))))))), printing && /*#__PURE__*/React.createElement(CertificatePrinter, {
+  }, "Issued in error")))))))), printing && /*#__PURE__*/React.createElement(CertificatePrinter, {
     draft: printing,
     onClose: () => setPrinting(null),
     onIssued: async () => {
@@ -10439,24 +10448,26 @@ function CertificateVoidDialog({
       fontSize: 14,
       fontWeight: 800
     }
-  }, "Withdraw ", row.serial), /*#__PURE__*/React.createElement("button", {
+  }, "Issued in error — ", row.serial), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     onClick: () => esc.requestClose()
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
   }, /*#__PURE__*/React.createElement("div", {
+    className: "cert-void-warn"
+  }, /*#__PURE__*/React.createElement("b", null, "This is not a way to re-open a level."), " A certificate is never asked back from a family, and a coach who thinks a tick is wrong is not a reason to use this. Use it only where the certificate should never have existed: the wrong swimmer, the wrong level, a duplicate."), /*#__PURE__*/React.createElement("div", {
     className: "small",
     style: {
-      marginBottom: 10
+      margin: '10px 0'
     }
-  }, "This takes ", /*#__PURE__*/React.createElement("b", null, row.printed_name), "'s ", row.title, " certificate off the register and ", /*#__PURE__*/React.createElement("b", null, "unlocks the level"), ", so a coach can change the ticks behind it again. The serial stays spent — a reissue gets a new one."), /*#__PURE__*/React.createElement("div", {
+  }, "It takes ", /*#__PURE__*/React.createElement("b", null, row.printed_name), "'s ", row.title, " certificate off the register and unlocks that level — which is the point when the lock has landed on a child who never earned it. The serial stays spent; a reissue gets a new one."), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, "Why"), /*#__PURE__*/React.createElement("input", {
     className: "input",
     value: why,
     autoFocus: true,
     onChange: e => setWhy(e.target.value),
-    placeholder: "e.g. printed in error, wrong swimmer"
+    placeholder: "e.g. wrong swimmer, wrong level, duplicate"
   }), /*#__PURE__*/React.createElement("div", {
     className: "hint"
   }, "In a year this sentence is the only thing that explains why a signed-off level came unlocked."))), /*#__PURE__*/React.createElement("div", {
@@ -10468,7 +10479,7 @@ function CertificateVoidDialog({
     className: "btn btn-danger",
     disabled: !why.trim(),
     onClick: onConfirm
-  }, "Withdraw certificate"))));
+  }, "Void this certificate"))));
 }
 function CertificatesPanel({
   onIssued
@@ -10963,9 +10974,14 @@ function GradingAdminView({
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "small"
-  }, err)), /*#__PURE__*/React.createElement(CertificatesPanel, {
-    onIssued: onReload
-  }), /*#__PURE__*/React.createElement("div", {
+  }, err)), /*#__PURE__*/React.createElement("div", {
+    className: "card",
+    style: {
+      marginBottom: 12
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "small subtle"
+  }, "🏅 Certificates — issuing, printing and the register are under ", /*#__PURE__*/React.createElement("b", null, "Accounts → Certificates"), ", so the counter can reach them. This page is where a level is told to carry one.")), /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       marginBottom: 12
@@ -40773,6 +40789,18 @@ function canUseAdminSystem(role) {
 function canBroadcast(role) {
   const r = roleOf(role);
   return r === 'sysadmin' || r === 'center_owner' || r === 'scheduler' || r === 'customer_service';
+}
+// Handing a certificate over and looking one up. The centre manager, the
+// administrator and the scheduler all do this: it happens at the counter
+// with a family standing there, and a feature only the owner can reach
+// is one that waits for the owner.
+//
+// Written out rather than aliased to canEditSessions, which it currently
+// matches exactly. They are two different questions and the day one of
+// them moves, a shared definition moves both.
+function canIssueCertificates(role) {
+  const r = roleOf(role);
+  return r === 'sysadmin' || r === 'center_owner' || r === 'administrator' || r === 'scheduler';
 }
 // The scheduler's Settings module — pools, terms, products, user logins. The
 // one thing an administrator does not get.

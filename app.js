@@ -574,6 +574,7 @@ function App({ currentUser, onLogout }){
   const canEditSess = canEditSessions(currentUser?.role);
   const canWrite    = canWriteOffice(currentUser?.role);
   const canSystem = canUseAdminSystem(currentUser?.role);
+  const canCerts = canIssueCertificates(currentUser?.role);
   const canSettings = canUseSettings(currentUser?.role);
   // Two-side app: 'schedule' or 'system'. Which one a person opens on follows
   // from their seat, and anyone with both can cross over.
@@ -5225,7 +5226,14 @@ function App({ currentUser, onLogout }){
       {/* ── Accounts: left-column nav + content ── */}
       {!loading && view==='accounts' && <div className="side-shell">
         <SectionNav ariaLabel="Accounts section" value={accountSection} onChange={setAccountSection}
-          items={[['accounts','Accounts'],['familyGroups','Groups'],['swimmers','Swimmers'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],...(canSystem?[['reports','Reports']]:[])]} />
+          items={[['accounts','Accounts'],['familyGroups','Groups'],['swimmers','Swimmers'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],
+                 // Its own item, with the number on it. It used to live
+                 // inside Settings → Syllabus, which only the owner can
+                 // open -- so the one person who could print a
+                 // certificate was the one person least likely to be at
+                 // the counter when a family asked for it.
+                 ...(canCerts?[['certificates','Certificates', certsToIssue || null]]:[]),
+                 ...(canSystem?[['reports','Reports']]:[])]} />
         <div className="side-content">
           {['accounts','familyGroups','swimmers','invoices','receipts'].includes(accountSection) && <div style={{marginBottom:12,maxWidth:440}}>
             <input className="input" value={accountSearchQ} onChange={e=>setAccountSearchQ(e.target.value)}
@@ -5300,6 +5308,8 @@ function App({ currentUser, onLogout }){
         cancelSubscription={cancelSubscription} adjustBalanceTo={adjustBalanceTo}
         addStudent={addStudent} updateStudent={updateStudent} deleteStudent={deleteStudent} deleteAccount={deleteAccount}
       />}
+      {!loading && view==='accounts' && accountSection==='certificates' && canCerts &&
+        <CertificatesPanel onIssued={loadGrading} />}
       {!loading && view==='accounts' && accountSection==='invoices' && <InvoicesView
         externalSearchQ={accountSearchQ}
         branches={options.branches||[]}
@@ -6705,7 +6715,7 @@ function CertificateRegisterPanel({ onChanged }){
              placeholder="Serial, swimmer, family, account number, examiner or level" />
       <label className="gb-check"><input type="checkbox" checked={showVoid}
         onChange={(e)=>{ setShowVoid(e.target.checked); load(undefined, e.target.checked); }} />
-        Include withdrawn</label>
+        Include voided</label>
       <button className="btn btn-ghost small" onClick={()=>load()}>Refresh</button>
     </div>
     {err && <div className="small" style={{color:'#DC2626',marginBottom:6}}>{err}</div>}
@@ -6723,7 +6733,7 @@ function CertificateRegisterPanel({ onChanged }){
             </tr></thead>
             <tbody>{rows.map(r => <tr key={r.id} className={r.void_at ? 'cert-void' : ''}>
               <td className="cert-serial">{r.serial}
-                {r.void_at && <span className="cert-kind" style={{background:'#FEE2E2',color:'#991B1B'}}>Withdrawn</span>}</td>
+                {r.void_at && <span className="cert-kind" style={{background:'#FEE2E2',color:'#991B1B'}}>Void</span>}</td>
               <td>
                 <span style={{fontWeight:700}}>{r.printed_name}</span>
                 {/* What was PRINTED leads. The swimmer record may since
@@ -6748,7 +6758,14 @@ function CertificateRegisterPanel({ onChanged }){
                 {!r.void_at && <React.Fragment>
                   <button className="btn btn-primary small" onClick={()=>openPrinter(r)}>Reprint</button>
                   {' '}
-                  <button className="btn btn-ghost small" onClick={()=>{ setVoidFor(r); setVoidWhy(''); }}>Withdraw</button>
+                  {/* NOT "withdraw". A certificate is never recalled
+                      from a family, and this is not a way to re-open a
+                      level because a coach disagrees with a tick. It is
+                      for a certificate that should never have been
+                      issued — the wrong swimmer, the wrong level — where
+                      the lock has landed on a child who has not earned
+                      it and the only other repair is hand-written SQL. */}
+                  <button className="btn btn-ghost small" onClick={()=>{ setVoidFor(r); setVoidWhy(''); }}>Issued in error</button>
                 </React.Fragment>}
               </td>
             </tr>)}</tbody>
@@ -6772,19 +6789,26 @@ function CertificateVoidDialog({ row, why, setWhy, onCancel, onConfirm }){
     onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
     <div className="modal-card" style={{maxWidth:560}} onMouseDown={(e)=>e.stopPropagation()}>
       <div className="modal-head">
-        <div style={{fontSize:14,fontWeight:800}}>Withdraw {row.serial}</div>
+        <div style={{fontSize:14,fontWeight:800}}>Issued in error — {row.serial}</div>
         <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
       </div>
       <div className="modal-body">
-        <div className="small" style={{marginBottom:10}}>
-          This takes <b>{row.printed_name}</b>'s {row.title} certificate off the
-          register and <b>unlocks the level</b>, so a coach can change the ticks
-          behind it again. The serial stays spent — a reissue gets a new one.
+        <div className="cert-void-warn">
+          <b>This is not a way to re-open a level.</b> A certificate is never
+          asked back from a family, and a coach who thinks a tick is wrong is
+          not a reason to use this. Use it only where the certificate should
+          never have existed: the wrong swimmer, the wrong level, a duplicate.
+        </div>
+        <div className="small" style={{margin:'10px 0'}}>
+          It takes <b>{row.printed_name}</b>'s {row.title} certificate off the
+          register and unlocks that level — which is the point when the lock has
+          landed on a child who never earned it. The serial stays spent; a
+          reissue gets a new one.
         </div>
         <div className="field"><label>Why</label>
           <input className="input" value={why} autoFocus
                  onChange={(e)=>setWhy(e.target.value)}
-                 placeholder="e.g. printed in error, wrong swimmer" />
+                 placeholder="e.g. wrong swimmer, wrong level, duplicate" />
           <div className="hint">In a year this sentence is the only thing that
             explains why a signed-off level came unlocked.</div>
         </div>
@@ -6792,7 +6816,7 @@ function CertificateVoidDialog({ row, why, setWhy, onCancel, onConfirm }){
       <div className="modal-foot">
         <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
         <button className="btn btn-danger" disabled={!why.trim()} onClick={onConfirm}>
-          Withdraw certificate</button>
+          Void this certificate</button>
       </div>
     </div>
   </div>;
@@ -7151,7 +7175,14 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, packages, 
     {err && <div className="card" style={{borderColor:'var(--red-bd)',background:'#FFF5F5',marginBottom:10}}>
       <div className="small">{err}</div></div>}
 
-    <CertificatesPanel onIssued={onReload} />
+    {/* The panel itself moved to Accounts → Certificates, where the
+        people who hand them over can reach it. Two homes would mean two
+        places to look and one of them out of date. */}
+    <div className="card" style={{marginBottom:12}}>
+      <div className="small subtle">🏅 Certificates — issuing, printing and the
+        register are under <b>Accounts → Certificates</b>, so the counter can
+        reach them. This page is where a level is told to carry one.</div>
+    </div>
 
     <div className="card" style={{marginBottom:12}}>
       <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
@@ -21816,6 +21847,18 @@ function canUseAdminSystem(role){
 function canBroadcast(role){
   const r = roleOf(role);
   return r==='sysadmin' || r==='center_owner' || r==='scheduler' || r==='customer_service';
+}
+// Handing a certificate over and looking one up. The centre manager, the
+// administrator and the scheduler all do this: it happens at the counter
+// with a family standing there, and a feature only the owner can reach
+// is one that waits for the owner.
+//
+// Written out rather than aliased to canEditSessions, which it currently
+// matches exactly. They are two different questions and the day one of
+// them moves, a shared definition moves both.
+function canIssueCertificates(role){
+  const r = roleOf(role);
+  return r==='sysadmin' || r==='center_owner' || r==='administrator' || r==='scheduler';
 }
 // The scheduler's Settings module — pools, terms, products, user logins. The
 // one thing an administrator does not get.
