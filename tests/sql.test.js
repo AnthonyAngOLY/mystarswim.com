@@ -1743,6 +1743,106 @@ const FILES = [
            delete from scheduler_lesson_types where id='99999999-9999-9999-9999-999999999999';
            delete from packages where id='${PKG}'`);
       }
+    } },
+  { file: 'supabase_certificates_to_issue.sql',
+    probe: () => {
+      const stu = q(`select id from students limit 1`);
+      // A stage that carries BOTH -- its own certificate and a named
+      // award. Level 3 is one in the real syllabus, and it is the case
+      // the old function could not express: two pieces of paper, two
+      // dates, two people who may or may not have handed them over.
+      const ms = q(`select m.id from grading_milestones m
+                      join grading_programs p on p.id = m.program_id
+                     where m.certificate and m.award_name is not null
+                     order by m.level_no limit 1`);
+      if (!ms) throw new Error('no stage in the fixture carries both a certificate and '
+        + 'an award, so this probe cannot test the thing the file is for');
+      const title = q(`select award_name from grading_milestones where id='${ms}'`);
+
+      try {
+        q(`insert into student_milestones (student_id, milestone_id, achieved_at)
+             values ('${stu}', '${ms}', now() - interval '30 days')
+             on conflict do nothing`);
+
+        const rows = () => JSON.parse(q(
+          `select coalesce(jsonb_agg(to_jsonb(c)), '[]'::jsonb) from certificates_to_issue() c
+            where c.student_id='${stu}' and c.milestone_id='${ms}'`));
+
+        // ── 1. TWO ROWS, not one. The whole point ────────────────────
+        let r = rows();
+        if (r.length !== 2)
+          throw new Error('one stage carrying a certificate AND a named award produced '
+            + r.length + ' row(s). The named awards — Self Rescue, Novice Swimmer, '
+            + 'Competent Swimmer — are the ones a family frames, and the office list '
+            + 'has never shown them.');
+        const cert = r.find(x => x.kind === 'certificate');
+        const award = r.find(x => x.kind === 'award');
+        if (!cert || !award)
+          throw new Error('the two rows are not one of each kind: '
+            + JSON.stringify(r.map(x => x.kind)));
+        if (award.title !== title)
+          throw new Error('the award row is not named after the award: '
+            + JSON.stringify([award.title, title]));
+        // kind is what claim_certificate takes, passed through rather
+        // than worked out in the screen from the row's wording.
+        for (const k of ['certificate', 'award'])
+          if (q(`select claim_certificate('${stu}','${ms}',true,'${k}')->>'ok'`) !== 'true')
+            throw new Error('the kind this function reports is not one claim_certificate '
+              + 'accepts: ' + k);
+
+        // ── 2. They are marked SEPARATELY ────────────────────────────
+        // Two pieces of paper reaching a family on two different days.
+        q(`select claim_certificate('${stu}','${ms}',false,'award')`);
+        r = rows();
+        if (r.find(x => x.kind === 'certificate').claimed_at === null)
+          throw new Error('un-marking the award un-marked the stage certificate too');
+        if (r.find(x => x.kind === 'award').claimed_at !== null)
+          throw new Error('the award did not come back onto the list');
+
+        // ── 3. The old name is unchanged, in shape and in rows ───────
+        // A browser tab left open since yesterday is still calling it.
+        const cols = q(`select string_agg(t.n, ',' order by t.i)
+                          from (select unnest(p.proargnames) n,
+                                       generate_subscripts(p.proargnames,1) i
+                                  from pg_proc p
+                                 where p.proname='certificates_pending') t`);
+        if (cols !== 'student_id,student_name,account_name,program_name,milestone_id,'
+                   + 'level_no,milestone,achieved_at,claimed_at,claimed_by')
+          throw new Error('certificates_pending changed shape, and an open tab reads it '
+            + 'by key: ' + cols);
+        const oldN = q(`select count(*) from certificates_pending() where student_id='${stu}'`);
+        const newN = q(`select count(*) from certificates_to_issue()
+                         where student_id='${stu}' and kind='certificate'`);
+        if (oldN !== newN)
+          throw new Error('the old name and the new one disagree about the stage '
+            + 'certificates: ' + oldN + ' vs ' + newN);
+        if (q(`select count(*) from certificates_pending() where student_id='${stu}'`) !== '1')
+          throw new Error('the old name started returning award rows, which its caller '
+            + 'would draw as stage certificates');
+
+        // ── 4. An archived swimmer is not standing at the counter ────
+        q(`update students set is_active = false where id='${stu}'`);
+        if (q(`select count(*) from certificates_to_issue() where student_id='${stu}'`) !== '0')
+          throw new Error('an archived swimmer is on the list of people to hand paper to');
+        q(`update students set is_active = true where id='${stu}'`);
+
+        // ── 5. Office only ───────────────────────────────────────────
+        // It names every live swimmer and the family they belong to.
+        if (q(`select has_function_privilege('anon',
+                 'public.certificates_to_issue()', 'execute')`) === 't')
+          throw new Error('anon can list every child and family in the school, and the '
+            + 'anon key is printed in every page we serve');
+        mayCall('certificates_to_issue()');
+        q(`update _test_state set office = false`);
+        const noOffice = q(`select count(*) from certificates_to_issue()`);
+        q(`update _test_state set office = true`);
+        if (noOffice !== '0')
+          throw new Error('a caller who is not the office got ' + noOffice + ' rows');
+      } finally {
+        q(`update _test_state set office = true;
+           update students set is_active = true where id='${stu}';
+           delete from student_milestones where student_id='${stu}' and milestone_id='${ms}'`);
+      }
     } }
 ];
 

@@ -781,7 +781,11 @@ function App({ currentUser, onLogout }){
         selectAllRows('grading_programs','*','&order=sort_order.asc,name.asc'),
         selectAllRows('grading_milestones','*','&order=level_no.asc'),
         selectAllRows('grading_tasks','*','&order=sort_order.asc'),
-        selectAllRows('student_milestones','student_id,milestone_id,achieved_at,revoked_at')
+        // certificate_claimed_at and award_claimed_at ride along for the
+        // count on the Syllabus tab. Two more columns on a query that is
+        // already happening, rather than a second round trip for a number.
+        selectAllRows('student_milestones',
+          'student_id,milestone_id,achieved_at,revoked_at,certificate_claimed_at,award_claimed_at')
       ]);
       setGradingPrograms(progs||[]); setGradingMilestones(miles||[]); setGradingTasks(tasks||[]);
       setGradingHeld(held||[]);
@@ -4620,6 +4624,38 @@ function App({ currentUser, onLogout }){
   // destructuring above so `studentsWithGroups` is in scope.
   const studentById = useMemo(() => { const m = {}; (studentsWithGroups || []).forEach(s => m[s.id] = s); return m; }, [studentsWithGroups]);
 
+  // ── How many certificates are waiting to be issued ────────────────────
+  // On the Syllabus tab, so the office sees the number without opening
+  // the page. A list somebody has to open to discover there is something
+  // in it is not an alert.
+  //
+  // Counted from what is already loaded -- no extra round trip -- but by
+  // the SAME four rules certificates_to_issue() applies, or the tab and
+  // the list inside it would quietly disagree:
+  //   the stage is still held (revoked_at is null)
+  //   the swimmer is not archived
+  //   the stage actually offers that piece of paper
+  //   it has not been handed over
+  //
+  // A stage certificate and a named award are counted SEPARATELY. Level
+  // 3 carries both, they reach a family on two different days, and one
+  // being handed over does not settle the other.
+  const certsToIssue = useMemo(() => {
+    const ms = {};
+    (gradingMilestones || []).forEach(m => { ms[m.id] = m; });
+    const live = {};
+    (students || []).forEach(st => { if(st.isActive !== false) live[st.id] = true; });
+    let n = 0;
+    (gradingHeld || []).forEach(h => {
+      if(h.revoked_at) return;
+      if(!live[h.student_id]) return;
+      const m = ms[h.milestone_id]; if(!m) return;
+      if(m.certificate && !h.certificate_claimed_at) n++;
+      if(m.award_name && !h.award_claimed_at) n++;
+    });
+    return n;
+  }, [gradingHeld, gradingMilestones, students]);
+
   // parentGroups: nest swimmers under their guardian (parent) account.
   // When account_id is populated (post-migration) each account is truly
   // isolated — two guardians sharing an email are separate accounts.
@@ -5365,7 +5401,7 @@ function App({ currentUser, onLogout }){
       {/* ── Settings: left-column nav + content ── */}
       {!loading && view==='settings' && canSettings && <div className="side-shell">
         <SectionNav ariaLabel="Settings section" value={adminSection} onChange={setAdminSection}
-          items={[['summary','Summary'],['branches','Branches'],['pools','Pools & Hours'],['instructors','Instructors'],['lessonTypes','Lesson Types'],['grading','Syllabus'],['classPolicy','Credits & Classes'],['programme','Programme'],['terms','Terms'],['billingTerms','Billing Terms'],['products','Products'],['paymentMethods','Payment Methods'],['invoiceSettings','Invoice Numbering'],['website','Website'],['users','Users'],...(isOwner?[['retention','Documents']]:[])]} />
+          items={[['summary','Summary'],['branches','Branches'],['pools','Pools & Hours'],['instructors','Instructors'],['lessonTypes','Lesson Types'],['grading', certsToIssue ? `Syllabus · ${certsToIssue} 🏅` : 'Syllabus'],['classPolicy','Credits & Classes'],['programme','Programme'],['terms','Terms'],['billingTerms','Billing Terms'],['products','Products'],['paymentMethods','Payment Methods'],['invoiceSettings','Invoice Numbering'],['website','Website'],['users','Users'],...(isOwner?[['retention','Documents']]:[])]} />
         <div className="side-content">
           {adminSection==='retention' && isOwner && <DocRetentionView
             months={docRetentionMonths} setMonths={saveDocRetention}
@@ -6344,26 +6380,47 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
 // sits under, because one is set up once a year and the other is read
 // every week — and because a list that reloads whenever somebody renames
 // a task is a list nobody keeps open.
-function CertificatesPanel(){
+function CertificatesPanel({ onIssued }){
   const [rows,setRows]=useState(null);
   const [err,setErr]=useState('');
   const [showGiven,setShowGiven]=useState(false);
 
   async function load(){
-    try{ setRows(await rest('rpc/certificates_pending',{ method:'POST', body:'{}' })||[]); setErr(''); }
+    // certificates_to_issue(), not certificates_pending(). The old one
+    // listed only the stages whose `certificate` flag is set and has
+    // never listed the three NAMED awards -- Self Rescue, Novice
+    // Swimmer, Competent Swimmer -- which are the ones a family frames.
+    // The office was being told six where there were nine, and nothing
+    // said a number was short.
+    try{ setRows(await rest('rpc/certificates_to_issue',{ method:'POST', body:'{}' })||[]); setErr(''); }
     catch(e){ setErr(e.message); setRows([]); }
   }
   useEffect(()=>{ load(); },[]);
 
+  // What this row is a piece of paper FOR. The stage certificate is
+  // named after the stage; the award is named after itself, because
+  // "Level 3" and "Self Rescue" reach a family on two different days
+  // and the office has to know which one went home.
+  const titleOf = (r) => r.title || r.milestone;
+
   async function toggle(r){
     const given = !!r.claimed_at;
-    if(given && !confirm(`Mark ${r.student_name}'s ${r.milestone} certificate as NOT given?\n\n`
+    if(given && !confirm(`Mark ${r.student_name}'s ${titleOf(r)} certificate as NOT issued?\n\n`
       + 'Use this only if it was recorded by mistake.')) return;
     try{
+      // p_kind comes from the row, not from the wording on screen. A
+      // screen that works out which piece of paper a row is would mark
+      // the wrong one the first time a stage is renamed.
       const res = await rest('rpc/claim_certificate',{ method:'POST',
-        body: JSON.stringify({ p_student:r.student_id, p_milestone:r.milestone_id, p_claimed:!given }) });
+        body: JSON.stringify({ p_student:r.student_id, p_milestone:r.milestone_id,
+                               p_claimed:!given, p_kind: r.kind || 'certificate' }) });
       if(!res || res.ok !== true) throw new Error(res?.error || 'Could not save that.');
       await load();
+      // And the count on the Syllabus tab, which is drawn from the
+      // app's own copy of student_milestones rather than from this
+      // list. Without this it would still say 3 after the third was
+      // handed over, until somebody reloaded the page.
+      if(onIssued) await onIssued();
     }catch(e){ alert(e.message); }
   }
 
@@ -6378,30 +6435,41 @@ function CertificatesPanel(){
       <div style={{fontWeight:800}}>🏅 Certificates</div>
       <div className="tabs" style={{gap:2,padding:2}}>
         <button className={`tab ${!showGiven?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
-                onClick={()=>setShowGiven(false)}>Waiting ({waiting.length})</button>
+                onClick={()=>setShowGiven(false)}>To issue ({waiting.length})</button>
         <button className={`tab ${showGiven?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
-                onClick={()=>setShowGiven(true)}>Given ({given.length})</button>
+                onClick={()=>setShowGiven(true)}>Issued ({given.length})</button>
       </div>
       <button className="btn btn-ghost small" onClick={load}>Refresh</button>
     </div>
     {err && <div className="small" style={{color:'#DC2626',marginBottom:6}}>{err}</div>}
+    {/* The alert, where the office is already looking. A list somebody
+        has to open to discover there is something in it is not one. */}
+    {!showGiven && waiting.length > 0 && <div className="cert-alert">
+      <span className="cert-alert-n">{waiting.length}</span>
+      <span>certificate{waiting.length===1?'':'s'} to issue — the oldest has been waiting
+        since {String(waiting[0]?.achieved_at||'').slice(0,10) || 'a while ago'}.</span>
+    </div>}
     {shown.length===0
       ? <div className="small subtle">{showGiven
-          ? 'None handed over yet.'
+          ? 'None issued yet.'
           : 'Nobody is owed a certificate. They appear here the moment a swimmer finishes a level that carries one.'}</div>
       : <div className="table-wrap"><table>
-          <thead><tr><th>Swimmer</th><th>Family</th><th>Level</th><th>Earned</th><th></th></tr></thead>
-          <tbody>{shown.map(r=><tr key={r.student_id+r.milestone_id}>
+          <thead><tr><th>Swimmer</th><th>Family</th><th>Certificate</th><th>Earned</th><th></th></tr></thead>
+          <tbody>{shown.map(r=><tr key={r.student_id+r.milestone_id+(r.kind||'')}>
             <td style={{fontWeight:700}}>{r.student_name}</td>
             <td className="small subtle">{r.account_name}</td>
-            <td>{r.program_name} · L{r.level_no} {r.milestone}</td>
+            <td>
+              <span style={{fontWeight:700}}>{titleOf(r)}</span>
+              {r.kind==='award' && <span className="cert-kind">Award</span>}
+              <div className="small subtle">{r.program_name} · L{r.level_no} {r.milestone}</div>
+            </td>
             {/* Oldest first, because the one earned in March is the one
                 somebody has been waiting for. */}
             <td className="small subtle">{String(r.achieved_at||'').slice(0,10)}
-              {r.claimed_at && <div>given by {r.claimed_by}</div>}</td>
+              {r.claimed_at && <div>issued by {r.claimed_by}</div>}</td>
             <td><button className={`btn ${r.claimed_at?'btn-ghost':'btn-primary'} small`}
                         onClick={()=>toggle(r)}>
-              {r.claimed_at ? 'Not given' : 'Mark given'}</button></td>
+              {r.claimed_at ? 'Not issued' : 'Mark issued'}</button></td>
           </tr>)}</tbody>
         </table></div>}
   </div>;
@@ -6644,7 +6712,7 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, packages, 
     {err && <div className="card" style={{borderColor:'var(--red-bd)',background:'#FFF5F5',marginBottom:10}}>
       <div className="small">{err}</div></div>}
 
-    <CertificatesPanel />
+    <CertificatesPanel onIssued={onReload} />
 
     <div className="card" style={{marginBottom:12}}>
       <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
@@ -7092,7 +7160,7 @@ function SettingsView({ section, options, currentBranchId, status, addOption, to
       </div>
 
       <div className="settings-list">
-        {branchTypes.length ? branchTypes.map((r, idx) => { const n = counts[r.id] || 0; const pkgCount = (options.packages||[]).filter(p=>p.lesson_type_id===r.id).length; const poolName = (options.pools.find(p=>p.id===r.default_pool_id)?.name); const editingThis = editingLessonId===r.id; const pkgPanelOpen = pkgPanelLtId===r.id; const rBranch = showBranchTag ? branchById(r.branch_id) : null; return <div key={r.id}
+        {branchTypes.length ? branchTypes.map((r, idx) => { const n = counts[r.id] || 0; const pkgCount = (options.packages||[]).filter(p=>p.lesson_type_id===r.id).length; const poolName = (options.pools.find(p=>p.id===r.default_pool_id)?.name); const editingThis = editingLessonId===r.id; const pkgPanelOpen = pkgPanelLtId===r.id; const rBranch = showBranchTag ? branchById(r.branch_id) : null; const ltSyl = lessonTypeSyllabusSummary(r, gradingPrograms, options.packages); return <div key={r.id}
           className={`lt-settings-row ${pkgPanelOpen?'has-pkgs':''} ${dragClass('lt', idx)}`} {...dragProps('lt', 'scheduler_lesson_types', branchTypes, idx)}>
           <div className={`lt-row-card ${!r.is_active ? 'lt-row-hidden' : ''}`}>
             <div className="lt-row-top">
@@ -7126,6 +7194,17 @@ function SettingsView({ section, options, currentBranchId, status, addOption, to
               <div className="lt-meta-tile">
                 <span className="lt-meta-label">Default Pool</span>
                 <span className={`lt-meta-value ${poolName?'':'lt-meta-empty'}`}>{poolName || 'None set'}</span>
+              </div>
+              {/* Which ladder children on this type climb. The syllabus
+                  is set on the PACKAGE now, so this tile says both: what
+                  the type falls back to, and whether any package under it
+                  has been pointed somewhere else. A tile reading only the
+                  fallback would say "Star Swim Passport" over a type
+                  whose every package grades on something else. */}
+              <div className="lt-meta-tile">
+                <span className="lt-meta-label">Syllabus</span>
+                <span className={`lt-meta-value ${ltSyl.text==='None'?'lt-meta-empty':''}`}
+                      title={ltSyl.title}>{ltSyl.text}</span>
               </div>
               <div className="lt-meta-tile">
                 <span className="lt-meta-label">Age</span>
@@ -7561,6 +7640,49 @@ function InstructorEditor({ row, onSave, onCancel, branches, crew, officeLogins 
   </div>;
 }
 
+// What to print in a lesson type's Syllabus tile. Three real answers,
+// because since the syllabus moved onto the package "the type says
+// Passport" and "everyone under it is actually on Passport" stopped
+// being the same sentence.
+function lessonTypeSyllabusSummary(lt, gradingPrograms, packages){
+  const nameOf = (id) => {
+    const p = (gradingPrograms || []).find(x => x.id === id);
+    return p ? p.name : null;
+  };
+  const own = nameOf(lt && lt.grading_program_id);
+  const pks = (packages || []).filter(p => p.lesson_type_id === (lt && lt.id)
+                                        && p.is_active !== false);
+  // Distinct syllabuses the packages actually point at, and whether any
+  // of them refuses one outright.
+  const viaPkg = [...new Set(pks.filter(p => p.grading_program_id)
+                                .map(p => nameOf(p.grading_program_id))
+                                .filter(Boolean))];
+  const silent = pks.filter(p => p.no_syllabus).length;
+  const inherit = pks.filter(p => !p.grading_program_id && !p.no_syllabus).length;
+
+  const others = viaPkg.filter(nm => nm !== own);
+  let text, title;
+  if(own && !others.length && !silent){
+    text = own;
+    title = `Every package under this type grades on ${own}.`;
+  } else if(own){
+    text = own + (others.length ? ` +${others.length}` : '') + (silent ? ' *' : '');
+    title = `Falls back to ${own}.`
+      + (others.length ? ` ${others.length} package(s) point elsewhere: ${others.join(', ')}.` : '')
+      + (silent ? ` ${silent} package(s) grade nobody.` : '')
+      + (inherit ? ` ${inherit} use the fallback.` : '');
+  } else if(viaPkg.length){
+    text = viaPkg.length === 1 ? viaPkg[0] : `${viaPkg.length} syllabuses`;
+    title = 'Set on the packages, not on this lesson type: ' + viaPkg.join(', ') + '.'
+      + (inherit ? ` ${inherit} package(s) have none, so swimmers on them are not graded.` : '');
+  } else {
+    text = 'None';
+    title = 'Nobody on this lesson type is put on a ladder. Set one here, '
+      + 'or on individual packages.';
+  }
+  return { text, title };
+}
+
 function LessonTypePackages({ lessonType, packages, gradingPrograms, editPkgId, setEditPkgId, addOption, toggleOption, deleteOption, patchOption, reorderOption }){
   const [name, setName] = useState('');
   const [prog, setProg] = useState('');
@@ -7773,6 +7895,27 @@ function ProgrammeTermsPanel({ lessonTypeId, months }){
 // WCAG relative luminance, with the crossover at 0.179, answers it by
 // measurement instead of by eye. The coaches' pad does the same, so the
 // same stage is the same colour on both screens.
+// The same colour, dark enough to read as text on a pale tint of
+// itself. inkOn answers "black or white on this fill"; this answers
+// "this hue, but as ink". A chip filled solid shouts over the row it is
+// in -- the syllabus is a label on an enrolment, not the headline.
+function softInk(c){
+  if (!/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(c || '')) return null;
+  let h = c.slice(1);
+  if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  let r = parseInt(h.slice(0,2),16), g = parseInt(h.slice(2,4),16), b = parseInt(h.slice(4,6),16);
+  // Darken until it clears roughly 4.5:1 on a near-white tint. Stepping
+  // rather than solving for it: eight passes is plenty and the maths is
+  // readable by the next person.
+  const lin = v => { v = v/255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
+  const L = () => 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b);
+  for (let i = 0; i < 8 && (L() + 0.05) * 4.2 > 1.05; i++) {
+    r = Math.round(r*0.82); g = Math.round(g*0.82); b = Math.round(b*0.82);
+  }
+  const hx = v => v.toString(16).padStart(2,'0');
+  return '#' + hx(r) + hx(g) + hx(b);
+}
+
 function inkOn(c){
   if (!/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(c || '')) return null;
   let h = c.slice(1);
@@ -10288,9 +10431,12 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
                           <td className="col-pkg">{pkg ? pkg.name : <em className="subtle">—</em>}</td>
                           {/* Carries the syllabus's own colour, so the
                               Accounts page and the coach's pad name a
-                              stage in the same ink. A syllabus with none
-                              falls back to the app's blue rather than
-                              drawing a colourless chip. */}
+                              stage in the same ink -- but as a TINT, not
+                              a fill. Solid, it read as the loudest thing
+                              in a row whose subject is the swimmer. A
+                              syllabus with no colour falls back to the
+                              app's blue rather than drawing a colourless
+                              chip. */}
                           <td className="col-syl">{(pkg && pkg.no_syllabus)
                             ? <em className="subtle" title="This package is set to grade nobody">Not graded</em>
                             : rowProg
@@ -10298,9 +10444,9 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
                                 title={`${sylOpen ? 'Close' : 'Open'} the ${rowProg.name} syllabus for ${sw.name}`}
                                 onClick={()=>setSylForSwimmer(sylOpen?null:sw.id)}
                                 style={rowProg.colour ? {
-                                  background: rowProg.colour,
-                                  borderColor: rowProg.colour,
-                                  color: inkOn(rowProg.colour)
+                                  background: rowProg.colour + '1F',
+                                  borderColor: rowProg.colour + '7A',
+                                  color: softInk(rowProg.colour)
                                 } : null}>
                                 <span aria-hidden="true">📘</span> {sylOpen ? 'Close' : rowProg.name}
                               </button>

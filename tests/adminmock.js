@@ -66,6 +66,11 @@ const PATCHES = {};
 // screen passed the word somebody typed -- rather than supplying it
 // itself on the way out -- is to look at what came over the wire.
 const DELETES = [];
+// Every claim_certificate call, so a test can check WHICH piece of paper
+// was marked. The two outstanding rows share a milestone id and differ
+// only in p_kind -- echoing success without recording the kind would let
+// a panel pass while marking the wrong certificate.
+const CLAIMS = [];
 
 // Which task ids are ticked, and every mark_grading_task call made.
 // Seeded with one tick on stage B, NOT on the first task of stage A --
@@ -109,6 +114,8 @@ http.createServer((req, res) => {
   if (p === '/__patches') return json(res, 200, PATCHES);
   if (p === '/__deletes') return json(res, 200, DELETES);
   if (p === '/__marks') return json(res, 200, MARKS);
+  if (p === '/__claims/reset') { CLAIMS.length = 0; return json(res, 200, []); }
+  if (p === '/__claims') return json(res, 200, CLAIMS);
   if (req.method === 'PATCH') {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -178,7 +185,29 @@ http.createServer((req, res) => {
     ]);
   }
 
-  // Two earned certificates: one waiting since March, one already given.
+  // Three rows on two swimmers: a stage certificate waiting since March,
+  // the same stage's NAMED award waiting beside it -- the case the old
+  // certificates_pending() could not return at all -- and one already
+  // issued. The two waiting rows share a milestone_id and differ only in
+  // `kind`, which is what the panel has to key and mark on.
+  if (p === '/rest/v1/rpc/certificates_to_issue') {
+    return json(res, 200, [
+      { student_id: 's1', student_name: 'Mira Kwan', account_name: 'Kwan Suk Lee',
+        program_name: 'Swim Passport', milestone_id: 'ms2', level_no: 2, milestone: 'Tortoise',
+        achieved_at: '2026-03-04T02:00:00Z', claimed_at: null, claimed_by: null,
+        kind: 'certificate', title: 'Tortoise', icon_path: null },
+      { student_id: 's1', student_name: 'Mira Kwan', account_name: 'Kwan Suk Lee',
+        program_name: 'Swim Passport', milestone_id: 'ms2', level_no: 2, milestone: 'Tortoise',
+        achieved_at: '2026-03-04T02:00:00Z', claimed_at: null, claimed_by: null,
+        kind: 'award', title: 'Self Rescue', icon_path: null },
+      { student_id: 's2', student_name: 'Kobe Kwan', account_name: 'Kwan Suk Lee',
+        program_name: 'Swim Passport', milestone_id: 'ms2', level_no: 2, milestone: 'Tortoise',
+        achieved_at: '2026-10-01T02:00:00Z', claimed_at: '2026-10-02T02:00:00Z',
+        claimed_by: 'Coach Sally', kind: 'certificate', title: 'Tortoise', icon_path: null }
+    ]);
+  }
+  // The old name, still answering, still only the stage certificates. A
+  // browser tab left open since yesterday calls this one.
   if (p === '/rest/v1/rpc/certificates_pending') {
     return json(res, 200, [
       { student_id: 's1', student_name: 'Mira Kwan', account_name: 'Kwan Suk Lee',
@@ -190,7 +219,14 @@ http.createServer((req, res) => {
         claimed_by: 'Coach Sally' }
     ]);
   }
-  if (p === '/rest/v1/rpc/claim_certificate') return json(res, 200, { ok: true, claimed: true });
+  if (p === '/rest/v1/rpc/claim_certificate') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      try { CLAIMS.push(JSON.parse(raw || '{}')); } catch (_e) { CLAIMS.push({ raw: raw }); }
+      return json(res, 200, { ok: true, claimed: true });
+    });
+  }
 
   // One swimmer's ladder, and the ticks the office makes on it. The mock
   // keeps the state so a tick has to actually reach the server to show

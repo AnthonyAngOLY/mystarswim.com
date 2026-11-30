@@ -568,12 +568,17 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     void said;
     const btn = page.locator('#gradePad .gms').nth(1).locator('.gcert:not(.gaward)');
     if (!(await btn.count())) throw new Error('an earned certificate level offers nothing');
-    if (!/waiting/i.test(await btn.innerText()))
-      throw new Error('it does not say one is waiting: ' + JSON.stringify(await btn.innerText()));
+    // "To issue", not "waiting". One word for this across the poolside,
+    // the office screen and the family's phone -- a coach reading
+    // "waiting" and an office list headed "To issue" are two people
+    // talking about the same piece of paper in two vocabularies.
+    if (!/to issue/i.test(await btn.innerText()))
+      throw new Error('it does not say one is to be issued: '
+        + JSON.stringify(await btn.innerText()));
     await btn.click();
     await page.waitForTimeout(900);
     const after = await page.locator('#gradePad .gms').nth(1).locator('.gcert:not(.gaward)').innerText();
-    if (!/given/i.test(after))
+    if (!/issued/i.test(after))
       throw new Error('tapping it did not record the hand-over: ' + JSON.stringify(after));
     if (!/Lee Mei Ling/.test(after))
       throw new Error('it does not name who handed it over: ' + JSON.stringify(after));
@@ -601,7 +606,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     await award.click();
     await page.waitForTimeout(700);
     const after = page.locator('#gradePad .gms').nth(1);
-    if (!/Self Rescue given/.test(await after.locator('.gcert.gaward').innerText()))
+    if (!/Self Rescue issued/.test(await after.locator('.gcert.gaward').innerText()))
       throw new Error('handing the award over was not recorded');
     if (await after.locator('.gcert:not(.gaward)').innerText() !== before)
       throw new Error('handing the award over also changed the stage certificate');

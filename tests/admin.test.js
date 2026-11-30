@@ -1145,13 +1145,33 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     ReactDOM.createRoot(host).render(React.createElement(CertificatesPanel));
   });
 
-  await step('the office list shows who is owed one', async () => {
+  await step('the office list shows who is owed one, both kinds', async () => {
     await certPanel();
     await page.waitForTimeout(900);
     const t = await page.locator('#ct-host').innerText();
-    if (!/Waiting \(1\)/.test(t)) throw new Error('the waiting count is wrong: ' + t.slice(0, 160));
-    if (!/Given \(1\)/.test(t)) throw new Error('the given count is wrong: ' + t.slice(0, 160));
+    // Two waiting, not one. THE NAMED AWARD. certificates_pending()
+    // listed only stages whose `certificate` flag is set and never
+    // returned Self Rescue, Novice Swimmer or Competent Swimmer -- the
+    // three a family frames. The office was told six where there were
+    // nine and nothing said a number was short.
+    if (!/To issue \(2\)/.test(t)) throw new Error('the to-issue count is wrong: ' + t.slice(0, 200));
+    if (!/Issued \(1\)/.test(t)) throw new Error('the issued count is wrong: ' + t.slice(0, 200));
     if (!/Mira Kwan/.test(t)) throw new Error('the swimmer owed one is not listed');
+    if (!/Self Rescue/.test(t))
+      throw new Error('the named award is missing from the office list, which is the '
+        + 'whole reason this panel moved off certificates_pending(): ' + t.slice(0, 300));
+    if (!/AWARD/i.test(t))
+      throw new Error('the award is not marked as one, so it reads as a second stage '
+        + 'certificate for the same stage');
+  });
+
+  await step('and the alert says how long the oldest has waited', async () => {
+    const t = await page.locator('#ct-host').innerText();
+    if (!/2\s*\n?\s*certificates to issue/.test(t.replace(/\s+/g, ' ').replace(/(\d) /, '$1 ')))
+      if (!/certificates? to issue/.test(t))
+        throw new Error('the panel does not lead with what is outstanding: ' + t.slice(0, 200));
+    if (!/2026-03-04/.test(t))
+      throw new Error('it does not say how long the oldest has been waiting: ' + t.slice(0, 200));
   });
 
   await step('and a certificate already handed over is not in the waiting list', async () => {
@@ -1160,13 +1180,87 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('somebody who already has theirs is still being chased');
   });
 
-  await step('the given tab names who handed it over', async () => {
-    await page.locator('#ct-host button').filter({ hasText: /^Given/ }).click();
+  await step('the issued tab names who issued it', async () => {
+    await page.locator('#ct-host button').filter({ hasText: /^Issued/ }).click();
     await page.waitForTimeout(400);
     const t = await page.locator('#ct-host').innerText();
-    if (!/Kobe Kwan/.test(t)) throw new Error('the given list is empty');
+    if (!/Kobe Kwan/.test(t)) throw new Error('the issued list is empty');
     if (!/Coach Sally/.test(t))
-      throw new Error('it does not say who handed it over: ' + JSON.stringify(t.slice(0, 200)));
+      throw new Error('it does not say who issued it: ' + JSON.stringify(t.slice(0, 200)));
+    if (!/issued by/.test(t))
+      throw new Error('the office screen still says "given" where the rest of the '
+        + 'system says issued: ' + JSON.stringify(t.slice(0, 200)));
+  });
+
+  // The two waiting rows share a milestone_id and differ only in `kind`.
+  // A panel keying its rows on the milestone alone draws one of them;
+  // a panel marking on the milestone alone marks the wrong piece of
+  // paper. Both have to carry the kind through.
+  await step('the kind reaches the database, not the wording on screen', async () => {
+    await page.locator('#ct-host button').filter({ hasText: /^To issue/ }).click();
+    await page.waitForTimeout(400);
+    await page.evaluate(() => fetch('/__claims/reset').catch(() => {}));
+    const btns = page.locator('#ct-host button').filter({ hasText: 'Mark issued' });
+    if (await btns.count() !== 2)
+      throw new Error('two outstanding rows drew ' + await btns.count() + ' buttons — the '
+        + 'stage certificate and the award share a milestone id and are being '
+        + 'collapsed into one row');
+    await btns.nth(1).click();
+    await page.waitForTimeout(500);
+    const sent = await page.evaluate(() => fetch('/__claims').then(r => r.json()));
+    if (!sent.length) throw new Error('nothing reached the database');
+    if (sent[sent.length - 1].p_kind !== 'award')
+      throw new Error('marking the award marked the stage certificate instead: '
+        + JSON.stringify(sent[sent.length - 1]));
+  });
+
+  // ── Two swimmers, one set of columns ──────────────────────────────────
+  // Every swimmer under an account draws its OWN <table>, so with the
+  // browser's default auto layout each one sizes its columns to its own
+  // content: "Toddler Group / Swim Starters" and "LTS Group / Star Swim
+  // Passport" came out at two different left edges down the same card,
+  // and the headers above them did too. Asserted on measured geometry
+  // against the real stylesheet, not on the presence of a CSS rule -- a
+  // rule that exists and does not apply is the fault.
+  await step('two swimmers\' enrolment rows line up with each other', async () => {
+    const d = await page.evaluate(() => {
+      const mk = (lt, pkg, syl, sess) =>
+        '<table class="lt-mini-table"><thead><tr>'
+        + '<th>Lesson Type</th><th>Package</th><th>Syllabus</th>'
+        + '<th>Scheduled Session</th><th>Credits</th><th></th></tr></thead><tbody><tr>'
+        + '<td><span class="lt-chip">' + lt + '</span></td>'
+        + '<td class="col-pkg">' + pkg + '</td>'
+        + '<td class="col-syl"><button class="syl-link">' + syl + '</button></td>'
+        + '<td class="col-session">' + sess + '</td>'
+        + '<td class="col-credits"><strong>0 cr</strong></td>'
+        + '<td class="col-actions"><button class="btn small">Adjust</button></td>'
+        + '</tr></tbody></table>';
+      const host = document.createElement('div');
+      host.style.width = '900px';
+      // Deliberately different content lengths in every column. Equal
+      // content would line up under auto layout too, and the test would
+      // pass on the bug.
+      host.innerHTML = mk('Toddler Group', 'Normal', 'Swim Starters', 'Sat 4 PM')
+                     + mk('LTS', 'NOV2026 C12TERM PACKAGE', 'Star Swim Passport',
+                          'Wed 6 PM, Fri 7 PM');
+      document.body.appendChild(host);
+      const left = (i, sel) => host.querySelectorAll('table')[i]
+        .querySelector(sel).getBoundingClientRect().left;
+      const out = {
+        syl: [left(0, '.col-syl'), left(1, '.col-syl')],
+        pkg: [left(0, '.col-pkg'), left(1, '.col-pkg')],
+        sess: [left(0, '.col-session'), left(1, '.col-session')]
+      };
+      host.remove();
+      return out;
+    });
+    for (const k of Object.keys(d)) {
+      const gap = Math.abs(d[k][0] - d[k][1]);
+      if (gap > 1)
+        throw new Error('the ' + k + ' column starts ' + Math.round(gap) + 'px apart on '
+          + 'two swimmers in the same account, so the rows read as two tables rather '
+          + 'than one list');
+    }
   });
 
   // ── Telling a dropdown from a text box ────────────────────────────────

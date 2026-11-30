@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 29;
+  var BUILD = 30;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -1643,9 +1643,9 @@
               + ' data-cert="' + esc(m.id) + '" data-kind="certificate"'
               + ' data-given="' + (m.certificate_claimed_at ? '1' : '0') + '">'
               + (m.certificate_claimed_at
-                  ? '\u2713 Certificate given'
+                  ? '\u2713 Certificate issued'
                     + (m.certificate_claimed_by ? ' \u00b7 ' + esc(m.certificate_claimed_by) : '')
-                  : '\u2605 Certificate waiting \u2014 tap when handed over')
+                  : '\u2605 Certificate to issue \u2014 tap when handed over')
               + '</button>'
             : '')
         // Three stages carry a second, named certificate — Self Rescue,
@@ -1658,9 +1658,9 @@
               + ' data-given="' + (m.award_claimed_at ? '1' : '0') + '">'
               + (m.award_icon ? '<img src="' + esc(iconUrl(m.award_icon)) + '" alt="">' : '')
               + '<span>' + (m.award_claimed_at
-                  ? '\u2713 ' + esc(m.award) + ' given'
+                  ? '\u2713 ' + esc(m.award) + ' issued'
                     + (m.award_claimed_by ? ' \u00b7 ' + esc(m.award_claimed_by) : '')
-                  : esc(m.award) + ' certificate waiting \u2014 tap when handed over')
+                  : esc(m.award) + ' certificate to issue \u2014 tap when handed over')
               + '</span></button>'
             : '')
         + '</div>';
@@ -1716,7 +1716,7 @@
         // Taking it back off is the fix for a mis-tap, so it asks. Giving
         // one does not: that is the ordinary thing, done with a child
         // waiting.
-        if (given && !confirm('Mark this certificate as NOT given?\n\n'
+        if (given && !confirm('Mark this certificate as NOT issued?\n\n'
               + 'Use this only if it was recorded by mistake.')) return;
         b.disabled = true;
         rpc('claim_certificate', {
@@ -1746,7 +1746,11 @@
               return m.level_no === res.level_no; })[0];
             alert('\u2b50 ' + res.milestone + ' complete \u2014 '
               + stageWord(doneMs && doneMs.label, res.level_no).toLowerCase() + '.'
-              + (res.certificate ? '\n\nThis level comes with a certificate. Tell the office.' : ''));
+              + (res.certificate
+                  ? '\n\nA certificate is to be issued for this level. It is on the '
+                    + 'office list now, and the button under the stage records it the '
+                    + 'moment it is handed over.'
+                  : ''));
           }
           return loadGradePad(studentId);
         }).then(function () {

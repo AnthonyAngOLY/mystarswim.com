@@ -631,6 +631,65 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
       throw new Error('it will not close');
   });
 
+  // THE ONE THIS WAS BUILT FOR. The line saying a certificate is ready
+  // lived inside a stage, under its task list, visible only once a
+  // parent had tapped that stage open. So a family was told about a
+  // certificate they had to go looking for first, which is no way to be
+  // told anything. It is at the top now, before any stage is opened.
+  await step('what is waiting at the centre is said before anything is opened', async () => {
+    // No reload here. Reloading signs the session out and every step
+    // after this one then fails against a sign-in screen, which reads
+    // as fifteen broken features rather than one bad line in a test.
+    await page.waitForTimeout(400);
+    const n = await page.locator('#childGrading .tocollect').count();
+    if (n !== 1)
+      throw new Error('the ladder opens with no "ready to collect" notice, so a parent '
+        + 'only learns there is a certificate by tapping the right stage');
+    const t = await page.locator('#childGrading .tocollect').innerText();
+    if (!/Ready to collect/i.test(t))
+      throw new Error('the notice does not say what it is: ' + JSON.stringify(t));
+    // Both kinds. The stage certificate and the named award are two
+    // pieces of paper and one being collected does not settle the other.
+    if (!/Self Rescue/.test(t))
+      throw new Error('the named award is not in the notice, and it is the one a '
+        + 'family frames: ' + JSON.stringify(t));
+    if (!/centre/i.test(t))
+      throw new Error('it does not say where to collect it: ' + JSON.stringify(t));
+    // Above the ladder, not after it. A notice under eight stages is a
+    // notice at the bottom of a scroll.
+    const order = await page.evaluate(() => {
+      const host = document.getElementById('childGrading');
+      const a = host.querySelector('.tocollect');
+      const b = host.querySelector('.msrow');
+      if (!a || !b) return 'missing';
+      return (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+        ? 'before' : 'after';
+    });
+    if (order !== 'before')
+      throw new Error('the notice is ' + order + ' the ladder, so it is below the fold');
+  });
+
+  // And it names ONLY what is actually owed. A notice that lists
+  // everything a child has ever earned is wallpaper, and a notice that
+  // lists what is already in the drawer at home sends a family to the
+  // counter for a second copy.
+  await step('and it names only what is actually owed', async () => {
+    const t = await page.locator('#childGrading .tocollect').innerText();
+    // Water Discovery was collected nearly three years ago.
+    if (/Water Discovery/.test(t))
+      throw new Error('a certificate the family already has is being chased again: '
+        + JSON.stringify(t));
+    // Tortoise and Crab carry certificates but have not been earned.
+    if (/Tortoise|Crab/.test(t))
+      throw new Error('a certificate for a level nobody has reached is listed as '
+        + 'ready to collect: ' + JSON.stringify(t));
+    // Water Explorer is on the syllabus she CAME OFF and is still owed.
+    // Moving up does not settle what was earned on the old ladder.
+    if (!/Water Explorer/.test(t))
+      throw new Error('a certificate earned on the previous syllabus has been '
+        + 'forgotten: ' + JSON.stringify(t));
+  });
+
   await step('a level with a certificate waiting says so', async () => {
     await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
     await page.waitForTimeout(400);

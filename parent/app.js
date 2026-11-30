@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 18;
+  var BUILD = 19;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -596,9 +596,52 @@
   // The whole syllabus panel: the one this swimmer is on, anything they
   // hold from elsewhere, and the syllabus they were on before.
   function gradingHtml(g) {
-    return ladderHtml(g.program, g.milestones, g.band, g.levels_total, g.level, true)
+    return toCollectHtml(g)
+         + ladderHtml(g.program, g.milestones, g.band, g.levels_total, g.level, true)
          + earnedEarlierHtml(g)
          + previousHtml(g);
+  }
+
+  // ── What is waiting at the centre ──────────────────────────────────
+  // THE REASON THIS EXISTS. The line saying a certificate is ready was
+  // already here -- inside a stage, under its task list, visible only
+  // once a parent had tapped that stage open. So a family was told
+  // about a certificate they had to go looking for first, which is no
+  // way to be told anything. The coaches' pad has the same problem and
+  // gets away with it because a coach opens a stage to tick it; a
+  // parent opens the app to see how their child is getting on.
+  //
+  // So it also says so at the top, before any stage is opened, and it
+  // counts across the ladder they are on AND the ones they came off:
+  // a certificate earned on Swim Starters last term is still owed, and
+  // moving up to the Passport does not settle it.
+  //
+  // Counted the same way the office counts it: a stage certificate and
+  // a named award are two pieces of paper, and one being collected
+  // does not settle the other.
+  function owedOn(milestones) {
+    var out = [];
+    (milestones || []).forEach(function (m) {
+      if (!m.activated) return;
+      if (m.certificate && !m.certificate_claimed_at) out.push(m.name);
+      if (m.award && !m.award_claimed_at) out.push(m.award);
+    });
+    return out;
+  }
+
+  function toCollectHtml(g) {
+    var owed = owedOn(g.milestones);
+    (g.previous || []).forEach(function (p) {
+      owed = owed.concat(owedOn(p.milestones));
+    });
+    if (!owed.length) return '';
+    return '<div class="tocollect">'
+      + '<span class="tocollect-ic">\ud83c\udfc5</span>'
+      + '<span><b>Ready to collect</b>'
+      + '<small>' + esc(owed.join(' \u00b7 '))
+      + (owed.length === 1 ? ' \u2014 ask at the centre next time you are in.'
+                           : ' \u2014 ask at the centre next time you are in.')
+      + '</small></span></div>';
   }
 
   // What a swimmer was on before their lesson type was pointed at
@@ -775,7 +818,7 @@
       out += '<div class="mscert">'
         + (m.certificate_claimed_at
             ? '\u2713 Certificate collected'
-            : '\u2605 A certificate is waiting \u2014 ask at the centre next time you are in.')
+            : '\u2605 Ready to collect \u2014 ask at the centre next time you are in.')
         + '</div>';
     }
     // Three stages carry a second, named certificate. It is the one a
@@ -787,7 +830,7 @@
         + '<span><b>' + esc(m.award) + '</b>'
         + (m.award_claimed_at
             ? '<small>\u2713 Collected</small>'
-            : '<small>Waiting at the centre</small>')
+            : '<small>Ready to collect at the centre</small>')
         + '</span></div>';
     }
     return out;

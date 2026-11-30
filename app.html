@@ -1410,11 +1410,40 @@
     .syl-link{display:inline-flex;align-items:center;gap:5px;
       padding:2px 9px;border-radius:999px;cursor:pointer;
       font-size:11px;font-weight:700;line-height:1.5;white-space:nowrap;
+      max-width:100%;overflow:hidden;text-overflow:ellipsis;
       background:var(--primary-soft);color:var(--primary-on-soft);
-      border:1px solid transparent;transition:.12s ease}
-    .syl-link:hover,.syl-link:focus-visible{filter:brightness(.94);
-      border-color:currentColor}
+      border:1px solid var(--border-2);transition:.12s ease}
+    .syl-link:hover,.syl-link:focus-visible{filter:brightness(.96);
+      box-shadow:0 0 0 2px rgba(0,0,0,.06)}
     .lt-mini-table .col-syl{padding-right:14px}
+
+    /* Every swimmer under an account draws its OWN table, so with auto
+       layout two swimmers' columns size to their own content and the
+       chips sit at two different left edges down the card. Fixed widths
+       are what make the rows read as one table. Anything too long is cut
+       with an ellipsis rather than pushed into the next column. */
+    .lt-mini-table{table-layout:fixed}
+    .lt-mini-table td{overflow:hidden;text-overflow:ellipsis}
+    .lt-mini-table th:nth-child(1),.lt-mini-table td:nth-child(1){width:19%}
+    .lt-mini-table th:nth-child(2),.lt-mini-table td:nth-child(2){width:13%}
+    .lt-mini-table th:nth-child(3),.lt-mini-table td:nth-child(3){width:21%}
+    .lt-mini-table th:nth-child(4),.lt-mini-table td:nth-child(4){width:20%}
+    .lt-mini-table th:nth-child(5),.lt-mini-table td:nth-child(5){width:12%}
+    .lt-mini-table th:nth-child(6),.lt-mini-table td:nth-child(6){width:15%}
+    /* The number in front of the office, in the panel they already
+       have open. A count in a tab label tells them there is something;
+       this tells them how old the oldest one is, which is the part that
+       decides whether it waits another week. */
+    .cert-alert{display:flex;align-items:center;gap:10px;margin:0 0 10px;
+      padding:8px 12px;border-radius:10px;font-size:12px;line-height:1.45;
+      background:#FEF3C7;border:1px solid #FCD34D;color:#78350F}
+    .cert-alert-n{flex:none;min-width:26px;height:26px;border-radius:999px;
+      display:inline-flex;align-items:center;justify-content:center;
+      background:#B45309;color:#fff;font-weight:800;font-size:12.5px}
+    .cert-kind{display:inline-block;margin-left:6px;padding:1px 7px;
+      border-radius:999px;background:#EDE9FE;color:#5B21B6;
+      font-size:9.5px;font-weight:800;letter-spacing:.4px;
+      text-transform:uppercase;vertical-align:middle}
 
     /* T&C strip — single horizontal line, no contained box look. */
     .account-tc-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:transparent;border:none;border-bottom:1px dashed var(--border-2);margin:-4px -2px 9px;font-size:11px}
