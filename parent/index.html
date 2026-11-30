@@ -133,6 +133,13 @@
 
   .mstasks{margin-top:12px; display:flex; flex-direction:column; gap:5px}
   .mstask{display:flex; align-items:flex-start; gap:8px; font-size:13.5px; line-height:1.4}
+  /* The pointer to the clip for this skill. Small and on the right, so
+     the line still reads as a line and not as a button. */
+  .msvid{margin-left:auto; flex:none; display:inline-flex; align-items:center;
+    justify-content:center; width:24px; height:24px; border-radius:7px;
+    text-decoration:none; font-size:10px; color:var(--primary);
+    background:var(--sky,#EEF7FD); border:1px solid var(--border)}
+  .msvid:active{background:var(--primary); color:#fff}
   .mstask .tick{flex:none; width:17px; height:17px; border-radius:5px; margin-top:1px;
     display:flex; align-items:center; justify-content:center; font-size:11px;
     background:#E2E8F0; color:transparent}

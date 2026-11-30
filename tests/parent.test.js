@@ -536,6 +536,31 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   // climbed the page the week a coach ticked it and a parent reading
   // along with the book in their hand lost their place. Now a line
   // stays where it is printed and lights up instead.
+  // ── The clip beside a skill ───────────────────────────────────────────
+  // The same link on the same task in all three apps: a family
+  // practising at the weekend is working to the thing their coach marks
+  // against, not to a different description of it.
+  await step('a skill with a clip links to it in the family app too', async () => {
+    // The clip in the fixture is on stage A's first task.
+    await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
+    await page.waitForTimeout(400);
+    const vid = page.locator('#childGrading .msrow').nth(0).locator('.mstask .msvid');
+    if (await vid.count() !== 1)
+      throw new Error('expected one pointer to a clip on that stage, found '
+        + await vid.count());
+    if (await vid.getAttribute('href') !== 'https://videos.example.org/submerge')
+      throw new Error('the link does not point at the clip: ' + await vid.getAttribute('href'));
+    if (await vid.getAttribute('target') !== '_blank')
+      throw new Error('it opens in place, losing the page they were reading');
+    if (!/noopener/.test(await vid.getAttribute('rel') || ''))
+      throw new Error('a new tab without noopener hands the opener to that page');
+    // And a skill with no clip gets no pointer, rather than a dead one.
+    const tasks = await page.locator('#childGrading .msrow').nth(0).locator('.mstask').count();
+    if (tasks !== 2) throw new Error('expected two tasks on that stage, found ' + tasks);
+    await page.locator('#childGrading .msrow').nth(0).locator('.msrow-head').click();
+    await page.waitForTimeout(250);
+  });
+
   await step('tapping a level shows the passport\u2019s list in the passport\u2019s order', async () => {
     await page.locator('#childGrading .msrow').nth(1).locator('.msrow-head').click();
     await page.waitForTimeout(400);
@@ -862,6 +887,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
       throw new Error('it suggests their records are gone, which they are not: ' + JSON.stringify(said));
     await page.request.get(BASE + '/__archive?on=0');
   });
+
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 

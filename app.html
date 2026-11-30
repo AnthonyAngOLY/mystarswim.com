@@ -556,6 +556,9 @@
     .grade-task{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;
       font:inherit;font-size:12.5px;line-height:1.4;padding:4px 6px;border-radius:7px;
       border:1px solid transparent;background:none;cursor:pointer;color:var(--text-3)}
+    .grade-task-row{display:flex;align-items:flex-start;gap:4px}
+    .grade-task-row > .grade-task{flex:1;min-width:0}
+    .grade-task-row > .task-vid{flex:none;margin-top:3px}
     .grade-task:hover{background:#fff;border-color:var(--border-2)}
     .grade-task .grade-tick{flex:none;width:16px;height:16px;border-radius:5px;margin-top:1px;
       border:1px solid var(--border-2);background:#fff;color:transparent;font-size:11px;
@@ -1158,6 +1161,13 @@
     /* The free-text remark. Shown as a quoted note rather than an italic
        afterthought: it is printed on the invoice the customer receives,
        so it should look like something that was written on purpose. */
+    /* The pointer to a task's video. Small, and the same everywhere a
+       task is listed, so a coach learns it once. */
+    .task-vid{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding:1px 7px;
+      border-radius:999px;background:var(--primary-soft,#EFF8FF);color:var(--primary);
+      font-size:10.5px;font-weight:800;letter-spacing:.02em;text-decoration:none;
+      vertical-align:middle;white-space:nowrap}
+    .task-vid:hover{background:var(--primary);color:#fff}
     .inv-remark{margin-top:6px;padding:6px 10px;border-left:3px solid var(--border-2,#CBD5E1);
       background:var(--surface-2,#F8FAFC);border-radius:0 6px 6px 0;font-size:12.5px;
       line-height:1.5;color:var(--text-2);white-space:pre-wrap}

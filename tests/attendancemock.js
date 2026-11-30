@@ -108,8 +108,17 @@ const LADDER = {
     { id: 'ms1', level_no: 1, label: 'A', band: 'Swim Starters', name: 'Guppy', icon: '/badges/mas-1-starfish.png',
       colour: '#F0713C', certificate: false, activated: false,
       total: 2, done: 0, tasks: [
-        { id: 't1', name: 'Submerges whole head', done: false },
-        { id: 't2', name: 'Blows bubbles', done: false } ] },
+        // One with a clip and one without, so a test can prove both the
+        // pointer and its absence. The bad one is deliberate: an address
+        // with no scheme must be dropped, not turned into a link into
+        // this app.
+        { id: 't1', name: 'Submerges whole head', done: false,
+          video: 'https://videos.example.org/submerge' },
+        // No scheme. Linked as-is this becomes a page inside the app
+        // and whoever taps it lands on a 404 -- a broken reference
+        // that looks like a working one.
+        { id: 't2', name: 'Blows bubbles', done: false,
+          video: 'videos.example.org/bubbles' } ] },
     { id: 'ms2', level_no: 2, label: 'B', band: 'Swim Starters', name: 'Tortoise', colour: '#159C8B',
       certificate: true, activated: false,
       certificate_claimed_at: null, certificate_claimed_by: null,

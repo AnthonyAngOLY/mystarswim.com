@@ -171,7 +171,8 @@ http.createServer((req, res) => {
   }
   if (p === '/rest/v1/grading_tasks') {
     return json(res, 200, [
-      { id: 't1', milestone_id: 'ms1', name: 'Submerges whole head', sort_order: 1, is_active: true },
+      { id: 't1', milestone_id: 'ms1', name: 'Submerges whole head', sort_order: 1, is_active: true,
+        video_url: 'https://videos.example.org/submerge' },
       { id: 't2', milestone_id: 'ms1', name: 'Blows bubbles', sort_order: 2, is_active: true },
       { id: 't3', milestone_id: 'ms3', name: 'Enters without distress', sort_order: 1, is_active: true }
     ]);
@@ -206,9 +207,15 @@ http.createServer((req, res) => {
         MARKS.push(b);
         return json(res, 200, { ok: true, task_id: b.p_task });
       }
+      // `video` is the key grading_ladder() adds at the END of a task,
+      // and it is null on a task with no clip rather than absent: a
+      // client that tested for the key would otherwise decide the whole
+      // feature was missing.
+      const VIDEOS = { t1: 'https://videos.example.org/submerge' };
       const task = (id, name) => ({ id, name, done: TICKS.has(id),
                                     marked_at: TICKS.has(id) ? MARKED_AT[id] || null : null,
-                                    marked_by: TICKS.has(id) ? 'the office' : null });
+                                    marked_by: TICKS.has(id) ? 'the office' : null,
+                                    video: VIDEOS[id] || null });
       const ms = (id, label, name, formal, colour, tasks) => {
         const ts = tasks.map(([i, n]) => task(i, n));
         const done = ts.filter(t => t.done).length;

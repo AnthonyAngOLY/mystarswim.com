@@ -132,7 +132,7 @@ begin
   select id into v_start from grading_programs where name = 'Swim Starters';
   if v_start is null then
     insert into grading_programs (name, subtitle, sort_order, colour)
-    values ('Swim Starters', 'Toddlers · with a parent', 2, '#2CBDBE')
+    values ('Swim Starters', 'Toddlers', 2, '#2CBDBE')
     returning id into v_start;
     raise notice 'Created the Swim Starters syllabus.';
   else
@@ -141,12 +141,12 @@ begin
 
   update grading_programs
      set is_active        = true,
-         subtitle         = 'Toddlers · with a parent',
+         subtitle         = 'Toddlers',
          sort_order        = 2,
          colour           = coalesce(colour, '#2CBDBE'),
          icon_path        = coalesce(icon_path, '/badges/ss-a-water-discovery.png'),
-         description      = 'Stages A and B of the Swim Passport, done with a parent '
-                         || 'in the water. Roughly 2½ to 5 years old. A child who is '
+         description      = 'Stages A and B of the Swim Passport, with an instructor '
+                         || 'assisting in the water. Roughly 2½ to 5 years old. A child who is '
                          || 'ready moves on to the Swim Passport itself, often at 4 — '
                          || 'these two stages are where that readiness is built, not a '
                          || 'shorter version of the same ladder.',
@@ -157,7 +157,7 @@ begin
          syllabus_version = '1.0',
          syllabus_note    = 'Stages A and B of the Star Swim Swim Passport — the same '
                          || 'printed passport the Learn to Swim stages are in. Done '
-                         || 'with a parent in the water. The stage names and the Swim '
+                         || 'with an instructor assisting. The stage names and the Swim '
                          || 'Starters grouping follow the YMCA of the USA swim lesson '
                          || 'framework. A stage lights up here when a Star Swim coach '
                          || 'has ticked every skill on it.'

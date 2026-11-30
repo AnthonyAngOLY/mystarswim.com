@@ -10087,6 +10087,25 @@ function GradingAdminView({
     is_active: row.is_active === false
   }));
 
+  // A clip of the criterion being performed, for a coach or an examiner
+  // to measure against. Checked here as well as in the database: the
+  // constraint refuses an address with no scheme, and an error from a
+  // failed PATCH is a worse way to learn that than a sentence.
+  const setVideo = task => async () => {
+    const v = prompt('Video link for "' + (task.name || 'this task') + '"\n\n' + 'Paste the full address, starting http:// or https://.\n' + 'Leave it empty to remove the link.', task.video_url || '');
+    if (v === null) return;
+    const url = v.trim();
+    if (url && !/^https?:\/\//i.test(url)) {
+      alert('That needs to start with http:// or https://.\n\n' + 'Without it the link is read as a page inside this app, and whoever ' + 'taps it lands on a 404.');
+      return;
+    }
+    await run(() => patchRows('grading_tasks', {
+      id: task.id
+    }, {
+      video_url: url || null
+    }));
+  };
+
   // Icons go to a public bucket: a badge is artwork drawn on three
   // screens and a printed certificate, not a record about a child.
   async function uploadIcon(table, row) {
@@ -10689,7 +10708,17 @@ function GradingAdminView({
         flex: 1,
         minWidth: 0
       }
-    }, t.name), /*#__PURE__*/React.createElement("button", {
+    }, t.name, t.video_url && /*#__PURE__*/React.createElement("a", {
+      href: t.video_url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      className: "task-vid",
+      title: t.video_url
+    }, "▶ video")), /*#__PURE__*/React.createElement("button", {
+      className: `btn btn-ghost small${t.video_url ? ' is-on' : ''}`,
+      onClick: setVideo(t),
+      title: t.video_url ? 'Change or remove the video link' : 'Link a video showing how this is done'
+    }, t.video_url ? '▶' : '▷'), /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost small",
       onClick: rename('grading_tasks', t, 'name', 'Task')
     }, "✎"), /*#__PURE__*/React.createElement("button", {
@@ -13058,8 +13087,10 @@ function StudentGradingPanel({
       style: {
         padding: '4px 2px'
       }
-    }, "No tasks on this level yet.") : (m.tasks || []).map(t => /*#__PURE__*/React.createElement("button", {
+    }, "No tasks on this level yet.") : (m.tasks || []).map(t => /*#__PURE__*/React.createElement("div", {
       key: t.id,
+      className: "grade-task-row"
+    }, /*#__PURE__*/React.createElement("button", {
       type: "button",
       className: `grade-task${t.done ? ' is-done' : ''}`,
       disabled: busy === t.id,
@@ -13067,7 +13098,13 @@ function StudentGradingPanel({
       onClick: () => toggle(t)
     }, /*#__PURE__*/React.createElement("span", {
       className: "grade-tick"
-    }, t.done ? '✓' : ''), /*#__PURE__*/React.createElement("span", null, t.name)))));
+    }, t.done ? '✓' : ''), /*#__PURE__*/React.createElement("span", null, t.name)), t.video && /*#__PURE__*/React.createElement("a", {
+      href: t.video,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      className: "task-vid",
+      title: "What this looks like, done properly"
+    }, "▶")))));
   }));
 }
 
@@ -16011,6 +16048,19 @@ function ParentsView({
   const [addingSwimmerFor, setAddingSwimmerFor] = useState(null);
   const [editingSwimmerId, setEditingSwimmerId] = useState(null);
   const [notesForSwimmer, setNotesForSwimmer] = useState(null);
+  const [sylForSwimmer, setSylForSwimmer] = useState(null);
+
+  // Which syllabus this swimmer is on, if any. The ladder belongs to the
+  // LESSON TYPE, not to the swimmer, so a swimmer enrolled on nothing
+  // graded has nothing to open -- and a button that opens an empty panel
+  // is worse than no button.
+  const syllabusFor = sw => {
+    for (const e of sw.enrollments || []) {
+      const lt = e.lessonTypeId && lessonTypeById ? lessonTypeById[e.lessonTypeId] : null;
+      if (lt && lt.grading_program_id) return lt;
+    }
+    return null;
+  };
   const [groupPanelKey, setGroupPanelKey] = useState(null);
   const [billingKey, setBillingKey] = useState(null);
   const [selectedAccountKeys, setSelectedAccountKeys] = useState(new Set());
@@ -16587,6 +16637,8 @@ function ParentsView({
       const isBound = !!(grp && grp.groupType === 'bound');
       const isEditingSwimmer = editingSwimmerId === sw.id;
       const notesOpen = notesForSwimmer === sw.id;
+      const swSyl = syllabusFor(sw);
+      const sylOpen = sylForSwimmer === sw.id;
       const acc = swimmerAccent(swi);
       return /*#__PURE__*/React.createElement("div", {
         key: sw.id,
@@ -16632,7 +16684,15 @@ function ParentsView({
           background: '#E0F2FE',
           border: '1px solid #BAE6FD'
         } : {}
-      }, notesOpen ? '✕ Notes' : '📝 Notes'), /*#__PURE__*/React.createElement("button", {
+      }, notesOpen ? '✕ Notes' : '📝 Notes'), swSyl && /*#__PURE__*/React.createElement("button", {
+        className: "btn btn-ghost small",
+        title: `Mark the ${swSyl.name} syllabus for ${sw.name}`,
+        onClick: () => setSylForSwimmer(sylOpen ? null : sw.id),
+        style: sylOpen ? {
+          background: '#E0F2FE',
+          border: '1px solid #BAE6FD'
+        } : {}
+      }, sylOpen ? '✕ Syllabus' : '📘 Syllabus'), /*#__PURE__*/React.createElement("button", {
         className: "btn btn-danger small",
         onClick: () => deleteStudent(sw)
       }, "Del"))), isEditingSwimmer && /*#__PURE__*/React.createElement("div", {
@@ -16650,7 +16710,15 @@ function ParentsView({
         }
       })), notesOpen && /*#__PURE__*/React.createElement(ProgressNotesPanel, {
         swimmer: sw
-      }), (sw.lessonTypeIds || []).length === 0 ? /*#__PURE__*/React.createElement("div", {
+      }), sylOpen && /*#__PURE__*/React.createElement("div", {
+        style: {
+          margin: '8px 0'
+        }
+      }, /*#__PURE__*/React.createElement(StudentGradingPanel, {
+        studentId: sw.id,
+        studentName: sw.name,
+        sessionId: null
+      })), (sw.lessonTypeIds || []).length === 0 ? /*#__PURE__*/React.createElement("div", {
         className: "parent-swimmer-empty subtle small"
       }, "No lesson type enrolments yet — click ✎ Edit to add one.") : /*#__PURE__*/React.createElement("table", {
         className: "lt-mini-table"

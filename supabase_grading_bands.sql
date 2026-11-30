@@ -130,7 +130,7 @@ begin
      set subtitle    = 'Learn to Swim',
          sort_order  = 2,
          description = 'Star Swim''s Learn to Swim ladder, in three bands. Swim '
-                    || 'Starters (A–B) is done with a parent in the water, roughly '
+                    || 'Starters (A–B) is done with an instructor assisting, roughly '
                     || '2½ to 5. Swim Basics (1–3) is the water safety every child '
                     || 'should have. Swim Strokes (4–6) is the four strokes with '
                     || 'turns. Progress is counted within the band, because that is '

@@ -619,6 +619,63 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (!/not rostered/i.test(r.error || '')) throw new Error('it did not say why: ' + JSON.stringify(r));
   });
 
+
+  // ── The clip beside a criterion ───────────────────────────────────────
+  // "Front glide 3 metres" is one line of text, and two coaches reading
+  // it mark two different things. A short clip settles it, and it has to
+  // be reachable from where the coach is standing.
+  await step('a task with a video offers it, and one without does not', async () => {
+    // Earlier steps left stage 2 unfolded. The clips in the fixture are
+    // on stage 1's tasks, and a folded stage draws no tasks at all.
+    if (!(await page.locator('#gradePad .gms').first()
+            .evaluate(el => el.classList.contains('is-open')))) {
+      await page.locator('#gradePad .gms').first().locator('.gms-head').click();
+      await page.waitForTimeout(250);
+    }
+    const row = page.locator('#gradePad .gms').first().locator('.gtask-row');
+    if (await row.count() !== 2)
+      throw new Error('expected two task rows, found ' + await row.count());
+    const first = row.nth(0).locator('.gvid');
+    if (await first.count() !== 1) throw new Error('the task with a clip offers no link');
+    if (await first.getAttribute('href') !== 'https://videos.example.org/submerge')
+      throw new Error('the link does not point at the clip: '
+        + await first.getAttribute('href'));
+    if (await first.getAttribute('target') !== '_blank')
+      throw new Error('it opens in place, which loses a half-marked register');
+    if (!/noopener/.test(await first.getAttribute('rel') || ''))
+      throw new Error('a new tab without noopener hands the opener to that page');
+  });
+
+  await step('an address with no scheme is dropped, not linked', async () => {
+    // Linked as written it becomes a page inside this app, and whoever
+    // taps it lands on a 404 — a broken reference that looks like a
+    // working one.
+    const second = page.locator('#gradePad .gms').first().locator('.gtask-row').nth(1);
+    if (await second.locator('.gvid').count() !== 0)
+      throw new Error('"videos.example.org/bubbles" was turned into a link');
+    const html = await second.innerHTML();
+    if (/videos\.example\.org/.test(html))
+      throw new Error('the bad address is still in the markup');
+  });
+
+  await step('the clip is its own target, not part of the tick', async () => {
+    // Nested inside the tick button, a tap near the right-hand edge
+    // opens a video when the coach meant to mark — and on a wet phone
+    // that is not a rare miss.
+    const nested = await page.locator('#gradePad .gtask .gvid').count();
+    if (nested) throw new Error('the link is inside the tick button');
+    const box = await page.evaluate(() => {
+      const r = document.querySelector('#gradePad .gtask-row');
+      const b = r.querySelector('.gtask').getBoundingClientRect();
+      const v = r.querySelector('.gvid').getBoundingClientRect();
+      return { overlap: b.right > v.left + 1, vw: v.width, vh: v.height };
+    });
+    if (box.overlap) throw new Error('the tick button runs under the link');
+    if (box.vw < 24 || box.vh < 24)
+      throw new Error('the link is ' + Math.round(box.vw) + '×' + Math.round(box.vh)
+        + 'px — too small to hit with a wet thumb');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

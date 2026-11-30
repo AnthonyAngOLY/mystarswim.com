@@ -6493,6 +6493,27 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, onReload }
   const toggleActive = (table, row) => () =>
     run(() => patchRows(table, { id: row.id }, { is_active: row.is_active === false }));
 
+  // A clip of the criterion being performed, for a coach or an examiner
+  // to measure against. Checked here as well as in the database: the
+  // constraint refuses an address with no scheme, and an error from a
+  // failed PATCH is a worse way to learn that than a sentence.
+  const setVideo = (task) => async () => {
+    const v = prompt(
+      'Video link for "' + (task.name || 'this task') + '"\n\n'
+      + 'Paste the full address, starting http:// or https://.\n'
+      + 'Leave it empty to remove the link.',
+      task.video_url || '');
+    if(v === null) return;
+    const url = v.trim();
+    if(url && !/^https?:\/\//i.test(url)){
+      alert('That needs to start with http:// or https://.\n\n'
+        + 'Without it the link is read as a page inside this app, and whoever '
+        + 'taps it lands on a 404.');
+      return;
+    }
+    await run(() => patchRows('grading_tasks', { id: task.id }, { video_url: url || null }));
+  };
+
   // Icons go to a public bucket: a badge is artwork drawn on three
   // screens and a printed certificate, not a record about a child.
   async function uploadIcon(table, row){
@@ -6797,7 +6818,12 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, onReload }
                         padding:'5px 0',borderTop:i?'1px dashed var(--border)':'none',
                         opacity:t.is_active===false?.5:1}}>
                   <span className="small subtle" style={{width:18,textAlign:'right'}}>{i+1}</span>
-                  <span style={{flex:1,minWidth:0}}>{t.name}</span>
+                  <span style={{flex:1,minWidth:0}}>{t.name}
+                    {t.video_url && <a href={t.video_url} target="_blank" rel="noopener noreferrer"
+                      className="task-vid" title={t.video_url}>▶ video</a>}</span>
+                  <button className={`btn btn-ghost small${t.video_url?' is-on':''}`} onClick={setVideo(t)}
+                          title={t.video_url ? 'Change or remove the video link' : 'Link a video showing how this is done'}>
+                    {t.video_url ? '▶' : '▷'}</button>
                   <button className="btn btn-ghost small" onClick={rename('grading_tasks', t, 'name', 'Task')}>✎</button>
                   <button className="btn btn-ghost small" onClick={toggleActive('grading_tasks', t)}
                           title={t.is_active===false?'Put this task back on the level':'Take this task off the level'}>
@@ -7804,14 +7830,21 @@ function StudentGradingPanel({ studentId, studentName, sessionId, onClose, histo
         {isOpen && <div className="grade-tasks">
           {(m.tasks||[]).length === 0
             ? <div className="small subtle" style={{padding:'4px 2px'}}>No tasks on this level yet.</div>
-            : (m.tasks||[]).map(t => <button key={t.id} type="button"
-                className={`grade-task${t.done?' is-done':''}`}
-                disabled={busy === t.id}
-                title={t.done && t.marked_by ? `Ticked by ${t.marked_by}` : 'Tick what you have seen'}
-                onClick={()=>toggle(t)}>
-                <span className="grade-tick">{t.done ? '✓' : ''}</span>
-                <span>{t.name}</span>
-              </button>)}
+            : (m.tasks||[]).map(t => <div key={t.id} className="grade-task-row">
+                <button type="button"
+                  className={`grade-task${t.done?' is-done':''}`}
+                  disabled={busy === t.id}
+                  title={t.done && t.marked_by ? `Ticked by ${t.marked_by}` : 'Tick what you have seen'}
+                  onClick={()=>toggle(t)}>
+                  <span className="grade-tick">{t.done ? '✓' : ''}</span>
+                  <span>{t.name}</span>
+                </button>
+                {/* Outside the tick button, not inside it: a link nested in
+                    a button is a tap that does one of two things depending
+                    on where in it you land. */}
+                {t.video && <a href={t.video} target="_blank" rel="noopener noreferrer"
+                  className="task-vid" title="What this looks like, done properly">▶</a>}
+              </div>)}
         </div>}
       </div>;
     })}
@@ -9563,6 +9596,19 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
   const [addingSwimmerFor, setAddingSwimmerFor] = useState(null);
   const [editingSwimmerId, setEditingSwimmerId] = useState(null);
   const [notesForSwimmer, setNotesForSwimmer] = useState(null);
+  const [sylForSwimmer, setSylForSwimmer] = useState(null);
+
+  // Which syllabus this swimmer is on, if any. The ladder belongs to the
+  // LESSON TYPE, not to the swimmer, so a swimmer enrolled on nothing
+  // graded has nothing to open -- and a button that opens an empty panel
+  // is worse than no button.
+  const syllabusFor = (sw) => {
+    for (const e of (sw.enrollments || [])) {
+      const lt = e.lessonTypeId && lessonTypeById ? lessonTypeById[e.lessonTypeId] : null;
+      if (lt && lt.grading_program_id) return lt;
+    }
+    return null;
+  };
   const [groupPanelKey, setGroupPanelKey] = useState(null);
   const [billingKey, setBillingKey] = useState(null);
   const [selectedAccountKeys, setSelectedAccountKeys] = useState(new Set());
@@ -9993,6 +10039,8 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
             const isBound = !!(grp && grp.groupType === 'bound');
             const isEditingSwimmer = editingSwimmerId === sw.id;
             const notesOpen = notesForSwimmer === sw.id;
+            const swSyl = syllabusFor(sw);
+            const sylOpen = sylForSwimmer === sw.id;
             const acc = swimmerAccent(swi);
             return <div key={sw.id} className="parent-swimmer-section" style={{borderLeftColor:acc.accent}}>
               <div className="parent-swimmer-head">
@@ -10006,6 +10054,15 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
                 <div className="parent-swimmer-actions">
                   <button className="btn btn-ghost small" onClick={()=>setEditingSwimmerId(isEditingSwimmer?null:sw.id)} style={isEditingSwimmer?{background:'#EAB308',color:'#000',border:'1px solid #CA8A04'}:{}}>{isEditingSwimmer?'✕ Close':'✎ Edit'}</button>
                   <button className="btn btn-ghost small" onClick={()=>setNotesForSwimmer(notesOpen?null:sw.id)} style={notesOpen?{background:'#E0F2FE',border:'1px solid #BAE6FD'}:{}}>{notesOpen?'✕ Notes':'📝 Notes'}</button>
+                  {/* Only where there is a ladder to open. The office is
+                      asked "how is she getting on" on this screen as often
+                      as on any other, and sending them to a third place to
+                      answer it is how a tick waits a week. */}
+                  {swSyl && <button className="btn btn-ghost small"
+                    title={`Mark the ${swSyl.name} syllabus for ${sw.name}`}
+                    onClick={()=>setSylForSwimmer(sylOpen?null:sw.id)}
+                    style={sylOpen?{background:'#E0F2FE',border:'1px solid #BAE6FD'}:{}}>
+                    {sylOpen?'✕ Syllabus':'📘 Syllabus'}</button>}
                   <button className="btn btn-danger small" onClick={()=>deleteStudent(sw)}>Del</button>
                 </div>
               </div>
@@ -10019,6 +10076,13 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
               /></div>}
 
               {notesOpen && <ProgressNotesPanel swimmer={sw} />}
+              {/* The same panel the session editor and the swimmer's
+                  particulars window use. One component, so a tick made
+                  here is a tick made anywhere and the three screens
+                  cannot disagree about what a swimmer has done. */}
+              {sylOpen && <div style={{margin:'8px 0'}}>
+                <StudentGradingPanel studentId={sw.id} studentName={sw.name} sessionId={null} />
+              </div>}
 
               {(sw.lessonTypeIds || []).length === 0
                 ? <div className="parent-swimmer-empty subtle small">No lesson type enrolments yet — click ✎ Edit to add one.</div>

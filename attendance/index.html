@@ -325,6 +325,14 @@
   @media (min-width:520px){
     .gtasks{display:grid; grid-template-columns:1fr 1fr; gap:1px 6px}
   }
+  /* The task row: the tick, and a pointer to the clip. */
+  .gtask-row{display:flex; align-items:center; gap:4px}
+  .gtask-row > .gtask{flex:1; min-width:0}
+  .gvid{flex:none; display:inline-flex; align-items:center; justify-content:center;
+    width:28px; height:28px; border-radius:8px; text-decoration:none;
+    background:var(--primary-soft,#EEF7FD); color:var(--primary);
+    font-size:11px; border:1px solid var(--border)}
+  .gvid:active{background:var(--primary); color:#fff}
   .gtask{display:flex; align-items:center; gap:8px; width:100%; text-align:left;
     padding:5px 7px; border-radius:7px; border:1px solid transparent;
     background:none; font-size:13px; color:var(--muted); line-height:1.3}

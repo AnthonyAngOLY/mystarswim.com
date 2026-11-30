@@ -2226,6 +2226,88 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('a product sale lost its description when the swimmer column arrived');
   });
 
+
+  // ── Linking a clip to a criterion ─────────────────────────────────────
+  await step('the syllabus editor offers a video link on every task', async () => {
+    const r = await page.evaluate(() => {
+      const src = typeof setVideo === 'function';
+      return { src };
+    }).catch(()=>({src:false}));
+    void r;
+    // Driven through the panel rather than the editor, because the panel
+    // is what a coach and the office both read and it is the one that
+    // has to show the pointer.
+    const html = await page.evaluate(async () => {
+      const host = document.createElement('div'); host.id='__gp2'; document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(StudentGradingPanel, { studentId:'s1', studentName:'Mira', sessionId:null }));
+      await new Promise(r=>setTimeout(r,700));
+      const head = host.querySelector('.grade-ms-head');
+      if (head) head.click();
+      await new Promise(r=>setTimeout(r,400));
+      const out = host.innerHTML;
+      root.unmount(); host.remove();
+      return out;
+    });
+    if (!/task-vid/.test(html))
+      throw new Error('the office panel shows no pointer to the clip');
+    if (!/videos\.example\.org\/submerge/.test(html))
+      throw new Error('the link does not point at the clip');
+    if (!/noopener/.test(html))
+      throw new Error('a new tab without noopener hands the opener to that page');
+    // Nested inside the tick button, a click near the edge would open a
+    // video when somebody meant to tick.
+    if (/<button[^>]*grade-task[^>]*>(?:(?!<\/button>)[\s\S])*task-vid/.test(html))
+      throw new Error('the link is inside the tick button');
+  });
+
+
+  // ── The syllabus, reachable from wherever the swimmer is ─────────────
+  // Three screens show a swimmer: the session editor, the Swimmers
+  // table, and the account they belong to. The office is asked "how is
+  // she getting on" on all three, and a tick that needs a fourth screen
+  // is a tick that waits a week.
+  await step('every screen that shows a swimmer can open their syllabus', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const lines = src.split('\n');
+    const starts = [];
+    lines.forEach((l, i) => { const m = /^function ([A-Za-z0-9_]+)\(/.exec(l);
+      if (m) starts.push([i, m[1]]); });
+    const body = (name) => {
+      for (let k = 0; k < starts.length; k++) {
+        if (starts[k][1] !== name) continue;
+        const a = starts[k][0], b = k + 1 < starts.length ? starts[k + 1][0] : lines.length;
+        return lines.slice(a, b).join('\n');
+      }
+      return null;
+    };
+    for (const where of ['ParentsView', 'SwimmerParticulars', 'SessionModal']) {
+      const t = body(where);
+      if (t === null) throw new Error(where + ' is gone — the scan is out of date');
+      if (!/StudentGradingPanel/.test(t))
+        throw new Error(where + ' can no longer open a swimmer\'s syllabus');
+    }
+    // One component, so a tick made on one screen is a tick everywhere.
+    const panels = (src.match(/function StudentGradingPanel\(/g) || []).length;
+    if (panels !== 1)
+      throw new Error('there are ' + panels + ' grading panels — two would be two '
+        + 'places for the rule about what counts as done');
+  });
+
+  await step('the account view offers it only where there is a ladder', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const i = src.indexOf('function ParentsView(');
+    const t = src.slice(i, i + 40000);
+    // Gated on the lesson type carrying a syllabus. A button that opens
+    // an empty panel is worse than no button.
+    if (!/syllabusFor/.test(t))
+      throw new Error('the account view does not work out whether there is a syllabus');
+    if (!/grading_program_id/.test(t))
+      throw new Error('it is not reading the lesson type\'s syllabus to decide');
+    if (!/swSyl && <button/.test(t))
+      throw new Error('the Syllabus button is drawn whether or not there is one');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

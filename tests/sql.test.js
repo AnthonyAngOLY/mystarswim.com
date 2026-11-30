@@ -1078,6 +1078,51 @@ const FILES = [
         throw new Error('student_grading has lost its previous-syllabus key, so '
           + 'something in this file rolled it back');
     } },
+  { file: 'supabase_syllabus_no_parent_wording.sql',
+    probe: () => {
+      // The printed passport stopped describing A and B as parent-and-
+      // child lessons; the database had not. A coach's pad and a
+      // family's phone were describing a lesson Star Swim does not
+      // teach.
+      const stillSays = q(`select coalesce(string_agg(x.what, ' | '), '') from (
+          select 'task: ' || t.name as what from grading_tasks t where t.name ilike '%parent%'
+          union all
+          select 'stage: ' || m.name from grading_milestones m
+           where m.name ilike '%parent%' or coalesce(m.description,'') ilike '%parent%'
+          union all
+          select 'syllabus: ' || p.name from grading_programs p
+           where coalesce(p.subtitle,'') ilike '%parent%'
+              or coalesce(p.description,'') ilike '%parent%'
+              or coalesce(p.syllabus_note,'') ilike '%parent%') x`);
+      if (stillSays)
+        throw new Error('something a coach or a family reads still names a parent: '
+          + stillSays);
+
+      // A tick hangs off the task's id, not its wording, so renaming one
+      // cannot lose a mark. Proved rather than asserted.
+      const t = q(`select id from grading_tasks where name ilike 'Water e%assisted%' limit 1`);
+      if (!t) throw new Error('the entry/exit tasks are not named as the passport prints them');
+      const stu = q(`select id from students limit 1`);
+      q(`insert into student_task_marks (student_id, task_id, marked_by_name)
+           values ('${stu}', '${t}', 'probe')`);
+      try {
+        q(`update grading_tasks set name = 'Water entry parent & child together'
+            where id='${t}'`);
+        const sql = fs.readFileSync(
+          path.join(ROOT, 'supabase_syllabus_no_parent_wording.sql'), 'utf8');
+        q(sql);
+        const after = q(`select name from grading_tasks where id='${t}'`);
+        if (/parent/i.test(after))
+          throw new Error('re-running the file did not catch the old wording: ' + after);
+        const kept = q(`select count(*) from student_task_marks
+                         where task_id='${t}' and removed_at is null`);
+        if (kept !== '1')
+          throw new Error('renaming a task lost its tick, which is the one thing '
+            + 'this must never do');
+      } finally {
+        q(`delete from student_task_marks where student_id='${stu}' and task_id='${t}'`);
+      }
+    } },
   { file: 'supabase_grading_roster_date.sql',
     probe: () => {
       // The hand-off file: it re-creates my_roster_grading on its own,
@@ -1250,6 +1295,76 @@ const FILES = [
       if (q(`select has_function_privilege('anon',
                'public.my_roster_grading(date,date)', 'execute')`) === 't')
         throw new Error('anon can read the roster, and the anon key is in every page');
+    } },
+  { file: 'supabase_syllabus_task_videos.sql',
+    probe: () => {
+      const task = q(`select id from grading_tasks where is_active limit 1`);
+      const stu  = q(`select id from students limit 1`);
+      // A link with no scheme becomes a relative one and lands whoever
+      // taps it on a 404 inside our own app -- a broken reference that
+      // looks like a working one.
+      let refused = false;
+      try { q(`update grading_tasks set video_url='youtube.com/watch?v=x' where id='${task}'`); }
+      catch (e) { refused = true; }
+      if (!refused)
+        throw new Error('an address with no http:// was accepted');
+      try {
+        q(`update grading_tasks set video_url='https://youtu.be/abc123' where id='${task}'`);
+        // The ladder is where every screen gets its task list from, so
+        // this one read covers the coaches' pad, the office panel and
+        // the parent app at once.
+        const got = q(`select t->>'video'
+                         from jsonb_array_elements(
+                                (select ms->'tasks' from jsonb_array_elements(
+                                   grading_ladder('${stu}',
+                                     (select m.program_id from grading_milestones m
+                                       join grading_tasks t2 on t2.milestone_id = m.id
+                                      where t2.id='${task}'))) ms
+                                  where ms->'tasks' @> '[{"id":"${task}"}]'::jsonb)) t
+                        where t->>'id' = '${task}'`);
+        if (got !== 'https://youtu.be/abc123')
+          throw new Error('the ladder does not hand the link out: ' + JSON.stringify(got));
+        // Last key, not first. A phone running last month's build reads
+        // these by key and ignores one it does not know -- but only
+        // because nothing before it moved.
+        const keys = q(`select string_agg(k, ',') from (
+                          select jsonb_object_keys(t) k from jsonb_array_elements(
+                            (select ms->'tasks' from jsonb_array_elements(
+                               grading_ladder('${stu}',
+                                 (select m.program_id from grading_milestones m
+                                   join grading_tasks t2 on t2.milestone_id = m.id
+                                  where t2.id='${task}'))) ms
+                              where ms->'tasks' @> '[{"id":"${task}"}]'::jsonb)) t
+                          where t->>'id' = '${task}') x`);
+        for (const want of ['id', 'name', 'done', 'marked_at', 'marked_by', 'video'])
+          if (!String(keys).split(',').includes(want))
+            throw new Error('the task object lost the key ' + want + ': ' + keys);
+      } finally {
+        q(`update grading_tasks set video_url = null where id='${task}'`);
+      }
+      // A task with no video says so with a null, not by leaving the key
+      // out: a client that tests for the key would then think the whole
+      // feature was missing.
+      const none = q(`select (t ? 'video')::text from jsonb_array_elements(
+                        (select ms->'tasks' from jsonb_array_elements(
+                           grading_ladder('${stu}',
+                             (select m.program_id from grading_milestones m
+                               join grading_tasks t2 on t2.milestone_id = m.id
+                              where t2.id='${task}'))) ms
+                          where ms->'tasks' @> '[{"id":"${task}"}]'::jsonb)) t
+                       where t->>'id' = '${task}'`);
+      if (none !== 'true')
+        throw new Error('a task with no video drops the key entirely');
+
+      // It reads a student id and does no ownership check of its own.
+      if (q(`select has_function_privilege('anon',
+               'public.grading_ladder(uuid,uuid)', 'execute')`) === 't')
+        throw new Error('anon can call grading_ladder — that is every child\'s '
+          + 'ticks to anyone holding the anon key, which is in every page we serve');
+      if (q(`select has_function_privilege('service_role',
+               'public.grading_ladder(uuid,uuid)', 'execute')`) !== 't')
+        throw new Error('service_role lost it, so the Edge Functions answer '
+          + '"we could not check that just now"');
     } },
   { file: 'supabase_syllabus_icons_check.sql',
     probe: () => {
@@ -1870,6 +1985,29 @@ function q(sql) {
     if (broken.length)
       throw new Error(broken.length + ' grading function(s) raise when called:\n   '
         + broken.join('\n   '));
+  });
+
+  // The control that stops it coming back. A file that seeds the old
+  // wording would put it straight back into a database the correction
+  // file had just cleaned.
+  step('no migration seeds parent-in-the-water wording', () => {
+    // Named, with the reason: this one is October's split, superseded by
+    // supabase_swim_starters_split.sql and never run again. Its header
+    // says so. Kept for the history, not for running.
+    const SUPERSEDED = ['supabase_swim_passport_split.sql'];
+    const offenders = [];
+    for (const f of fs.readdirSync(ROOT).filter(n => /^supabase_.*\.sql$/.test(n))) {
+      if (SUPERSEDED.includes(f)) continue;
+      if (f === 'supabase_syllabus_no_parent_wording.sql') continue;  // it removes it
+      const text = fs.readFileSync(path.join(ROOT, f), 'utf8')
+        .split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
+      if (/parent & child together|with a parent|parent in the water/i.test(text))
+        offenders.push(f);
+    }
+    if (offenders.length)
+      throw new Error(offenders.join(', ') + ' still seed(s) wording about a parent '
+        + 'in the water. The passport does not describe the lessons that way any '
+        + 'more; "assisted" is its word.');
   });
 
   step('a colour that is not a colour is refused', () => {

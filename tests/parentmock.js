@@ -96,7 +96,8 @@ const LADDER = {
       icon: '/badges/mas-1-starfish.png',
       colour: '#F0713C', certificate: false,
       activated: true, total: 2, done: 2, tasks: [
-        { id: 't1', name: 'Submerges whole head', done: true },
+        { id: 't1', name: 'Submerges whole head', done: true,
+          video: 'https://videos.example.org/submerge' },
         { id: 't2', name: 'Blows bubbles', done: true } ] },
     { id: 'ms2', level_no: 2, label: 'B', band: 'Swim Starters', name: 'Tortoise', icon: null, colour: '#159C8B',
       certificate: true,

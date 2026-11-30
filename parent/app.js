@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 17;
+  var BUILD = 18;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -759,8 +759,17 @@
     // and lights up instead: greyed while it is still to come, dark
     // with a green tick once a coach has seen it.
     var out = '<div class="mstasks">' + ts.map(function (t) {
+      // The clip the coaches work to, where one has been attached. The
+      // same link on the same task in all three apps, because a family
+      // practising at the weekend is working to the same thing their
+      // coach is marking against.
+      var vid = webUrl(t.video);
       return '<div class="mstask ' + (t.done ? 'done' : 'todo') + '">'
-        + '<span class="tick">\u2713</span><span>' + esc(t.name) + '</span></div>';
+        + '<span class="tick">\u2713</span><span>' + esc(t.name) + '</span>'
+        + (vid ? '<a class="msvid" href="' + esc(vid) + '" target="_blank"'
+               + ' rel="noopener noreferrer"'
+               + ' title="See what this looks like">\u25b6</a>' : '')
+        + '</div>';
     }).join('') + '</div>';
     if (m.certificate && m.activated) {
       out += '<div class="mscert">'

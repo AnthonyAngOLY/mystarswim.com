@@ -80,7 +80,7 @@ begin
   update grading_programs
      set subtitle         = 'Learn to Swim',
          description      = 'Star Swim''s Learn to Swim ladder. Eight stages: A and B '
-                         || 'in the water with a parent, then 1 to 6 from a first '
+                         || 'with an instructor assisting, then 1 to 6 from a first '
                          || 'independent submersion to all four strokes with turns. '
                          || 'Progression is competency-based, not age-based.',
          colour           = coalesce(colour, '#0C63AF'),
@@ -89,7 +89,7 @@ begin
          syllabus_name    = 'Swim Passport',
          syllabus_version = '1.0',
          syllabus_note    = 'Star Swim''s own Learn to Swim ladder: eight stages from '
-                         || 'a first splash with a parent to all four strokes with '
+                         || 'a first assisted splash to all four strokes with '
                          || 'turns. The stage names and the Swim Starters / Swim '
                          || 'Basics / Swim Strokes grouping follow the YMCA of the '
                          || 'USA swim lesson framework. A stage lights up here when '
@@ -173,7 +173,7 @@ begin
                                   certificate, colour, icon_path)
   values (v_prog, 1, 'A', 'Water Discovery',
           'Swim Starters · Introduces infants and toddlers to the aquatic '
-       || 'environment. A parent is in the water throughout.',
+       || 'environment, with an instructor assisting throughout.',
           true, '#2CBDBE', '/badges/ss-a-water-discovery.png')
   returning id into v_ms;
   insert into grading_tasks (milestone_id, name, sort_order) values
@@ -184,8 +184,11 @@ begin
     (v_ms, 'Back tow assisted, head on shoulder', 5),
     (v_ms, 'Roll assisted, back to front & front to back', 6),
     (v_ms, 'Wall grab, assisted', 7),
-    (v_ms, 'Water exit parent & child together', 8),
-    (v_ms, 'Water entry parent & child together', 9);
+    -- The passport's own words. It no longer describes these as parent
+    -- and child; "assisted" says the swimmer had help without saying
+    -- whose, and an instructor assisting is the ordinary case.
+    (v_ms, 'Water exit assisted', 8),
+    (v_ms, 'Water entry assisted', 9);
 
   -- ── Stage B · Water Explorer ─────────────────────────────────────────
   -- The sticker reads "Water Explorer". The cover's summary panel calls
@@ -381,7 +384,7 @@ select z.k as "#", z.thing, z.detail
   union all
   select 7, 'what a stage here means',
          'That a coach has ticked every skill on it. Stages A and B are done '
-      || 'with a parent in the water; 1 to 6 are performed by the child. The '
+      || 'with an instructor assisting; 1 to 6 are performed by the child. The '
       || 'sticker in the printed passport and the badge in the app are the '
       || 'same award, recorded in one place.'
   ) z

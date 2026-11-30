@@ -351,7 +351,7 @@ begin
   -- Water Discovery
   insert into grading_programs (name, subtitle, description, sort_order)
   values ('Water Discovery', 'Toddlers',
-          'First time in the water, with a parent. Confidence before technique.', 1)
+          'First time in the water, assisted. Confidence before technique.', 1)
   returning id into v_prog;
 
   insert into grading_milestones (program_id, level_no, name, description, certificate)

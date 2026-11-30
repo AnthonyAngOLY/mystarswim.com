@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 28;
+  var BUILD = 29;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -1613,11 +1613,24 @@
         + (open
           ? '<div class="gtasks">'
             + (m.tasks || []).map(function (t) {
-                return '<button class="gtask' + (t.done ? ' is-done' : '') + '"'
+                // The clip sits OUTSIDE the tick button. Nested inside,
+                // a tap near the right-hand edge would open a video when
+                // the coach meant to tick, and on a wet phone that is
+                // not a rare miss. webUrl() is the same check the
+                // syllabus link already uses: anything that is not
+                // http(s) is dropped rather than turned into a link
+                // into this app.
+                var vid = webUrl(t.video);
+                return '<div class="gtask-row">'
+                  + '<button class="gtask' + (t.done ? ' is-done' : '') + '"'
                   + ' data-task="' + esc(t.id) + '" data-on="' + (t.done ? '1' : '0') + '"'
                   + (t.done && t.marked_by ? ' title="' + esc(t.marked_by) + '"' : '')
                   + '><span class="gtick">' + (t.done ? '\u2713' : '') + '</span>'
-                  + '<span>' + esc(t.name) + '</span></button>';
+                  + '<span>' + esc(t.name) + '</span></button>'
+                  + (vid ? '<a class="gvid" href="' + esc(vid) + '" target="_blank"'
+                         + ' rel="noopener noreferrer"'
+                         + ' title="What this looks like, done properly">\u25b6</a>' : '')
+                  + '</div>';
               }).join('')
             + (total === 0 ? '<p class="cls-sub">No tasks on this level yet.</p>' : '')
             + '</div>'
