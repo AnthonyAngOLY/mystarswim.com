@@ -173,42 +173,95 @@ notify pgrst, 'reload schema';
 -- One statement. The Supabase editor shows the result of the last
 -- statement only.
 --
--- Row 2 is the number that was missing from the office screen. If it is
--- not 0, those families have been owed a framed certificate that the
--- "who is owed one" list has never mentioned.
+-- COUNTED FROM THE BASE TABLES, NOT THROUGH THE FUNCTION, and that is
+-- the whole point of row 1.
+--
+-- certificates_to_issue() is gated on can_write_office(). The SQL
+-- editor carries NO JWT, so that gate is false there and the function
+-- returns nothing. The first version of this block counted through the
+-- function and printed "nobody is owed anything" -- a sentence that is
+-- plausible, is what an empty school looks like, and was false. Anthony
+-- ran it and got five zeros. The same mistake is already written down
+-- in CLAUDE.md from supabase_syllabus_switch.sql: a confirm block has
+-- to read as "refused", never as a smaller answer.
+--
+-- So the counts below ask the tables directly and are true whoever runs
+-- the file; row 5 is the only one that goes through the function, and
+-- it says so when the gate is what emptied it.
 select z.k as "#", z.thing, z.detail
   from (
-  select 1 k, 'stage certificates still to issue' as thing,
-         (select count(*)::text from certificates_to_issue()
-           where kind = 'certificate' and claimed_at is null)
-      || ' of ' || (select count(*)::text from certificates_to_issue()
-                     where kind = 'certificate')
-      || ' earned' as detail
+  select 0 k, 'who is running this' as thing,
+         case when can_write_office()
+              then 'the office — the counts below and the app will agree'
+              else 'NOT the office, which is normal in the SQL editor: it carries no '
+                || 'JWT. The counts below come from the tables and are still true. '
+                || 'certificates_to_issue() will return 0 rows for you and that is '
+                || 'the gate doing its job, not an empty school.' end as detail
+  union all
+  select 1, 'stage certificates still to issue',
+         (select count(*)::text from student_milestones sm
+            join grading_milestones m on m.id = sm.milestone_id
+            join students s on s.id = sm.student_id
+           where sm.revoked_at is null and s.is_active is not false
+             and m.certificate and sm.certificate_claimed_at is null)
+      || ' of ' || (select count(*)::text from student_milestones sm
+                      join grading_milestones m on m.id = sm.milestone_id
+                      join students s on s.id = sm.student_id
+                     where sm.revoked_at is null and s.is_active is not false
+                       and m.certificate)
+      || ' earned'
   union all
   select 2, 'NAMED awards still to issue — never listed until now',
-         (select count(*)::text from certificates_to_issue()
-           where kind = 'award' and claimed_at is null)
-      || ' of ' || (select count(*)::text from certificates_to_issue()
-                     where kind = 'award')
+         (select count(*)::text from student_milestones sm
+            join grading_milestones m on m.id = sm.milestone_id
+            join students s on s.id = sm.student_id
+           where sm.revoked_at is null and s.is_active is not false
+             and m.award_name is not null and sm.award_claimed_at is null)
+      || ' of ' || (select count(*)::text from student_milestones sm
+                      join grading_milestones m on m.id = sm.milestone_id
+                      join students s on s.id = sm.student_id
+                     where sm.revoked_at is null and s.is_active is not false
+                       and m.award_name is not null)
       || ' earned. These are Self Rescue, Novice Swimmer and Competent '
       || 'Swimmer — the ones a family frames.'
   union all
-  select 3, 'who is waiting longest',
-         coalesce((select c.student_name || ' — ' || c.title
-                        || ' (' || to_char(c.achieved_at, 'DD Mon YYYY') || ')'
-                     from certificates_to_issue() c
-                    where c.claimed_at is null
-                    order by c.achieved_at
+  -- Zero on rows 1 and 2 is a real answer when nobody has finished a
+  -- level yet, so this says which kind of zero it is.
+  select 3, 'has anybody earned a stage at all',
+         (select count(*)::text from student_milestones where revoked_at is null)
+      || ' stage(s) held across the school, on '
+      || (select count(distinct student_id)::text from student_milestones
+           where revoked_at is null)
+      || ' swimmer(s). If this is 0 then rows 1 and 2 are 0 because nobody '
+      || 'has completed every task on a level yet, which is the ordinary '
+      || 'state of a school that has only just started ticking.'
+  union all
+  select 4, 'who is waiting longest',
+         coalesce((select s.name || ' — '
+                        || coalesce(case when m.award_name is not null
+                                          and sm.award_claimed_at is null
+                                         then m.award_name else m.name end, m.name)
+                        || ' (' || to_char(sm.achieved_at, 'DD Mon YYYY') || ')'
+                     from student_milestones sm
+                     join grading_milestones m on m.id = sm.milestone_id
+                     join students s on s.id = sm.student_id
+                    where sm.revoked_at is null and s.is_active is not false
+                      and ((m.certificate and sm.certificate_claimed_at is null)
+                        or (m.award_name is not null and sm.award_claimed_at is null))
+                    order by sm.achieved_at
                     limit 1), 'nobody is owed anything')
   union all
-  select 4, 'the old name still answers, and still the same way',
-         (select count(*)::text from certificates_pending())
-      || ' row(s), which must equal the '
-      || (select count(*)::text from certificates_to_issue() where kind = 'certificate')
-      || ' stage certificate(s) above. A browser tab left open since '
-      || 'yesterday is still calling it.'
+  select 5, 'the functions answer, and agree with each other',
+         (select count(*)::text from certificates_to_issue())
+      || ' row(s) from certificates_to_issue(), '
+      || (select count(*)::text from certificates_pending())
+      || ' from certificates_pending(). '
+      || case when can_write_office()
+              then 'The second must equal the stage certificates in the first.'
+              else 'Both are 0 BECAUSE YOU ARE NOT SIGNED IN AS THE OFFICE, not '
+                || 'because nothing is owed. Read rows 1 and 2.' end
   union all
-  select 5, 'next',
+  select 6, 'next',
          'Deploy the apps AFTER this. The office list then shows both '
       || 'kinds and says "to issue" / "issued"; the parent app says '
       || '"ready to collect".'

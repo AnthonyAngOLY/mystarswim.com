@@ -1838,6 +1838,46 @@ const FILES = [
         q(`update _test_state set office = true`);
         if (noOffice !== '0')
           throw new Error('a caller who is not the office got ' + noOffice + ' rows');
+
+        // ── 6. THE WAY ANTHONY ACTUALLY RUNS IT: no JWT ──────────────
+        // The Supabase SQL editor carries no token, so can_write_office()
+        // is false and this file's own function returns nothing. The
+        // first version of the confirm block counted THROUGH the
+        // function and printed "nobody is owed anything" -- plausible,
+        // indistinguishable from an empty school, and false. He ran it
+        // and got five zeros on a database that had certificates in it.
+        //
+        // The file itself is run again here and its real output read. An
+        // earlier test of a different file re-typed the block's CASE into
+        // the test and asserted on the copy, which passed happily while
+        // the file said something else entirely. A confirm block is only
+        // checked by running the confirm block.
+        try {
+          q(`create or replace function can_write_office() returns boolean
+               language sql stable as $f$ select false $f$`);
+          const out = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f `
+                         + path.join(WORK, 'supabase_certificates_to_issue.sql'));
+          const said = (out.stdout || '') + (out.stderr || '');
+          if (out.status !== 0)
+            throw new Error('the file will not install without office rights: '
+              + said.trim().split('\n').slice(-2).join(' | '));
+          if (!/NOT the office/.test(said))
+            throw new Error('the confirm block does not say the reader is not the '
+              + 'office, so its zeros read as an empty school: '
+              + said.replace(/\n/g, ' | ').slice(0, 400));
+          // And the counts must NOT have gone through the gated function.
+          // The probe left one stage certificate and one award owed.
+          if (/stage certificates still to issue\|0 of 0/.test(said))
+            throw new Error('row 1 counted through the gated function again and reports '
+              + 'an empty school: ' + said.replace(/\n/g, ' | ').slice(0, 400));
+          if (/nobody is owed anything/.test(said))
+            throw new Error('the file tells a reader with no JWT that nobody is owed a '
+              + 'certificate, which is the exact false report this probe exists for: '
+              + said.replace(/\n/g, ' | ').slice(0, 400));
+        } finally {
+          q(`create or replace function can_write_office() returns boolean
+               language sql stable as $f$ select office from _test_state limit 1 $f$`);
+        }
       } finally {
         q(`update _test_state set office = true;
            update students set is_active = true where id='${stu}';
