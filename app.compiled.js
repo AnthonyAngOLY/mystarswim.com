@@ -16054,9 +16054,18 @@ function ParentsView({
   // LESSON TYPE, not to the swimmer, so a swimmer enrolled on nothing
   // graded has nothing to open -- and a button that opens an empty panel
   // is worse than no button.
+  //
+  // lessonTypeById is a FUNCTION in this file, not a lookup object.
+  // Indexing it returns undefined, every swimmer reads as ungraded, and
+  // the button simply never draws -- no error, nothing on screen, which
+  // is how this shipped and had to be reported from the Accounts page.
+  //
+  // Reading sw.lessonTypeIds rather than sw.enrollments for the same
+  // reason: it is the list the table beside this renders from, so the
+  // button cannot disagree with the row it sits above.
   const syllabusFor = sw => {
-    for (const e of sw.enrollments || []) {
-      const lt = e.lessonTypeId && lessonTypeById ? lessonTypeById[e.lessonTypeId] : null;
+    for (const ltId of sw.lessonTypeIds || []) {
+      const lt = ltId && lessonTypeById ? lessonTypeById(ltId) : null;
       if (lt && lt.grading_program_id) return lt;
     }
     return null;

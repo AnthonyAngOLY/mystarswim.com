@@ -2308,6 +2308,32 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the Syllabus button is drawn whether or not there is one');
   });
 
+  // THE BUG THE CHECK ABOVE DID NOT CATCH, because it asked whether the
+  // right words were in the file rather than whether the code worked.
+  //
+  // lessonTypeById is a function in this bundle -- lessonTypeById(id) --
+  // and the Syllabus button indexed it instead: lessonTypeById[id].
+  // That returns undefined for every swimmer, so every swimmer read as
+  // ungraded and the button never drew. No error, nothing on screen.
+  // Shipped, and reported back from the Accounts page.
+  await step('nothing indexes lessonTypeById, which is a function', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const decl = /function lessonTypeById\(/.test(src);
+    if (!decl)
+      throw new Error('lessonTypeById is no longer a function — this check is now '
+        + 'about the wrong thing and needs rewriting, not deleting');
+    const lines = src.split('\n');
+    const bad = [];
+    lines.forEach((l, i) => {
+      if (/^\s*\/\//.test(l)) return;              // a comment explaining it
+      if (/lessonTypeById\s*\[/.test(l)) bad.push(i + 1 + ': ' + l.trim().slice(0, 90));
+    });
+    if (bad.length)
+      throw new Error('lessonTypeById is indexed like an object at ' + bad.join(' | ')
+        + ' — it is a function, so this is undefined every time and whatever '
+        + 'depends on it silently does nothing');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');
