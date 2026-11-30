@@ -215,7 +215,11 @@ alter table certificate_serials enable row level security;
 comment on table certificate_serials is
   'One running number per syllabus code. Never reset: a serial is a '
   'reference to a particular sheet of paper and reusing one makes two '
-  'sheets answer to the same name.';
+  'sheets answer to the same name. '
+  'Locked with no policy, and closed by design: the only thing that may '
+  'move this counter is next_certificate_serial(), which is SECURITY '
+  'DEFINER. A select policy here would be a second door into the '
+  'numbering that does not go through it.';
 
 
 -- ═══ 4. The register itself ═════════════════════════════════════════════
@@ -256,7 +260,13 @@ alter table certificates_issued enable row level security;
 
 comment on table certificates_issued is
   'Every certificate that has actually gone out. A row lands here only '
-  'when one is marked issued, and is voided rather than deleted.';
+  'when one is marked issued, and is voided rather than deleted. '
+  'Locked with no policy, and closed by design: every way in is a '
+  'SECURITY DEFINER function that asks can_write_office() first — '
+  'certificates_register(), certificate_for_print(), issue_certificate(), '
+  'edit_certificate(), void_certificate(). This table holds every '
+  'child''s name beside their family''s account number, so a select '
+  'policy would be a second door that does not ask.';
 
 -- One LIVE certificate per piece of paper. A voided one does not block a
 -- reissue, which is the whole point of voiding rather than deleting.
@@ -788,14 +798,26 @@ language sql stable security definer set search_path = public as $$
                      on k.task_id = t.id and k.student_id = p_student
                     and k.removed_at is null
              where t.milestone_id = m.id and t.is_active), '[]'::jsonb),
-          -- NEW, and last.
+          -- NEW.
+          --
+          -- ONE SERIAL PER PIECE OF PAPER, not per level. Level 3 carries
+          -- both its own stage certificate and the Self Rescue award;
+          -- they are two sheets with two serials that go out on two
+          -- days. A single `serial` here would put the award's number on
+          -- the stage certificate's button the moment the second one was
+          -- issued, and a coach reading it off the pad would quote the
+          -- wrong sheet to the office.
           'locked', exists (select 1 from certificates_issued ci
                              where ci.student_id = p_student
                                and ci.milestone_id = m.id and ci.void_at is null),
           'serial', (select ci.serial from certificates_issued ci
-                      where ci.student_id = p_student
-                        and ci.milestone_id = m.id and ci.void_at is null
-                      order by ci.issued_at limit 1)
+                      where ci.student_id = p_student and ci.milestone_id = m.id
+                        and ci.kind = 'certificate' and ci.void_at is null
+                      order by ci.issued_at limit 1),
+          'award_serial', (select ci.serial from certificates_issued ci
+                            where ci.student_id = p_student and ci.milestone_id = m.id
+                              and ci.kind = 'award' and ci.void_at is null
+                            order by ci.issued_at limit 1)
         ) as ms
         from grading_milestones m
         left join student_milestones sm
@@ -830,11 +852,19 @@ select z.k as "#", z.thing, z.detail
   union all
   select 1, 'row security on the two new tables',
          (select string_agg(c.relname || ' ' ||
-                   case when c.relrowsecurity then 'LOCKED' else 'OPEN — FIX THIS' end, ', ')
+                   case when not c.relrowsecurity then 'OPEN — FIX THIS'
+                        when coalesce(obj_description(c.oid, 'pg_class'), '')
+                               ilike '%closed by design%'
+                        then 'locked, closed by design'
+                        else 'LOCKED but not declared — the guard will call it '
+                          || 'unfinished' end, ', ')
             from pg_class c join pg_namespace n on n.oid = c.relnamespace
            where n.nspname='public'
              and c.relname in ('certificates_issued','certificate_serials'))
-      || '. Now run supabase_rls_guard.sql — it is the second half of this file.'
+      || '. No policy, deliberately: every way in is a SECURITY DEFINER function '
+      || 'that asks can_write_office() first, and a select policy would be a '
+      || 'second door that does not ask. Run supabase_rls_guard.sql and it will '
+      || 'now read them as settled rather than outstanding.'
   union all
   select 2, 'syllabus codes, which go into every serial',
          coalesce((select string_agg(g.name || ' → ' || g.code, '  ·  ' order by g.sort_order, g.name)

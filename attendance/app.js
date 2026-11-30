@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 30;
+  var BUILD = 31;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -1602,7 +1602,10 @@
         +   '<span class="gms-nm">' + esc(m.name)
         +     (m.formal_name ? '<small>' + esc(m.formal_name) + '</small>' : '')
         +   '</span>'
-        +   (m.certificate ? '<span class="gms-cert" title="A certificate can be claimed">\u2605</span>' : '')
+        +   (m.locked
+              ? '<span class="gms-lock" title="Certificate ' + esc(m.serial || '')
+                + ' is out — ticks on this level cannot be taken back">\ud83d\udd12</span>'
+              : (m.certificate ? '<span class="gms-cert" title="A certificate can be claimed">\u2605</span>' : ''))
         +   '<span class="gms-count">' + done + '/' + total + '</span>'
         +   '<span class="gms-chev" aria-hidden="true"></span>'
         + '</button>'
@@ -1641,10 +1644,12 @@
         + (open && m.certificate && m.activated
             ? '<button class="gcert' + (m.certificate_claimed_at ? ' is-given' : '') + '"'
               + ' data-cert="' + esc(m.id) + '" data-kind="certificate"'
+              + ' data-serial="' + esc(m.serial || '') + '"'
               + ' data-given="' + (m.certificate_claimed_at ? '1' : '0') + '">'
               + (m.certificate_claimed_at
                   ? '\u2713 Certificate issued'
-                    + (m.certificate_claimed_by ? ' \u00b7 ' + esc(m.certificate_claimed_by) : '')
+                    + (m.serial ? ' \u00b7 ' + esc(m.serial)
+                       : (m.certificate_claimed_by ? ' \u00b7 ' + esc(m.certificate_claimed_by) : ''))
                   : '\u2605 Certificate to issue \u2014 tap when handed over')
               + '</button>'
             : '')
@@ -1655,11 +1660,14 @@
         + (open && m.award && m.activated
             ? '<button class="gcert gaward' + (m.award_claimed_at ? ' is-given' : '') + '"'
               + ' data-cert="' + esc(m.id) + '" data-kind="award"'
+              // Its OWN number. Two sheets, two serials, two days.
+              + ' data-serial="' + esc(m.award_serial || '') + '"'
               + ' data-given="' + (m.award_claimed_at ? '1' : '0') + '">'
               + (m.award_icon ? '<img src="' + esc(iconUrl(m.award_icon)) + '" alt="">' : '')
               + '<span>' + (m.award_claimed_at
                   ? '\u2713 ' + esc(m.award) + ' issued'
-                    + (m.award_claimed_by ? ' \u00b7 ' + esc(m.award_claimed_by) : '')
+                    + (m.award_serial ? ' \u00b7 ' + esc(m.award_serial)
+                       : (m.award_claimed_by ? ' \u00b7 ' + esc(m.award_claimed_by) : ''))
                   : esc(m.award) + ' certificate to issue \u2014 tap when handed over')
               + '</span></button>'
             : '')
@@ -1713,17 +1721,37 @@
       b.addEventListener('click', function () {
         if (b.disabled) return;
         var given = b.getAttribute('data-given') === '1';
-        // Taking it back off is the fix for a mis-tap, so it asks. Giving
-        // one does not: that is the ordinary thing, done with a child
-        // waiting.
-        if (given && !confirm('Mark this certificate as NOT issued?\n\n'
-              + 'Use this only if it was recorded by mistake.')) return;
+        // TAKING ONE BACK IS NOT A THING THE PAD DOES ANY MORE.
+        //
+        // It used to flip the same flag back off. Now that a certificate
+        // has a serial and a row on the register, un-marking at the
+        // poolside would leave a serial spent on a sheet the register
+        // still says is out, and the level would stay locked -- two
+        // records of one event, disagreeing. Withdrawing is the office's
+        // job because it needs a reason written down.
+        if (given) {
+          alert('Certificate ' + (b.getAttribute('data-serial') || '')
+            + ' is on the register.\n\nIf it was recorded by mistake, the office '
+            + 'withdraws it — that unlocks the level and keeps a note of why. '
+            + 'Nothing here can take it back.');
+          return;
+        }
         b.disabled = true;
-        rpc('claim_certificate', {
-          p_student: studentId, p_milestone: b.getAttribute('data-cert'), p_claimed: !given,
-          p_kind: b.getAttribute('data-kind') || 'certificate'
+        // issue_certificate, not claim_certificate: one path, one record.
+        // It fills in the name and the examiner itself -- the swimmer's
+        // name, and whoever ticked the last task on this level -- so a
+        // coach standing in front of a child taps once.
+        rpc('issue_certificate', {
+          p_student: studentId, p_milestone: b.getAttribute('data-cert'),
+          p_kind: b.getAttribute('data-kind') || 'certificate',
+          p_printed_name: null, p_examiner: null, p_issued_on: null
         }).then(function (res) {
           if (!res || res.ok !== true) throw new Error((res && res.error) || 'Could not save that.');
+          var c = res.certificate || {};
+          alert('\u2714 Issued \u2014 ' + (c.serial || '')
+            + '\n\nThe office can print it from Settings \u2192 Syllabus \u2192 '
+            + 'Certificates. This level is now locked: its ticks cannot be taken '
+            + 'back while the family is holding the certificate.');
           return loadGradePad(studentId);
         }).catch(function (e) { b.disabled = false; alert(e.message); });
       });

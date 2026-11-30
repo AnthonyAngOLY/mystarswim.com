@@ -6380,10 +6380,429 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
 // sits under, because one is set up once a year and the other is read
 // every week — and because a list that reloads whenever somebody renames
 // a task is a list nobody keeps open.
+// ============================================================================
+// The certificate printer
+//
+// ONE FUNCTION DRAWS BOTH. The preview in the dialog and the sheet that
+// comes out of the printer are built by certificateFields() from the
+// same numbers, so what somebody approves on screen is what lands on
+// paper. Two code paths here would mean a name centred in the preview
+// and sitting left of the rule on the page, and nobody would find out
+// until a family was holding it.
+//
+// The geometry comes from the DATABASE, per stage, measured off the
+// artwork rather than eyeballed -- the ruled lines were found by eroding
+// each page with a long horizontal kernel and reading back where the
+// thin runs are. `y` is the rule's own line; the text sits just above
+// it, and that one offset lives here rather than in the data because it
+// is a property of type, not of the page.
+//
+// Everything is a PERCENTAGE of the page. A4 landscape at 900px on
+// screen and at 297mm on paper are the same drawing at two sizes; a
+// field placed in millimetres would be right in exactly one of them.
+// ============================================================================
+const CERT_LIFT = 0.9;   // how far above the rule the text sits, in % of page height
+const CERT_FONT = "'Century Gothic','URW Gothic','Avant Garde','Trebuchet MS',system-ui,sans-serif";
+
+function certificateFields(layout, values){
+  if(!layout) return [];
+  const f = [];
+  const put = (key, text, size, weight, ink) => {
+    const L = layout[key];
+    if(!L || !text) return;
+    f.push({
+      key, text: String(text),
+      // cx is where it is CENTRED, not where it starts. The rules sit a
+      // few pixels apart from page to page and centring absorbs that,
+      // where left-aligning would show it.
+      left: (L.cx != null ? L.cx : 0.5) * 100,
+      top:  ((L.y != null ? L.y : 0.5) * 100) - (key === 'serial' ? 0 : CERT_LIFT),
+      size, weight, ink: L.ink || ink || '#102A43',
+      // The serial sits INSIDE the footer band, so it is anchored on its
+      // middle rather than lifted off a rule it does not have.
+      anchor: key === 'serial' ? 'middle' : 'baseline'
+    });
+  };
+  put('name',     values.printed_name,   3.8,  700);
+  put('examiner', values.examiner_name,  2.0,  500);
+  put('date',     values.issued_on_text, 2.0,  500);
+  put('serial',   values.serial,         1.25, 700, '#FFFFFF');
+  return f;
+}
+
+// The artwork as a data: URL, so the print window carries its own copy
+// and never has to go back to the network for it. Returns null on any
+// failure, which makes certificateHtml fall back to the plain URL --
+// a sheet that might print is better than one that certainly will not.
+async function certificateImageData(path){
+  if(!path) return null;
+  try{
+    const r = await fetch(path, { cache: 'force-cache' });
+    if(!r.ok) return null;
+    const b = await r.blob();
+    return await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = rej;
+      fr.readAsDataURL(b);
+    });
+  }catch(_e){ return null; }
+}
+
+// dd Mmm yyyy, which is how a date is written on a certificate and read
+// back off one. Not the ISO form: 2026-03-04 on a printed award looks
+// like a part number.
+function certDateText(iso){
+  if(!iso) return '';
+  const s = String(iso).slice(0,10);
+  const d = fromDateStr(s);
+  if(!d || isNaN(d.getTime())) return s;
+  const M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return `${d.getDate()} ${M[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// `src` is the artwork to draw. The caller hands in a data: URL, built
+// from the copy the preview already loaded, rather than letting the
+// print window fetch it: a popup written with document.write cannot
+// reliably load a subresource over the network -- the sheet comes out
+// with the names on blank paper and nothing says why -- and even where
+// it can, a network blink at the moment somebody hits print should not
+// cost them a certificate. It falls back to the URL so the function
+// still draws something on its own.
+function certificateHtml(layout, values, src){
+  const fields = certificateFields(layout, values);
+  const img = src || (window.location.origin + (layout && layout.img ? layout.img : ''));
+  const spans = fields.map(f => `<span style="left:${f.left}%;top:${f.top}%;`
+    + `transform:translate(-50%, ${f.anchor === 'middle' ? '-50%' : '-100%'});`
+    + `font-size:${f.size}%;font-weight:${f.weight};color:${f.ink};`
+    + (f.key === 'serial' ? 'letter-spacing:.14em;' : '')
+    + `">${adminEsc(f.text)}</span>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8">`
++ `<title>${adminEsc(values.printed_name || 'Certificate')}</title><style>`
++ `@page{size:A4 landscape;margin:0}`
++ `*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}`
+/* The sheet is sized in millimetres so the print engine maps it to the
+   page one to one, and every field inside it is a percentage of that. */
++ `.sheet{position:relative;width:297mm;height:210mm;overflow:hidden;`
++ `font-family:${CERT_FONT};font-size:210mm;line-height:1}`
++ `.sheet img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}`
++ `.sheet span{position:absolute;white-space:nowrap;display:block}`
++ `@media screen{body{background:#334b5e;padding:12px}`
++ `.sheet{margin:0 auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}}`
++ `</style></head><body><div class="sheet">`
++ `<img src="${adminEsc(img)}" alt="">${spans}</div><script>`
+// Printed only once the artwork has decoded. print() on a page whose
+// background is still loading gives names on blank paper, which reads
+// as a template that does not work rather than as a race.
++ `(function(){var i=document.images[0];var go=function(){setTimeout(function(){window.print();},150);};`
++ `if(i&&!i.complete){i.onload=go;i.onerror=go;}else{go();}})();`
++ `<\/script></body></html>`;
+}
+
+// ── The dialog ───────────────────────────────────────────────────────────
+// The real certificate behind the fields, washed out so the typing reads
+// over it. Washed out ON SCREEN ONLY: the sheet prints at full strength.
+// The wash is there to make the form legible while somebody checks it,
+// not to save ink.
+function CertificatePrinter({ draft, onClose, onIssued }){
+  const issued = (draft && draft.certificate) || null;
+  const layout = (draft && draft.layout) || null;
+  const [name, setName] = useState(
+    (issued ? issued.printed_name : (draft && draft.printed_name)) || '');
+  const [exam, setExam] = useState(
+    (issued ? issued.examiner_name : (draft && draft.examiner_name)) || '');
+  const [on, setOn] = useState(
+    String((issued ? issued.issued_on : (draft && draft.issued_on)) || '').slice(0,10));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const isDirty = useDirtySnapshot({ name, exam, on });
+  const esc = useEscapeClose(onClose, { isDirty });
+
+  const values = {
+    printed_name: name.trim(),
+    examiner_name: exam.trim(),
+    issued_on_text: certDateText(on),
+    serial: issued ? issued.serial : ''
+  };
+  const fields = certificateFields(layout, values);
+  const canGo = !!(name.trim() && exam.trim() && on && layout && layout.img);
+
+  async function doPrint(cert){
+    // Opened BEFORE anything is awaited. A popup asked for after an
+    // await has lost the click that justified it, and the browser
+    // blocks it.
+    const w = window.open('', '_blank');
+    if(!w){ setErr('Allow popups from this site to print.'); return false; }
+    w.document.write('<!doctype html><title>Preparing…</title>'
+      + '<body style="font:14px system-ui;padding:24px;color:#475569">Preparing the certificate…');
+    const src = await certificateImageData(layout && layout.img);
+    w.document.open();
+    w.document.write(certificateHtml(layout, {
+      printed_name: cert.printed_name, examiner_name: cert.examiner_name,
+      issued_on_text: certDateText(cert.issued_on), serial: cert.serial }, src));
+    w.document.close();
+    // Counted so the register can say a sheet has been run off four
+    // times. A failure here does not undo the print -- the paper is out.
+    try{ await rest('rpc/certificate_printed', { method:'POST',
+      body: JSON.stringify({ p_id: cert.id }) }); }catch(_e){ /* noted, not fatal */ }
+    return true;
+  }
+
+  async function go(){
+    setBusy(true); setErr('');
+    try{
+      const res = issued
+        ? await rest('rpc/edit_certificate', { method:'POST',
+            body: JSON.stringify({ p_id: issued.id, p_printed_name: name.trim(),
+              p_examiner: exam.trim(), p_issued_on: on || null }) })
+        : await rest('rpc/issue_certificate', { method:'POST',
+            body: JSON.stringify({ p_student: draft.student_id,
+              p_milestone: draft.milestone_id, p_kind: draft.kind || 'certificate',
+              p_printed_name: name.trim(), p_examiner: exam.trim(),
+              p_issued_on: on || null }) });
+      if(!res || res.ok !== true) throw new Error(res?.error || 'Could not save that.');
+      await doPrint(res.certificate);
+      if(onIssued) await onIssued(res.certificate);
+      onClose();
+    }catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  }
+
+  return <div className="modal-backdrop"
+    onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
+    <div className="modal-card cert-modal" onMouseDown={(e)=>e.stopPropagation()}>
+      {esc.escWarn && <EscWarnBar
+        what="This certificate has not been printed."
+        onDiscard={()=>{ esc.setEscWarn(false); onClose(); }}
+        onKeep={()=>esc.setEscWarn(false)} />}
+      <div className="modal-head">
+        <div style={{minWidth:0,flex:1}}>
+          <div style={{fontSize:14,fontWeight:800}}>
+            {issued ? 'Reprint certificate' : 'Issue certificate'}
+          </div>
+          <div className="small subtle" style={{fontSize:10.5,marginTop:1}}>
+            {draft.title || ''}{draft.program_name ? ` · ${draft.program_name}` : ''}
+            {issued ? ` · ${issued.serial}` : ''}
+          </div>
+        </div>
+        <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
+      </div>
+      <div className="modal-body">
+        {(!layout || !layout.img)
+          ? <div className="cert-nolayout">
+              <b>No certificate artwork for this level.</b> The passport carries
+              pages for Learn to Swim 1–6, stages A and B, and the three named
+              awards. A level outside those has nothing to print on — mark it
+              issued from the list if a certificate was handed over on paper of
+              its own.
+            </div>
+          : <React.Fragment>
+              <div className="cert-preview">
+                <img src={layout.img} alt="" />
+                <div className="cert-wash" />
+                {fields.map(f => <span key={f.key} className="cert-f" style={{
+                  left:`${f.left}%`, top:`${f.top}%`,
+                  transform:`translate(-50%, ${f.anchor==='middle'?'-50%':'-100%'})`,
+                  fontSize:`${f.size}%`, fontWeight:f.weight, color:f.ink,
+                  letterSpacing: f.key==='serial' ? '.14em' : undefined
+                }}>{f.text}</span>)}
+                {!issued && <span className="cert-serial-hint">serial allocated on issue</span>}
+              </div>
+              <div className="cert-form">
+                <div className="field"><label>Name as printed</label>
+                  <input className="input" value={name} onChange={(e)=>setName(e.target.value)} />
+                  <div className="hint">What goes on the paper. A family may want the
+                    name their child is actually called.</div>
+                </div>
+                <div className="field"><label>Examiner</label>
+                  <input className="input" value={exam} placeholder="Who signs it"
+                         onChange={(e)=>setExam(e.target.value)} />
+                  <div className="hint">Offered as whoever ticked the last task on this
+                    level — the person who saw it done, not today's coach.</div>
+                </div>
+                <div className="field"><label>Date</label>
+                  <input className="input" type="date" value={on}
+                         onChange={(e)=>setOn(e.target.value)} />
+                  <div className="hint">Offered as the day the level was finished.</div>
+                </div>
+              </div>
+            </React.Fragment>}
+        {err && <div className="small" style={{color:'#DC2626',marginTop:8}}>{err}</div>}
+      </div>
+      <div className="modal-foot">
+        <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
+        <button className="btn btn-primary" disabled={busy || !canGo} onClick={go}>
+          {busy ? (issued ? 'Printing…' : 'Issuing…') : (issued ? 'Save & reprint' : 'Issue & print')}
+        </button>
+      </div>
+    </div>
+  </div>;
+}
+
+// ── The register ─────────────────────────────────────────────────────────
+// Every certificate that has actually gone out, and the one place to
+// find one again. The search is one box over everything somebody at the
+// counter would have in their head: a serial read off the sheet, the
+// child, the family or their number, the coach who signed it, the level.
+//
+// A row lands here only once it is issued, so it already carries the
+// name, the examiner, the date and the serial. What it offers is a
+// reprint — and an edit, for a typo or a family who would rather it
+// said the name their child is actually called.
+function CertificateRegisterPanel({ onChanged }){
+  const [q, setQ] = useState('');
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showVoid, setShowVoid] = useState(false);
+  const [printing, setPrinting] = useState(null);
+  const [voidFor, setVoidFor] = useState(null);
+  const [voidWhy, setVoidWhy] = useState('');
+
+  async function load(term, withVoid){
+    setBusy(true);
+    try{
+      const r = await rest('rpc/certificates_register', { method:'POST',
+        body: JSON.stringify({ p_q: (term === undefined ? q : term) || null,
+                               p_limit: 300,
+                               p_include_void: withVoid === undefined ? showVoid : withVoid }) });
+      setRows(r || []); setErr('');
+    }catch(e){ setErr(e.message); setRows([]); }
+    finally{ setBusy(false); }
+  }
+  useEffect(()=>{ load(); }, []); // eslint-disable-line
+  // Typing searches, after a pause. Searching on every keystroke sends
+  // six queries for a name somebody is halfway through.
+  useEffect(()=>{
+    const t = setTimeout(()=>load(q), 300);
+    return ()=>clearTimeout(t);
+  }, [q]); // eslint-disable-line
+
+  async function openPrinter(r){
+    try{
+      const res = await rest('rpc/certificate_for_print', { method:'POST',
+        body: JSON.stringify({ p_id: r.id }) });
+      if(!res || res.ok !== true) throw new Error(res?.error || 'Could not open that.');
+      setPrinting({ ...res, title: res.certificate.title,
+                    program_name: res.certificate.program_name });
+    }catch(e){ alert(e.message); }
+  }
+
+  async function doVoid(){
+    try{
+      const res = await rest('rpc/void_certificate', { method:'POST',
+        body: JSON.stringify({ p_id: voidFor.id, p_reason: voidWhy.trim() }) });
+      if(!res || res.ok !== true) throw new Error(res?.error || 'Could not withdraw that.');
+      setVoidFor(null); setVoidWhy('');
+      await load();
+      if(onChanged) await onChanged();
+    }catch(e){ alert(e.message); }
+  }
+
+  return <div>
+    <div className="cert-reg-head">
+      <input className="input" value={q} onChange={(e)=>setQ(e.target.value)}
+             placeholder="Serial, swimmer, family, account number, examiner or level" />
+      <label className="gb-check"><input type="checkbox" checked={showVoid}
+        onChange={(e)=>{ setShowVoid(e.target.checked); load(undefined, e.target.checked); }} />
+        Include withdrawn</label>
+      <button className="btn btn-ghost small" onClick={()=>load()}>Refresh</button>
+    </div>
+    {err && <div className="small" style={{color:'#DC2626',marginBottom:6}}>{err}</div>}
+    {rows === null || busy
+      ? <div className="small subtle">Loading…</div>
+      : rows.length === 0
+        ? <div className="small subtle">{q
+            ? `Nothing matches “${q}”.`
+            : 'No certificate has been issued yet. One lands here the moment it is '
+              + 'marked issued, already carrying its serial.'}</div>
+        : <div className="table-wrap"><table>
+            <thead><tr>
+              <th>Serial</th><th>Issued to</th><th>Certificate</th>
+              <th>Examiner</th><th>Dated</th><th></th>
+            </tr></thead>
+            <tbody>{rows.map(r => <tr key={r.id} className={r.void_at ? 'cert-void' : ''}>
+              <td className="cert-serial">{r.serial}
+                {r.void_at && <span className="cert-kind" style={{background:'#FEE2E2',color:'#991B1B'}}>Withdrawn</span>}</td>
+              <td>
+                <span style={{fontWeight:700}}>{r.printed_name}</span>
+                {/* What was PRINTED leads. The swimmer record may since
+                    have been corrected, and the paper in their hands
+                    still says what it says. */}
+                {r.printed_name !== r.student_name &&
+                  <div className="small subtle">on the record: {r.student_name}</div>}
+                <div className="small subtle">{r.account_name}{r.account_no ? ` · ${r.account_no}` : ''}</div>
+              </td>
+              <td>
+                <span style={{fontWeight:700}}>{r.title}</span>
+                {r.kind === 'award' && <span className="cert-kind">Award</span>}
+                <div className="small subtle">{r.program_name}{r.level_label ? ` · ${r.level_label}` : ''}</div>
+              </td>
+              <td className="small">{r.examiner_name}</td>
+              <td className="small subtle">{String(r.issued_on || '').slice(0,10)}
+                {r.reprints > 0 && <div>printed {r.reprints}×</div>}
+                {r.edited_at && <div>edited by {r.edited_by}</div>}
+                {r.void_at && <div style={{color:'#991B1B'}}>{r.void_reason}</div>}
+              </td>
+              <td style={{whiteSpace:'nowrap'}}>
+                {!r.void_at && <React.Fragment>
+                  <button className="btn btn-primary small" onClick={()=>openPrinter(r)}>Reprint</button>
+                  {' '}
+                  <button className="btn btn-ghost small" onClick={()=>{ setVoidFor(r); setVoidWhy(''); }}>Withdraw</button>
+                </React.Fragment>}
+              </td>
+            </tr>)}</tbody>
+          </table></div>}
+
+    {printing && <CertificatePrinter draft={printing}
+      onClose={()=>setPrinting(null)}
+      onIssued={async ()=>{ await load(); if(onChanged) await onChanged(); }} />}
+
+    {voidFor && <CertificateVoidDialog row={voidFor} why={voidWhy} setWhy={setVoidWhy}
+      onCancel={()=>setVoidFor(null)} onConfirm={doVoid} />}
+  </div>;
+}
+
+// Withdrawing one. Separate dialog rather than a prompt() because it
+// asks for a reason and the reason is the only thing that explains, in
+// a year, why a level somebody had signed off came unlocked.
+function CertificateVoidDialog({ row, why, setWhy, onCancel, onConfirm }){
+  const esc = useEscapeClose(onCancel);
+  return <div className="modal-backdrop"
+    onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
+    <div className="modal-card" style={{maxWidth:560}} onMouseDown={(e)=>e.stopPropagation()}>
+      <div className="modal-head">
+        <div style={{fontSize:14,fontWeight:800}}>Withdraw {row.serial}</div>
+        <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
+      </div>
+      <div className="modal-body">
+        <div className="small" style={{marginBottom:10}}>
+          This takes <b>{row.printed_name}</b>'s {row.title} certificate off the
+          register and <b>unlocks the level</b>, so a coach can change the ticks
+          behind it again. The serial stays spent — a reissue gets a new one.
+        </div>
+        <div className="field"><label>Why</label>
+          <input className="input" value={why} autoFocus
+                 onChange={(e)=>setWhy(e.target.value)}
+                 placeholder="e.g. printed in error, wrong swimmer" />
+          <div className="hint">In a year this sentence is the only thing that
+            explains why a signed-off level came unlocked.</div>
+        </div>
+      </div>
+      <div className="modal-foot">
+        <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
+        <button className="btn btn-danger" disabled={!why.trim()} onClick={onConfirm}>
+          Withdraw certificate</button>
+      </div>
+    </div>
+  </div>;
+}
+
 function CertificatesPanel({ onIssued }){
   const [rows,setRows]=useState(null);
   const [err,setErr]=useState('');
-  const [showGiven,setShowGiven]=useState(false);
+  const [tab,setTab]=useState('issue');
+  const [printing,setPrinting]=useState(null);
 
   async function load(){
     // certificates_to_issue(), not certificates_pending(). The old one
@@ -6403,23 +6822,34 @@ function CertificatesPanel({ onIssued }){
   // and the office has to know which one went home.
   const titleOf = (r) => r.title || r.milestone;
 
-  async function toggle(r){
-    const given = !!r.claimed_at;
-    if(given && !confirm(`Mark ${r.student_name}'s ${titleOf(r)} certificate as NOT issued?\n\n`
-      + 'Use this only if it was recorded by mistake.')) return;
+  // Issuing goes through the PRINTER, not straight to the database.
+  // Marking one issued without drawing it leaves a serial nobody has
+  // seen on a sheet nobody has printed, and the whole point of the
+  // serial is that it is on the paper.
+  async function openPrinter(r){
     try{
-      // p_kind comes from the row, not from the wording on screen. A
-      // screen that works out which piece of paper a row is would mark
-      // the wrong one the first time a stage is renamed.
+      const res = await rest('rpc/certificate_draft',{ method:'POST',
+        body: JSON.stringify({ p_student:r.student_id, p_milestone:r.milestone_id,
+                               p_kind: r.kind || 'certificate' }) });
+      if(!res || res.ok !== true) throw new Error(res?.error || 'Could not open that.');
+      setPrinting(res);
+    }catch(e){ alert(e.message); }
+  }
+
+  // The way out for a level with no artwork -- MAS BADGES and the
+  // Advanced Program carry certificates the passport has no page for.
+  // Recorded as handed over, with no serial, because there is no sheet
+  // for a serial to be printed on.
+  async function markOnly(r){
+    if(!confirm(`Record ${r.student_name}'s ${titleOf(r)} certificate as issued, `
+      + 'without printing one?\n\nThere is no artwork for this level, so nothing '
+      + 'is drawn and no serial is allocated.')) return;
+    try{
       const res = await rest('rpc/claim_certificate',{ method:'POST',
         body: JSON.stringify({ p_student:r.student_id, p_milestone:r.milestone_id,
-                               p_claimed:!given, p_kind: r.kind || 'certificate' }) });
+                               p_claimed:true, p_kind: r.kind || 'certificate' }) });
       if(!res || res.ok !== true) throw new Error(res?.error || 'Could not save that.');
       await load();
-      // And the count on the Syllabus tab, which is drawn from the
-      // app's own copy of student_milestones rather than from this
-      // list. Without this it would still say 3 after the third was
-      // handed over, until somebody reloaded the page.
       if(onIssued) await onIssued();
     }catch(e){ alert(e.message); }
   }
@@ -6427,51 +6857,60 @@ function CertificatesPanel({ onIssued }){
   if(rows===null) return <div className="card"><div className="small subtle">Loading…</div></div>;
 
   const waiting = rows.filter(r => !r.claimed_at);
-  const given = rows.filter(r => r.claimed_at);
-  const shown = showGiven ? given : waiting;
 
   return <div className="card" style={{marginBottom:12}}>
     <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginBottom:8}}>
       <div style={{fontWeight:800}}>🏅 Certificates</div>
       <div className="tabs" style={{gap:2,padding:2}}>
-        <button className={`tab ${!showGiven?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
-                onClick={()=>setShowGiven(false)}>To issue ({waiting.length})</button>
-        <button className={`tab ${showGiven?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
-                onClick={()=>setShowGiven(true)}>Issued ({given.length})</button>
+        <button className={`tab ${tab==='issue'?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
+                onClick={()=>setTab('issue')}>To issue ({waiting.length})</button>
+        {/* The register replaces what used to be an "Issued" list. One
+            is a tally, the other is the record somebody comes back to
+            with a serial in their hand. */}
+        <button className={`tab ${tab==='reg'?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
+                onClick={()=>setTab('reg')}>Register</button>
       </div>
-      <button className="btn btn-ghost small" onClick={load}>Refresh</button>
+      {tab==='issue' && <button className="btn btn-ghost small" onClick={load}>Refresh</button>}
     </div>
     {err && <div className="small" style={{color:'#DC2626',marginBottom:6}}>{err}</div>}
     {/* The alert, where the office is already looking. A list somebody
         has to open to discover there is something in it is not one. */}
-    {!showGiven && waiting.length > 0 && <div className="cert-alert">
+    {tab==='issue' && waiting.length > 0 && <div className="cert-alert">
       <span className="cert-alert-n">{waiting.length}</span>
       <span>certificate{waiting.length===1?'':'s'} to issue — the oldest has been waiting
         since {String(waiting[0]?.achieved_at||'').slice(0,10) || 'a while ago'}.</span>
     </div>}
-    {shown.length===0
-      ? <div className="small subtle">{showGiven
-          ? 'None issued yet.'
-          : 'Nobody is owed a certificate. They appear here the moment a swimmer finishes a level that carries one.'}</div>
-      : <div className="table-wrap"><table>
-          <thead><tr><th>Swimmer</th><th>Family</th><th>Certificate</th><th>Earned</th><th></th></tr></thead>
-          <tbody>{shown.map(r=><tr key={r.student_id+r.milestone_id+(r.kind||'')}>
-            <td style={{fontWeight:700}}>{r.student_name}</td>
-            <td className="small subtle">{r.account_name}</td>
-            <td>
-              <span style={{fontWeight:700}}>{titleOf(r)}</span>
-              {r.kind==='award' && <span className="cert-kind">Award</span>}
-              <div className="small subtle">{r.program_name} · L{r.level_no} {r.milestone}</div>
-            </td>
-            {/* Oldest first, because the one earned in March is the one
-                somebody has been waiting for. */}
-            <td className="small subtle">{String(r.achieved_at||'').slice(0,10)}
-              {r.claimed_at && <div>issued by {r.claimed_by}</div>}</td>
-            <td><button className={`btn ${r.claimed_at?'btn-ghost':'btn-primary'} small`}
-                        onClick={()=>toggle(r)}>
-              {r.claimed_at ? 'Not issued' : 'Mark issued'}</button></td>
-          </tr>)}</tbody>
-        </table></div>}
+    {tab==='reg'
+      ? <CertificateRegisterPanel onChanged={async ()=>{ await load(); if(onIssued) await onIssued(); }} />
+      : waiting.length===0
+        ? <div className="small subtle">Nobody is owed a certificate. They appear here
+            the moment a swimmer finishes a level that carries one.</div>
+        : <div className="table-wrap"><table>
+            <thead><tr><th>Swimmer</th><th>Family</th><th>Certificate</th><th>Earned</th><th></th></tr></thead>
+            <tbody>{waiting.map(r=><tr key={r.student_id+r.milestone_id+(r.kind||'')}>
+              <td style={{fontWeight:700}}>{r.student_name}</td>
+              <td className="small subtle">{r.account_name}</td>
+              <td>
+                <span style={{fontWeight:700}}>{titleOf(r)}</span>
+                {r.kind==='award' && <span className="cert-kind">Award</span>}
+                <div className="small subtle">{r.program_name} · L{r.level_no} {r.milestone}</div>
+              </td>
+              {/* Oldest first, because the one earned in March is the one
+                  somebody has been waiting for. */}
+              <td className="small subtle">{String(r.achieved_at||'').slice(0,10)}</td>
+              <td style={{whiteSpace:'nowrap'}}>
+                <button className="btn btn-primary small" onClick={()=>openPrinter(r)}>
+                  Issue &amp; print</button>
+                {' '}
+                <button className="btn btn-ghost small" title="Record it without printing one"
+                        onClick={()=>markOnly(r)}>Mark only</button>
+              </td>
+            </tr>)}</tbody>
+          </table></div>}
+
+    {printing && <CertificatePrinter draft={printing}
+      onClose={()=>setPrinting(null)}
+      onIssued={async ()=>{ await load(); if(onIssued) await onIssued(); }} />}
   </div>;
 }
 

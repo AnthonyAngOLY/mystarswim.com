@@ -2025,8 +2025,15 @@ const FILES = [
           if (!(k in row))
             throw new Error('re-creating the ladder dropped `' + k + '`, which an '
               + 'installed phone reads by name: ' + Object.keys(row).join(','));
-        for (const k of ['locked','serial'])
+        for (const k of ['locked','serial','award_serial'])
           if (!(k in row)) throw new Error('the ladder does not carry `' + k + '`');
+        // ONE SERIAL PER PIECE OF PAPER. A level can hold both a stage
+        // certificate and a named award; they are two sheets with two
+        // numbers. If the ladder reported one `serial` for the level,
+        // issuing the award would put its number on the stage
+        // certificate's button and a coach would quote the wrong sheet.
+        if (row.award_serial !== null && row.award_serial === row.serial)
+          throw new Error('the stage certificate and the award report the same serial');
         if (!(row.tasks || []).every(t => 'video' in t && 'marked_by' in t))
           throw new Error('a task lost a key the three apps read');
 
@@ -2096,7 +2103,34 @@ const FILES = [
           throw new Error('the reissue reused the withdrawn serial, so two sheets of '
             + 'paper answer to one name: ' + ser);
 
-        // ── 12. Who may ask ──────────────────────────────────────────
+        // ── 12. Function-only, and SAYING so ─────────────────────────
+        // Both tables are locked with no policy, which is safe but reads
+        // as unfinished in supabase_rls_guard.sql. The guard has a
+        // declared way to say "closed on purpose" -- the words in the
+        // table comment -- and a table that is function-only has to use
+        // it, or whoever runs the guard learns to skim past two rows
+        // that are fine and will skim past the one that is not.
+        for (const t of ['certificates_issued','certificate_serials']) {
+          if (q(`select relrowsecurity from pg_class c
+                   join pg_namespace n on n.oid=c.relnamespace
+                  where n.nspname='public' and c.relname='${t}'`) !== 't')
+            throw new Error(t + ' has no row security, and it holds every child\'s '
+              + 'name beside their family number');
+          if (q(`select count(*) from pg_policies
+                  where schemaname='public' and tablename='${t}'`) !== '0')
+            throw new Error(t + ' grew a policy. Every way in is meant to be a '
+              + 'SECURITY DEFINER function that asks can_write_office() first; a '
+              + 'policy is a second door that does not ask. If the policy is wanted, '
+              + 'change this check deliberately rather than deleting it.');
+          if (!/closed by design/i.test(
+                q(`select coalesce(obj_description(c.oid,'pg_class'),'') from pg_class c
+                     join pg_namespace n on n.oid=c.relnamespace
+                    where n.nspname='public' and c.relname='${t}'`)))
+            throw new Error(t + ' does not declare itself closed by design, so '
+              + 'supabase_rls_guard.sql reports it as unfinished every run');
+        }
+
+        // ── 13. Who may ask ──────────────────────────────────────────
         for (const sig of ['certificates_register(text,integer,boolean)',
                            'certificate_for_print(uuid)',
                            'issue_certificate(uuid,uuid,text,text,text,date)',

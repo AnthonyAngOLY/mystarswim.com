@@ -88,6 +88,7 @@ const BUDDIES = [
 // The last arguments each RPC was called with, readable over HTTP so the
 // test can assert on the request rather than only on what was drawn.
 // One child's ladder, mutated by ticks so the pad re-reads real changes.
+let SERIAL_N = 0;
 const LADDER = {
   ok: true, graded: true,
   // With the syllabus it follows and its artwork, as
@@ -181,6 +182,38 @@ const RPC = {
   // Ticks into LADDER so the pad redraws from changed data, as it does
   // against the real thing. A mock that forgets cannot tell a screen
   // that re-reads from one that re-renders what it already had.
+  // The pad issues through issue_certificate now, not claim_certificate:
+  // one path, one record. The mock allocates a serial and LOCKS the
+  // level, because the lock is the half of the feature the pad has to
+  // live with and a mock that skips it lets the pad pass while a coach
+  // can still un-tick behind a certificate.
+  issue_certificate: (a) => {
+    const ms = LADDER.milestones.find(m => m.id === a.p_milestone);
+    if (!ms) return { ok: false, error: 'no such level' };
+    const kind = a.p_kind || 'certificate';
+    if (kind === 'certificate' && !ms.certificate)
+      return { ok: false, error: 'That level does not come with a certificate.' };
+    if (kind === 'award' && !ms.award)
+      return { ok: false, error: 'That level does not come with an award.' };
+    if (!ms.activated) return { ok: false, error: 'This swimmer has not finished that level yet.' };
+    SERIAL_N += 1;
+    const serial = '2603-KWA3182-SSP' + String(SERIAL_N).padStart(4, '0');
+    const stamp = new Date().toISOString();
+    if (kind === 'certificate') {
+      ms.certificate_claimed_at = stamp; ms.certificate_claimed_by = 'Lee Mei Ling';
+    } else {
+      ms.award_claimed_at = stamp; ms.award_claimed_by = 'Lee Mei Ling';
+    }
+    // One serial per PIECE OF PAPER. The stage certificate and the named
+    // award on the same level are two sheets with two numbers.
+    ms.locked = true;
+    if (kind === 'certificate') ms.serial = serial; else ms.award_serial = serial;
+    return { ok: true, certificate: { id: 'ci' + SERIAL_N, serial: serial,
+      kind: kind, printed_name: a.p_printed_name || 'Mira Kwan',
+      examiner_name: a.p_examiner || 'Coach Sally',
+      issued_on: a.p_issued_on || '2026-03-04' } };
+  },
+
   claim_certificate: (a) => {
     const ms = LADDER.milestones.find(m => m.id === a.p_milestone);
     if (!ms) return { ok: false, error: 'no such level' };
@@ -202,6 +235,14 @@ const RPC = {
   mark_grading_task: (a) => {
     const ms = LADDER.milestones.find(m => m.tasks.some(t => t.id === a.p_task));
     if (!ms) return { ok: false, error: 'no such task' };
+    // THE LOCK, modelled here because the pad has to show the refusal.
+    // A mock that always says yes lets the pad pass while a coach takes
+    // a tick back off a level a family holds the certificate for.
+    if (!a.p_on && ms.locked) {
+      return { ok: false, locked: true, serial: ms.serial,
+        error: 'This level is signed off — certificate ' + ms.serial + ' was issued. '
+             + 'A tick cannot be taken back while the family is holding the certificate.' };
+    }
     const t = ms.tasks.find(x => x.id === a.p_task);
     t.done = !!a.p_on;
     t.marked_by = a.p_on ? 'Lee Mei Ling' : null;

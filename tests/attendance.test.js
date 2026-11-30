@@ -575,13 +575,48 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (!/to issue/i.test(await btn.innerText()))
       throw new Error('it does not say one is to be issued: '
         + JSON.stringify(await btn.innerText()));
+    // The pad now ISSUES: one tap allocates a serial and puts the row on
+    // the register, rather than flipping a flag the register knows
+    // nothing about. It says so, because the coach has just locked the
+    // level and ought to know.
+    let told = '';
+    page.once('dialog', d => { told = d.message(); d.accept(); });
     await btn.click();
     await page.waitForTimeout(900);
     const after = await page.locator('#gradePad .gms').nth(1).locator('.gcert:not(.gaward)').innerText();
     if (!/issued/i.test(after))
       throw new Error('tapping it did not record the hand-over: ' + JSON.stringify(after));
-    if (!/Lee Mei Ling/.test(after))
-      throw new Error('it does not name who handed it over: ' + JSON.stringify(after));
+    if (!/SSP\d{4}/.test(after))
+      throw new Error('the button does not carry the serial, so a coach reading it '
+        + 'cannot tell the office which sheet went out: ' + JSON.stringify(after));
+    if (!/locked/i.test(told))
+      throw new Error('a coach was not told that issuing locks the level: '
+        + JSON.stringify(told));
+  });
+
+  // THE LOCK, from the pad. The refusal lives in the database; what is
+  // checked here is that the pad shows it rather than swallowing it and
+  // leaving the tick looking as though it came off.
+  await step('and the level will not give its ticks back afterwards', async () => {
+    const task = page.locator('#gradePad .gms').nth(1).locator('.gtask').first();
+    const was = await task.getAttribute('data-on');
+    let said = '';
+    page.once('dialog', d => { said = d.message(); d.accept(); });
+    await task.click();
+    await page.waitForTimeout(900);
+    if (!/certificate/i.test(said))
+      throw new Error('a coach un-ticked a certified level and was told nothing: '
+        + JSON.stringify(said));
+    if (!/SSP\d{4}/.test(said))
+      throw new Error('the refusal does not name the certificate, so nobody can act on '
+        + 'it: ' + JSON.stringify(said));
+    if (await page.locator('#gradePad .gms').nth(1).locator('.gtask').first()
+          .getAttribute('data-on') !== was)
+      throw new Error('it refused and the tick came off anyway');
+    // And the stage says so without anybody having to try.
+    if (!await page.locator('#gradePad .gms').nth(1).locator('.gms-lock').count())
+      throw new Error('nothing marks the stage as locked, so the only way to find out '
+        + 'is to attempt something that is refused');
   });
 
   // Three stages carry a second, named certificate. They are two
@@ -603,8 +638,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     // Whatever the certificate's state is by now, the award must not
     // change it: an earlier step already handed that one over.
     const before = await cert.innerText();
+    page.once('dialog', d => d.accept());
     await award.click();
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(900);
     const after = page.locator('#gradePad .gms').nth(1);
     if (!/Self Rescue issued/.test(await after.locator('.gcert.gaward').innerText()))
       throw new Error('handing the award over was not recorded');

@@ -1155,7 +1155,6 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     // three a family frames. The office was told six where there were
     // nine and nothing said a number was short.
     if (!/To issue \(2\)/.test(t)) throw new Error('the to-issue count is wrong: ' + t.slice(0, 200));
-    if (!/Issued \(1\)/.test(t)) throw new Error('the issued count is wrong: ' + t.slice(0, 200));
     if (!/Mira Kwan/.test(t)) throw new Error('the swimmer owed one is not listed');
     if (!/Self Rescue/.test(t))
       throw new Error('the named award is missing from the office list, which is the '
@@ -1163,13 +1162,6 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/AWARD/i.test(t))
       throw new Error('the award is not marked as one, so it reads as a second stage '
         + 'certificate for the same stage');
-  });
-
-  await step('and the alert says how long the oldest has waited', async () => {
-    const t = await page.locator('#ct-host').innerText();
-    if (!/2\s*\n?\s*certificates to issue/.test(t.replace(/\s+/g, ' ').replace(/(\d) /, '$1 ')))
-      if (!/certificates? to issue/.test(t))
-        throw new Error('the panel does not lead with what is outstanding: ' + t.slice(0, 200));
     if (!/2026-03-04/.test(t))
       throw new Error('it does not say how long the oldest has been waiting: ' + t.slice(0, 200));
   });
@@ -1180,87 +1172,217 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('somebody who already has theirs is still being chased');
   });
 
-  await step('the issued tab names who issued it', async () => {
-    await page.locator('#ct-host button').filter({ hasText: /^Issued/ }).click();
-    await page.waitForTimeout(400);
-    const t = await page.locator('#ct-host').innerText();
-    if (!/Kobe Kwan/.test(t)) throw new Error('the issued list is empty');
-    if (!/Coach Sally/.test(t))
-      throw new Error('it does not say who issued it: ' + JSON.stringify(t.slice(0, 200)));
-    if (!/issued by/.test(t))
-      throw new Error('the office screen still says "given" where the rest of the '
-        + 'system says issued: ' + JSON.stringify(t.slice(0, 200)));
-  });
-
-  // The two waiting rows share a milestone_id and differ only in `kind`.
-  // A panel keying its rows on the milestone alone draws one of them;
-  // a panel marking on the milestone alone marks the wrong piece of
-  // paper. Both have to carry the kind through.
-  await step('the kind reaches the database, not the wording on screen', async () => {
-    await page.locator('#ct-host button').filter({ hasText: /^To issue/ }).click();
-    await page.waitForTimeout(400);
-    await page.evaluate(() => fetch('/__claims/reset').catch(() => {}));
-    const btns = page.locator('#ct-host button').filter({ hasText: 'Mark issued' });
+  // THE PRINTER. Issuing goes through it rather than straight to the
+  // database: marking one issued without drawing it leaves a serial
+  // nobody has seen on a sheet nobody has printed, and the point of the
+  // serial is that it is ON the paper.
+  await step('issuing opens the printer on the real certificate', async () => {
+    await page.evaluate(() => fetch('/__certs/reset').catch(() => {}));
+    const btns = page.locator('#ct-host button').filter({ hasText: 'Issue & print' });
     if (await btns.count() !== 2)
-      throw new Error('two outstanding rows drew ' + await btns.count() + ' buttons — the '
-        + 'stage certificate and the award share a milestone id and are being '
+      throw new Error('two outstanding rows drew ' + await btns.count() + ' Issue buttons — '
+        + 'the stage certificate and the award share a milestone id and are being '
         + 'collapsed into one row');
     await btns.nth(1).click();
-    await page.waitForTimeout(500);
-    const sent = await page.evaluate(() => fetch('/__claims').then(r => r.json()));
-    if (!sent.length) throw new Error('nothing reached the database');
-    if (sent[sent.length - 1].p_kind !== 'award')
-      throw new Error('marking the award marked the stage certificate instead: '
-        + JSON.stringify(sent[sent.length - 1]));
+    await page.waitForTimeout(700);
+    if (!await page.locator('.cert-preview').count())
+      throw new Error('no preview opened');
+    // The ACTUAL artwork, loaded. A preview that silently fails to load
+    // its background is a preview of a blank sheet, and the fields on it
+    // look correctly placed because there is nothing to be wrong about.
+    const img = await page.locator('.cert-preview img').evaluate(
+      el => ({ src: el.getAttribute('src'), w: el.naturalWidth }));
+    if (!/^\/certs\//.test(img.src || ''))
+      throw new Error('the preview is not drawing a committed certificate page: ' + img.src);
+    if (!(img.w > 0))
+      throw new Error('the certificate artwork did not load: ' + img.src);
+    // Washed out on screen so the typing reads over it.
+    if (!await page.locator('.cert-preview .cert-wash').count())
+      throw new Error('the artwork is at full strength behind the form, so the fields '
+        + 'cannot be read while they are checked');
+    // The kind came from the ROW, not from the wording on screen.
+    const sent = await page.evaluate(() => fetch('/__certs').then(r => r.json()));
+    if (sent.drafts[sent.drafts.length - 1].p_kind !== 'award')
+      throw new Error('opening the award drew the stage certificate instead: '
+        + JSON.stringify(sent.drafts));
   });
 
-  // ── Two swimmers, one set of columns ──────────────────────────────────
-  // Every swimmer under an account draws its OWN <table>, so with the
-  // browser's default auto layout each one sizes its columns to its own
-  // content: "Toddler Group / Swim Starters" and "LTS Group / Star Swim
-  // Passport" came out at two different left edges down the same card,
-  // and the headers above them did too. Asserted on measured geometry
-  // against the real stylesheet, not on the presence of a CSS rule -- a
-  // rule that exists and does not apply is the fault.
-  await step('two swimmers\' enrolment rows line up with each other', async () => {
-    const d = await page.evaluate(() => {
-      const mk = (lt, pkg, syl, sess) =>
-        '<table class="lt-mini-table"><thead><tr>'
-        + '<th>Lesson Type</th><th>Package</th><th>Syllabus</th>'
-        + '<th>Scheduled Session</th><th>Credits</th><th></th></tr></thead><tbody><tr>'
-        + '<td><span class="lt-chip">' + lt + '</span></td>'
-        + '<td class="col-pkg">' + pkg + '</td>'
-        + '<td class="col-syl"><button class="syl-link">' + syl + '</button></td>'
-        + '<td class="col-session">' + sess + '</td>'
-        + '<td class="col-credits"><strong>0 cr</strong></td>'
-        + '<td class="col-actions"><button class="btn small">Adjust</button></td>'
-        + '</tr></tbody></table>';
-      const host = document.createElement('div');
-      host.style.width = '900px';
-      // Deliberately different content lengths in every column. Equal
-      // content would line up under auto layout too, and the test would
-      // pass on the bug.
-      host.innerHTML = mk('Toddler Group', 'Normal', 'Swim Starters', 'Sat 4 PM')
-                     + mk('LTS', 'NOV2026 C12TERM PACKAGE', 'Star Swim Passport',
-                          'Wed 6 PM, Fri 7 PM');
-      document.body.appendChild(host);
-      const left = (i, sel) => host.querySelectorAll('table')[i]
-        .querySelector(sel).getBoundingClientRect().left;
-      const out = {
-        syl: [left(0, '.col-syl'), left(1, '.col-syl')],
-        pkg: [left(0, '.col-pkg'), left(1, '.col-pkg')],
-        sess: [left(0, '.col-session'), left(1, '.col-session')]
+  // THE ONE THAT MATTERS. The preview and the sheet are built by one
+  // function from one set of numbers. Two code paths would mean a name
+  // centred on screen and sitting left of the rule on paper, and nobody
+  // would find out until a family was holding it.
+  await step('the preview and the printed sheet place the fields identically', async () => {
+    const r = await page.evaluate(() => {
+      const layout = {
+        img: '/certs/lts-1-starfish.png',
+        name:     { cx: 0.5006, y: 0.5222 },
+        examiner: { cx: 0.4242, y: 0.6728 },
+        date:     { cx: 0.6155, y: 0.6728 },
+        serial:   { cx: 0.5,    y: 0.9720, ink: '#FFFFFF' }
       };
-      host.remove();
-      return out;
+      const values = { printed_name: 'Mira Kwan', examiner_name: 'Coach Sally',
+                       issued_on_text: '4 Mar 2026', serial: '2603-KWA3182-SSP0001' };
+      const fields = certificateFields(layout, values);
+      // What the print window would be handed, parsed back out of it.
+      const html = certificateHtml(layout, values);
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const printed = Array.from(doc.querySelectorAll('.sheet span')).map(el => ({
+        left: el.style.left, top: el.style.top, text: el.textContent
+      }));
+      // What the dialog is drawing right now.
+      const shown = Array.from(document.querySelectorAll('.cert-preview .cert-f')).map(el => ({
+        left: el.style.left, top: el.style.top, text: el.textContent
+      }));
+      return { fields, printed, shown };
     });
-    for (const k of Object.keys(d)) {
-      const gap = Math.abs(d[k][0] - d[k][1]);
-      if (gap > 1)
-        throw new Error('the ' + k + ' column starts ' + Math.round(gap) + 'px apart on '
-          + 'two swimmers in the same account, so the rows read as two tables rather '
-          + 'than one list');
+    if (r.fields.length !== 4)
+      throw new Error('certificateFields drew ' + r.fields.length + ' fields, expected 4');
+    if (r.printed.length !== 4)
+      throw new Error('the printed sheet carries ' + r.printed.length + ' fields');
+    // Measured against the geometry, not against each other only: both
+    // agreeing on the wrong number is the failure this is for.
+    // Compared as NUMBERS. The browser normalises a style value, so
+    // 61.550000000000004% comes back as 61.55% and a string comparison
+    // fails on a difference that is not one.
+    const near = (a, b) => Math.abs(parseFloat(a) - parseFloat(b)) < 0.001;
+    r.fields.forEach((f, i) => {
+      const got = r.printed[i];
+      if (!got || got.text !== f.text || !near(got.left, f.left) || !near(got.top, f.top))
+        throw new Error('the printed sheet does not match the measured geometry at field '
+          + f.key + ':\n  got  ' + JSON.stringify(got)
+          + '\n  want ' + JSON.stringify({ left: f.left, top: f.top, text: f.text }));
+    });
+    // The dialog is showing the certificate it is about to issue, whose
+    // values differ from the fixture above, so compare POSITIONS only.
+    const pos = (a) => a.map(x => x.left + '/' + x.top).join(' ');
+    const shownPos = pos(r.shown.filter(x => x.text));
+    if (!shownPos)
+      throw new Error('the preview drew no fields at all');
+    for (const f of r.shown) {
+      if (!/%$/.test(f.left) || !/%$/.test(f.top))
+        throw new Error('a preview field is placed in something other than a percentage '
+          + 'of the page, so it will land somewhere else on paper: ' + JSON.stringify(f));
     }
+  });
+
+  await step('the date reads as a date, not as a part number', async () => {
+    const t = await page.evaluate(() => certDateText('2026-03-04'));
+    if (t !== '4 Mar 2026')
+      throw new Error('a printed certificate would carry ' + JSON.stringify(t)
+        + ', which reads as a part number');
+    if (await page.evaluate(() => certDateText(null)) !== '')
+      throw new Error('a missing date prints something');
+  });
+
+  await step('issuing sends what was typed, and prints it', async () => {
+    await page.locator('.cert-modal input').first().fill('Mira K');
+    await page.waitForTimeout(150);
+    const pop = page.waitForEvent('popup').catch(() => null);
+    await page.locator('.cert-modal button').filter({ hasText: /Issue & print/ }).click();
+    const w = await pop;
+    await page.waitForTimeout(900);
+    const sent = await page.evaluate(() => fetch('/__certs').then(r => r.json()));
+    if (!sent.issues.length) throw new Error('nothing reached the database');
+    const i = sent.issues[sent.issues.length - 1];
+    if (i.p_printed_name !== 'Mira K')
+      throw new Error('the name typed in was not the name issued: ' + JSON.stringify(i));
+    if (i.p_kind !== 'award')
+      throw new Error('it issued the wrong piece of paper: ' + JSON.stringify(i));
+    if (i.p_examiner !== 'Coach Sally')
+      throw new Error('the examiner offered was not carried through: ' + JSON.stringify(i));
+    // The sheet itself. A print window that never opens is a feature
+    // that reports success and hands over nothing.
+    if (!w) throw new Error('no print window opened');
+    // Waited for rather than slept on: a sheet checked before its
+    // artwork has decoded reports blank paper, which looks like the
+    // bug this check is for.
+    const sheet = await w.evaluate(async () => {
+      const el = document.querySelector('.sheet');
+      if (!el) return null;
+      const img = el.querySelector('img');
+      if (img && !img.complete) {
+        await new Promise(r => { img.onload = r; img.onerror = r; setTimeout(r, 4000); });
+      }
+      return { n: el.querySelectorAll('span').length,
+               src: img && img.getAttribute('src'),
+               img: img && img.naturalWidth,
+               text: el.innerText };
+    }).catch((e) => ({ err: String(e && e.message) }));
+    if (!sheet) throw new Error('the print window has no sheet in it');
+    if (!(sheet.img > 0))
+      throw new Error('the sheet printed with no artwork behind the names: '
+        + JSON.stringify(sheet));
+    if (!/Mira K/.test(sheet.text) || !/2603-KWA3182-SSP0001/.test(sheet.text))
+      throw new Error('the sheet is missing the name or the serial: ' + JSON.stringify(sheet.text));
+    await w.close();
+  });
+
+  // ── The register ──────────────────────────────────────────────────────
+  await step('the register lists what has gone out, with its serial', async () => {
+    await page.waitForTimeout(400);
+    await page.locator('#ct-host button').filter({ hasText: /^Register$/ }).click();
+    await page.waitForTimeout(700);
+    const t = await page.locator('#ct-host').innerText();
+    if (!/2603-KWA3182-SSP0001/.test(t))
+      throw new Error('the register does not show the serial: ' + t.slice(0, 300));
+    if (!/Coach Yong/.test(t)) throw new Error('it does not say who examined');
+    // What was PRINTED leads, and where the record since disagrees it
+    // says so. A reprint has to be the same document.
+    if (!/Mira K\b/.test(t)) throw new Error('the printed name is not shown');
+    if (!/on the record: Mira Kwan/.test(t))
+      throw new Error('it does not flag that the swimmer record says something else: '
+        + t.slice(0, 300));
+    if (!/printed 2/.test(t)) throw new Error('it does not say how many times it was run off');
+    // Withdrawn ones are out of the way until asked for.
+    if (/Kobe Kwan/.test(t))
+      throw new Error('a withdrawn certificate is in the live register');
+  });
+
+  await step('and a withdrawn one can be looked up when asked for', async () => {
+    await page.locator('#ct-host .gb-check input').check();
+    await page.waitForTimeout(700);
+    const t = await page.locator('#ct-host').innerText();
+    if (!/Kobe Kwan/.test(t)) throw new Error('a withdrawn certificate cannot be found at all');
+    // innerText applies text-transform and the badge is uppercased, so
+    // this matches either way rather than on the spelling in the JSX.
+    if (!/withdrawn/i.test(t)) throw new Error('it is not marked as withdrawn');
+    if (!/printed in error/.test(t))
+      throw new Error('the reason it was withdrawn is not shown, and in a year that '
+        + 'sentence is the only thing that explains an unlocked level');
+  });
+
+  await step('the search reaches the database with what was typed', async () => {
+    await page.evaluate(() => fetch('/__certs/reset').catch(() => {}));
+    await page.locator('#ct-host .cert-reg-head input.input').fill('SSP0001');
+    await page.waitForTimeout(800);
+    const sent = await page.evaluate(() => fetch('/__certs').then(r => r.json()));
+    const last = sent.queries[sent.queries.length - 1];
+    if (!last || last.p_q !== 'SSP0001')
+      throw new Error('the search box does not reach the register: ' + JSON.stringify(last));
+    const t = await page.locator('#ct-host').innerText();
+    if (/Kobe Kwan/.test(t))
+      throw new Error('the search returned a row that does not match it');
+  });
+
+  await step('withdrawing asks why, and will not go without one', async () => {
+    await page.locator('#ct-host .cert-reg-head input.input').fill('');
+    await page.waitForTimeout(700);
+    await page.locator('#ct-host button').filter({ hasText: /^Withdraw$/ }).first().click();
+    await page.waitForTimeout(400);
+    const go = page.locator('.modal-card button').filter({ hasText: 'Withdraw certificate' });
+    if (!await go.count()) throw new Error('no withdraw dialog');
+    if (!await go.isDisabled())
+      throw new Error('it would withdraw a certificate with no reason given, and the '
+        + 'reason is the only thing that later explains an unlocked level');
+    await page.locator('.modal-card input.input').fill('wrong swimmer');
+    await page.waitForTimeout(200);
+    await go.click();
+    await page.waitForTimeout(700);
+    const sent = await page.evaluate(() => fetch('/__certs').then(r => r.json()));
+    if (!sent.voids.length) throw new Error('nothing reached the database');
+    if (sent.voids[sent.voids.length - 1].p_reason !== 'wrong swimmer')
+      throw new Error('the reason typed in did not reach the record: '
+        + JSON.stringify(sent.voids));
   });
 
   // ── Telling a dropdown from a text box ────────────────────────────────

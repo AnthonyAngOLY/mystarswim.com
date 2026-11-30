@@ -1440,6 +1440,44 @@
     .cert-alert-n{flex:none;min-width:26px;height:26px;border-radius:999px;
       display:inline-flex;align-items:center;justify-content:center;
       background:#B45309;color:#fff;font-weight:800;font-size:12.5px}
+    /* ── The certificate printer ──────────────────────────────────────
+       The preview is the REAL certificate, washed out so the typing
+       reads over it. Washed out on screen only: the sheet prints at
+       full strength, because the wash is there to make the form legible
+       while somebody checks it, not to save ink.
+
+       The box holds A4 landscape's own ratio, so every field inside it
+       sits at the same fraction of the page it will sit at on paper.
+       aspect-ratio rather than a fixed height: the dialog is narrower
+       on a laptop than on the office screen and the drawing has to be
+       the same drawing at both. */
+    .cert-modal{max-width:min(980px,96vw)}
+    .cert-preview{position:relative;width:100%;aspect-ratio:297/210;
+      border-radius:10px;overflow:hidden;border:1px solid var(--border-2);
+      background:#fff;font-size:min(calc(96vw*210/297),686px);line-height:1}
+    .cert-preview img{position:absolute;inset:0;width:100%;height:100%;
+      object-fit:fill;display:block}
+    .cert-wash{position:absolute;inset:0;background:rgba(255,255,255,.62);
+      pointer-events:none}
+    .cert-preview .cert-f{position:absolute;white-space:nowrap;display:block;
+      font-family:'Century Gothic','URW Gothic','Avant Garde','Trebuchet MS',system-ui,sans-serif}
+    .cert-serial-hint{position:absolute;left:50%;top:97.2%;
+      transform:translate(-50%,-50%);font-size:1.2%;letter-spacing:.14em;
+      color:rgba(255,255,255,.72);white-space:nowrap}
+    .cert-form{display:grid;gap:12px;margin-top:12px;
+      grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+    .cert-form .field{margin:0}
+    .cert-nolayout{padding:14px 16px;border-radius:10px;background:#FEF3C7;
+      border:1px solid #FCD34D;color:#78350F;font-size:12.5px;line-height:1.5}
+
+    .cert-reg-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+      margin-bottom:10px}
+    .cert-reg-head .input{flex:1;min-width:240px}
+    .cert-serial{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+      font-size:11.5px;font-weight:700;white-space:nowrap}
+    tr.cert-void{opacity:.62}
+    tr.cert-void .cert-serial{text-decoration:line-through}
+
     .cert-kind{display:inline-block;margin-left:6px;padding:1px 7px;
       border-radius:999px;background:#EDE9FE;color:#5B21B6;
       font-size:9.5px;font-weight:800;letter-spacing:.4px;

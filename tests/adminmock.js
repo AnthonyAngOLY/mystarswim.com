@@ -71,6 +71,11 @@ const DELETES = [];
 // only in p_kind -- echoing success without recording the kind would let
 // a panel pass while marking the wrong certificate.
 const CLAIMS = [];
+const DRAFTS = [];
+const ISSUES = [];
+const EDITS = [];
+const VOIDS = [];
+const REGISTER_Q = [];
 
 // Which task ids are ticked, and every mark_grading_task call made.
 // Seeded with one tick on stage B, NOT on the first task of stage A --
@@ -116,6 +121,8 @@ http.createServer((req, res) => {
   if (p === '/__marks') return json(res, 200, MARKS);
   if (p === '/__claims/reset') { CLAIMS.length = 0; return json(res, 200, []); }
   if (p === '/__claims') return json(res, 200, CLAIMS);
+  if (p === '/__certs/reset') { DRAFTS.length = ISSUES.length = EDITS.length = VOIDS.length = REGISTER_Q.length = 0; return json(res, 200, []); }
+  if (p === '/__certs') return json(res, 200, { drafts: DRAFTS, issues: ISSUES, edits: EDITS, voids: VOIDS, queries: REGISTER_Q });
   if (req.method === 'PATCH') {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -218,6 +225,108 @@ http.createServer((req, res) => {
         achieved_at: '2026-10-01T02:00:00Z', claimed_at: '2026-10-02T02:00:00Z',
         claimed_by: 'Coach Sally' }
     ]);
+  }
+  // The printer's three calls. The layout is the real shape the
+  // migration seeds, measured off the artwork: `y` is the ruled line and
+  // `cx` is where the text is centred on it.
+  const CERT_LAYOUT = {
+    img: '/certs/lts-1-starfish.png',
+    name:     { cx: 0.5006, y: 0.5222 },
+    examiner: { cx: 0.4242, y: 0.6728 },
+    date:     { cx: 0.6155, y: 0.6728 },
+    serial:   { cx: 0.5,    y: 0.9720, ink: '#FFFFFF' }
+  };
+  if (p === '/rest/v1/rpc/certificate_draft') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      DRAFTS.push(b);
+      return json(res, 200, {
+        ok: true, student_id: b.p_student, milestone_id: b.p_milestone,
+        kind: b.p_kind || 'certificate',
+        printed_name: 'Mira Kwan', account_no: 'KWA-3182',
+        title: b.p_kind === 'award' ? 'Self Rescue' : 'Tortoise',
+        program_name: 'Swim Passport', program_code: 'SSP', level_label: '2',
+        layout: CERT_LAYOUT,
+        issued_on: '2026-03-04', examiner_name: 'Coach Sally',
+        earned: true, issued: null });
+    });
+  }
+  if (p === '/rest/v1/rpc/issue_certificate') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      ISSUES.push(b);
+      return json(res, 200, { ok: true, certificate: {
+        id: 'ci1', serial: '2603-KWA3182-SSP0001',
+        student_id: b.p_student, milestone_id: b.p_milestone,
+        kind: b.p_kind || 'certificate',
+        printed_name: b.p_printed_name, examiner_name: b.p_examiner,
+        issued_on: b.p_issued_on || '2026-03-04',
+        title: 'Tortoise', program_name: 'Swim Passport' } });
+    });
+  }
+  if (p === '/rest/v1/rpc/certificate_printed') return json(res, 200, { ok: true, reprints: 1 });
+  if (p === '/rest/v1/rpc/certificate_for_print') {
+    return json(res, 200, { ok: true, student_name: 'Mira Kwan', account_no: 'KWA-3182',
+      layout: CERT_LAYOUT,
+      certificate: { id: 'ci1', serial: '2603-KWA3182-SSP0001', kind: 'certificate',
+        printed_name: 'Mira K', examiner_name: 'Coach Yong', issued_on: '2026-03-04',
+        title: 'Tortoise', program_name: 'Swim Passport', level_label: '2' } });
+  }
+  if (p === '/rest/v1/rpc/certificates_register') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      REGISTER_Q.push(b);
+      const all = [
+        { id: 'ci1', serial: '2603-KWA3182-SSP0001', student_id: 's1',
+          student_name: 'Mira Kwan', printed_name: 'Mira K',
+          account_name: 'Kwan Suk Lee', account_no: 'KWA-3182',
+          title: 'Tortoise', kind: 'certificate', program_name: 'Swim Passport',
+          level_label: '2', examiner_name: 'Coach Yong', issued_on: '2026-03-04',
+          issued_at: '2026-03-05T02:00:00Z', issued_by: 'Lee Mei Ling',
+          edited_at: '2026-03-06T02:00:00Z', edited_by: 'Lee Mei Ling',
+          reprints: 2, last_printed_at: null, void_at: null },
+        { id: 'ci2', serial: '2603-KWA3182-SSP0002', student_id: 's2',
+          student_name: 'Kobe Kwan', printed_name: 'Kobe Kwan',
+          account_name: 'Kwan Suk Lee', account_no: 'KWA-3182',
+          title: 'Self Rescue', kind: 'award', program_name: 'Swim Passport',
+          level_label: '3', examiner_name: 'Coach Sally', issued_on: '2026-02-01',
+          issued_at: '2026-02-02T02:00:00Z', issued_by: 'Lee Mei Ling',
+          reprints: 0, void_at: '2026-04-01T02:00:00Z', void_by: 'Lee Mei Ling',
+          void_reason: 'printed in error' }
+      ];
+      const live = all.filter(r => b.p_include_void || !r.void_at);
+      const q = (b.p_q || '').toLowerCase();
+      return json(res, 200, !q ? live : live.filter(r =>
+        JSON.stringify(r).toLowerCase().includes(q)
+        || r.serial.replace(/-/g, '').toLowerCase().includes(q.replace(/[^a-z0-9]/g, ''))));
+    });
+  }
+  if (p === '/rest/v1/rpc/void_certificate') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      VOIDS.push(b);
+      return json(res, 200, { ok: true, certificate: { id: b.p_id } });
+    });
+  }
+  if (p === '/rest/v1/rpc/edit_certificate') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      EDITS.push(b);
+      return json(res, 200, { ok: true, certificate: {
+        id: b.p_id, serial: '2603-KWA3182-SSP0001', kind: 'certificate',
+        printed_name: b.p_printed_name, examiner_name: b.p_examiner,
+        issued_on: b.p_issued_on || '2026-03-04', title: 'Tortoise' } });
+    });
   }
   if (p === '/rest/v1/rpc/claim_certificate') {
     let raw = '';
