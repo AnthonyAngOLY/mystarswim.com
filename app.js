@@ -252,6 +252,105 @@ async function deleteRows(table, match, select='*'){
 
 // ───────────────────────────────────────────────────────────────────── helpers
 
+// ─── Escape closes the top-most pop-up ───────────────────────────────────
+// One listener for the whole app rather than one per dialog. Twenty-odd
+// modals had grown up here and three of them handled Escape; the other
+// twenty-four trapped you until you found the ✕, which on a laptop
+// trackpad is a worse experience than it sounds.
+//
+// A dialog registers itself while it is mounted. Escape asks the one on
+// top of the stack to close — the TOP one only, so a confirm opened over
+// an editor closes the confirm and leaves the editor alone.
+//
+// Bubble phase, and `defaultPrevented` is respected: an inline rename box
+// that wants Escape for itself calls stopPropagation and this never sees
+// it. Capture phase would have taken Escape away from every one of them.
+const ESC_STACK = [];
+
+// Asking a dialog to close is not the same as closing it. If it says it
+// has unsaved work, it is told to show its own warning bar instead, and
+// Escape again means "keep editing" -- the safe direction, because the
+// person pressing it twice is the person who did not mean to close.
+function escRequestClose(m){
+  if(!m) return;
+  if(m.escWarn){ m.setEscWarn(false); return; }
+  let dirty = false;
+  try { dirty = !!(m.isDirty && m.isDirty()); } catch(_){ dirty = false; }
+  if(dirty) m.setEscWarn(true);
+  else if(m.onClose) m.onClose();
+}
+
+if(typeof window !== 'undefined' && !window.__ssbEscBound){
+  window.__ssbEscBound = true;
+  window.addEventListener('keydown', function(e){
+    if(e.key !== 'Escape' || e.defaultPrevented) return;
+    if(!ESC_STACK.length) return;
+    escRequestClose(ESC_STACK[ESC_STACK.length - 1]);
+  });
+}
+
+// Call this in any dialog. `isDirty` and `onSave` are optional: without
+// them Escape simply closes, which is right for anything read-only.
+//
+// Returns `requestClose`, and the ✕ and the backdrop should both use it
+// rather than onClose directly. A guard that covers only one of the
+// three ways out of a dialog is a guard that does not work.
+function useEscapeClose(onClose, opts){
+  const o = opts || {};
+  const [escWarn, setEscWarn] = useState(false);
+  const live = React.useRef(null);
+  if(!live.current) live.current = {};
+  // Refreshed every render, so the listener always reads the current
+  // state rather than whatever was true when the dialog opened.
+  live.current.onClose  = onClose;
+  live.current.isDirty  = o.isDirty;
+  live.current.onSave   = o.onSave;
+  live.current.escWarn  = escWarn;
+  live.current.setEscWarn = setEscWarn;
+  const self = live.current;
+  // `enabled` exists because several dialogs are written inline inside a
+  // bigger screen -- `{modal && <div className="modal-backdrop">…}` -- and
+  // a hook cannot be called inside that conditional. The screen calls it
+  // unconditionally and says when its dialog is actually open; a closed
+  // dialog is off the stack, so Escape reaches whatever is behind it.
+  const enabled = o.enabled === undefined ? true : !!o.enabled;
+  useEffect(()=>{
+    if(!enabled) return undefined;
+    ESC_STACK.push(self);
+    return ()=>{ const i = ESC_STACK.indexOf(self); if(i >= 0) ESC_STACK.splice(i, 1); };
+  }, [enabled]); // eslint-disable-line
+  // Leaving the warning up on a dialog that has since closed would show
+  // it again the next time one opens.
+  useEffect(()=>{ if(!enabled && escWarn) setEscWarn(false); }, [enabled]); // eslint-disable-line
+  return { escWarn, setEscWarn, requestClose: ()=>escRequestClose(self) };
+}
+
+// The commonest dirty test: snapshot the form on open, compare on ask.
+// A function rather than a boolean, because it is read at key-press time
+// and a boolean captured at render would be one keystroke stale.
+function useDirtySnapshot(value){
+  const initial = React.useRef(undefined);
+  const latest  = React.useRef(value);
+  latest.current = value;
+  if(initial.current === undefined) initial.current = JSON.stringify(value);
+  return React.useCallback(()=> JSON.stringify(latest.current) !== initial.current, []);
+}
+
+// The bar, in the three words that matter. Save first where the dialog
+// knows how to save itself; otherwise two choices, and Keep editing is
+// the one a stray key-press lands on.
+function EscWarnBar({ onSave, onDiscard, onKeep, what }){
+  return <div className="esc-warn-bar">
+    <span>⚠ {what || 'You have unsaved changes.'}</span>
+    <div style={{display:'flex',gap:6,flexShrink:0}}>
+      {onSave && <button className="btn btn-primary small" onClick={onSave}>Save &amp; Close</button>}
+      <button className="btn btn-danger small" onClick={onDiscard}>Discard Changes</button>
+      <button className="btn btn-ghost small" onClick={onKeep}>Keep Editing</button>
+    </div>
+  </div>;
+}
+
+
 function toDateStr(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 function fromDateStr(s){ const [y,m,d] = s.split('-').map(Number); return new Date(y,m-1,d); }
 function todayStr(){ return toDateStr(new Date()); }
@@ -1254,6 +1353,19 @@ function App({ currentUser, onLogout }){
       await patchRows('invoices',{id},{ void_reason:(reason||'').slice(0,100)||null, updated_at:new Date().toISOString() });
       await loadInvoiceData();
     } catch(err){ handleErr(err); alert(err.message||'Failed to update void reason'); }
+  }
+
+  // The remark a customer asks for after the fact: a reference of theirs,
+  // a cost centre, what the fee covers in their own words. Editable after
+  // issue on purpose -- that is the whole point of it, and the request
+  // always comes later. It changes no amount, so it needs no credit
+  // note; it is printed on the invoice and nowhere else.
+  async function updateInvoiceNotes(id, notes){
+    try{
+      await patchRows('invoices',{id},{ notes:(notes||'').trim().slice(0,400)||null,
+                                        updated_at:new Date().toISOString() });
+      await loadInvoiceData();
+    } catch(err){ handleErr(err); alert(err.message||'Failed to save the remark'); }
   }
 
   async function updateInvoiceStatus(id,newStatus){
@@ -5161,7 +5273,7 @@ function App({ currentUser, onLogout }){
         membersByGroup={membersByGroup}
         invoiceSettings={invoiceSettings} paymentMethods={paymentMethods} onSaveSettings={saveInvoiceSettings}
         formatInvoiceNumber={formatInvoiceNumber} formatReceiptNumber={formatReceiptNumber}
-        onVoid={voidInvoice} onDelete={invoiceSettings.allow_delete_invoice ? deleteInvoice : null} onRefund={refundInvoice} onEditVoidReason={updateVoidReason} onUpdateStatus={updateInvoiceStatus}
+        onVoid={voidInvoice} onDelete={invoiceSettings.allow_delete_invoice ? deleteInvoice : null} onRefund={refundInvoice} onEditVoidReason={updateVoidReason} onEditNotes={updateInvoiceNotes} onUpdateStatus={updateInvoiceStatus}
         onRecordPayment={recordPayment} onConfirmCredit={confirmCredit}
         onReverseCredit={reverseCredit} onAddLine={addInvoiceLine}
         onUpdateLine={updateInvoiceLine} onDeleteLine={deleteInvoiceLine}
@@ -8297,7 +8409,8 @@ function IntakeShareModal({ onClose }){
 
   const message = `Hi! Please register your swimmer with Star Swim using this form:\n${url}`;
 
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
       <div style={{fontSize:17,fontWeight:800}}>📝 Intake form</div>
       <div className="small subtle" style={{marginTop:4,marginBottom:14}}>
@@ -8345,7 +8458,7 @@ function IntakeShareModal({ onClose }){
 
       <div style={{display:'flex',justifyContent:'flex-end',
                    marginTop:16,paddingTop:14,borderTop:'1px solid var(--border)'}}>
-        <button className="btn btn-ghost" onClick={onClose}>Close</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Close</button>
       </div>
     </div>
   </div>;
@@ -9190,7 +9303,7 @@ function BalanceAdjuster({ currentBalance, onApply }){
   }
   return <span className="balance-adjust-form">
     <span className="balance-adjust-label">Set to:</span>
-    <input className="input" type="number" min="0" value={val} onChange={e=>setVal(e.target.value)} onKeyDown={e=>{ if(e.key==='Enter') submit(); if(e.key==='Escape') setOpen(false); }} style={{width:60,padding:'3px 6px',fontSize:11}} autoFocus />
+    <input className="input" type="number" min="0" value={val} onChange={e=>setVal(e.target.value)} onKeyDown={e=>{ if(e.key==='Enter') submit(); if(e.key==='Escape'){ e.stopPropagation(); setOpen(false); } }} style={{width:60,padding:'3px 6px',fontSize:11}} autoFocus />
     <button className="btn btn-primary small" onClick={submit}>Apply</button>
     <button className="btn btn-ghost small" onClick={()=>setOpen(false)}>Cancel</button>
   </span>;
@@ -10183,7 +10296,7 @@ function FamilyGroupsAdminView({ familyGroups, membersByGroup, groupMemberships,
               <div className="fga-name">
                 {editingNameId === g.id
                   ? <span style={{display:'inline-flex',alignItems:'center',gap:6}}>
-                      <input className="input" style={{width:180,padding:'3px 8px',fontSize:14}} value={editingNameVal} onChange={e=>setEditingNameVal(e.target.value)} onKeyDown={async e=>{ if(e.key==='Enter'&&editingNameVal.trim()){await updateGroup(g.id,{name:editingNameVal.trim()});setEditingNameId(null);} if(e.key==='Escape') setEditingNameId(null); }} autoFocus />
+                      <input className="input" style={{width:180,padding:'3px 8px',fontSize:14}} value={editingNameVal} onChange={e=>setEditingNameVal(e.target.value)} onKeyDown={async e=>{ if(e.key==='Enter'&&editingNameVal.trim()){await updateGroup(g.id,{name:editingNameVal.trim()});setEditingNameId(null);} if(e.key==='Escape'){ e.stopPropagation(); setEditingNameId(null); } }} autoFocus />
                       <button className="btn btn-primary small" onClick={async()=>{ if(editingNameVal.trim()) await updateGroup(g.id,{name:editingNameVal.trim()}); setEditingNameId(null); }}>Save</button>
                       <button className="btn btn-ghost small" onClick={()=>setEditingNameId(null)}>✕</button>
                     </span>
@@ -11653,6 +11766,9 @@ function SwimmerParticulars({ swimmer, sessions, lessonTypeById, schedule, onJum
   const TABS = [['syllabus','Syllabus'], ['attendance','Attendance'],
                 ['notes','Progress notes'], ['record','Grading record']];
 
+  // Read-only: Escape just closes it. Nothing here is being edited, so
+  // there is nothing to lose and nothing to ask about.
+  useEscapeClose(onClose);
   return <div className="modal-backdrop" onMouseDown={(e)=>{ if(e.target === e.currentTarget) onClose(); }}>
     <div className="modal-card particulars" onMouseDown={(e)=>e.stopPropagation()}>
       <div className="modal-head">
@@ -12710,25 +12826,18 @@ function SessionModal({ modal, setModal, saveBusy, canEditSess, saveSession, del
   const [reschedDay, setReschedDay] = useState(0);
   const [reschedMinute, setReschedMinute] = useState(480);
   const [initCreditInput, setInitCreditInput] = useState({});
-  const [escWarn, setEscWarn] = useState(false);
 
   // Dirty-check: compare current form to snapshot taken when modal first opened
   const initialFormRef = React.useRef(null);
   React.useEffect(() => { initialFormRef.current = JSON.stringify(modal.form); }, []); // eslint-disable-line
   const isDirty = initialFormRef.current !== null && JSON.stringify(modal.form) !== initialFormRef.current;
 
-  // ESC key: close immediately if clean, warn if dirty
-  React.useEffect(() => {
-    function onKey(e){
-      if(e.key !== 'Escape') return;
-      e.stopPropagation();
-      if(escWarn){ setEscWarn(false); return; }  // ESC again dismisses warning
-      if(isDirty) setEscWarn(true);
-      else setModal(null);
-    }
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [isDirty, escWarn]);
+  // Escape is the shared hook's job now -- for every dialog in the app
+  // rather than for the two that happened to have it. The behaviour is
+  // unchanged, because the hook was written from this.
+  const isDirtyRef = React.useRef(false);
+  isDirtyRef.current = isDirty;
+  const esc = useEscapeClose(()=>setModal(null), { isDirty: ()=>isDirtyRef.current });
 
   const currentLt = lessonTypes.find(t => t.name === modal.form.type);
   const isPersonal = currentLt?.class_type === 'personal';
@@ -12931,20 +13040,21 @@ function SessionModal({ modal, setModal, saveBusy, canEditSess, saveSession, del
     return null;
   }
 
-  return <div className="modal-backdrop"><div className="modal-card">
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
+    <div className="modal-card" onClick={e=>e.stopPropagation()}>
     <div className="modal-head">
       <div style={{minWidth:0,flex:1}}>
         <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>{modal.id ? 'Edit' : 'Add'} Session</div>
         <div className="small subtle" style={{fontSize:10.5,marginTop:1}}>{DAYS_S[modal.day]} {minuteToTime(modal.startMinute)}{previewPool ? ` · ${previewPool.name}` : ''}</div>
       </div>
-      <button className="btn btn-ghost small" onClick={() => { if(isDirty) setEscWarn(true); else setModal(null); }} aria-label="Close" title="Close (Esc)">✕</button>
+      <button className="btn btn-ghost small" onClick={esc.requestClose} aria-label="Close" title="Close (Esc)">✕</button>
     </div>
-    {escWarn && <div className="esc-warn-bar">
+    {esc.escWarn && <div className="esc-warn-bar">
       <span>⚠ You have unsaved changes.</span>
       <div style={{display:'flex',gap:6,flexShrink:0}}>
-        <button className="btn btn-primary small" onClick={()=>{ setEscWarn(false); saveSession(); }}>Save & Close</button>
-        <button className="btn btn-danger small" onClick={()=>{ setEscWarn(false); setModal(null); }}>Discard Changes</button>
-        <button className="btn btn-ghost small" onClick={()=>setEscWarn(false)}>Keep Editing</button>
+        <button className="btn btn-primary small" onClick={()=>{ esc.setEscWarn(false); saveSession(); }}>Save & Close</button>
+        <button className="btn btn-danger small" onClick={()=>{ esc.setEscWarn(false); setModal(null); }}>Discard Changes</button>
+        <button className="btn btn-ghost small" onClick={()=>esc.setEscWarn(false)}>Keep Editing</button>
       </div>
     </div>}
     <div className="modal-body">
@@ -13531,7 +13641,7 @@ function methodLabel(m){
 // Helper: resolve swimmer names for a group line
 
 
-function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, lessonTypeById, packageById, studentById, products, membersByGroup, invoiceSettings, paymentMethods, onSaveSettings, formatInvoiceNumber, formatReceiptNumber, onVoid, onDelete, onRefund, onEditVoidReason, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine, externalSearchQ }){
+function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, lessonTypeById, packageById, studentById, products, membersByGroup, invoiceSettings, paymentMethods, onSaveSettings, formatInvoiceNumber, formatReceiptNumber, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine, externalSearchQ }){
   const [statusFilter,setStatusFilter]=useState('all');
   const [localSearchQ, setLocalSearchQ] = useState('');
   const searchQ = externalSearchQ !== undefined ? externalSearchQ : localSearchQ;
@@ -13721,6 +13831,7 @@ function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, 
             isOverdue={overdue} membersByGroup={membersByGroup} products={products}
             onVoid={(reason)=>onVoid(inv.id, reason)}
             onEditVoidReason={onEditVoidReason ? (reason)=>onEditVoidReason(inv.id, reason) : null}
+            onEditNotes={onEditNotes ? (notes)=>onEditNotes(inv.id, notes) : null}
             onDelete={onDelete ? ()=>onDelete(inv.id) : null}
             onRefund={onRefund ? (data)=>onRefund({invoiceId:inv.id,...data}) : null}
             onUpdateStatus={(s)=>onUpdateStatus(inv.id,s)}
@@ -13746,7 +13857,7 @@ function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, 
   </>;
 }
 
-function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, membersByGroup, products, onVoid, onDelete, onRefund, onEditVoidReason, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine }){
+function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, membersByGroup, products, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine }){
   const [showPayForm,setShowPayForm]=useState(false);
   const [lastReceipt,setLastReceipt]=useState(null);
   const outstanding=(invoice.status==='refunded'||invoice.status==='void')?0:Math.max(0,(Number(invoice.total_amount)||0)-(Number(invoice.amount_paid)||0));
@@ -13827,6 +13938,20 @@ function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, m
   }
   const canEditLines = onAddLine && invoice.status!=='void' && invoice.status!=='refunded';
 
+  // The remark. Editable whatever the invoice's state -- a paid invoice
+  // is exactly the one somebody comes back to with "can you add our PO
+  // number", and refusing would send them round the credit-note loop for
+  // a line of text that changes no money.
+  const [showNotes, setShowNotes] = useState(false);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesBusy, setNotesBusy] = useState(false);
+  async function submitNotes(){
+    setNotesBusy(true);
+    try{ await onEditNotes(notesDraft.trim()); setShowNotes(false); }
+    catch(err){ alert(err.message||'Failed to save the remark'); }
+    finally{ setNotesBusy(false); }
+  }
+
   async function submitRefund(){
     const amt=Math.abs(Number(refAmt)||0);
     if(!amt){ alert('Enter a valid refund amount.'); return; }
@@ -13870,7 +13995,24 @@ function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, m
         <div className="small subtle">Bill To</div>
         <div style={{fontWeight:700}}>{invoice.account_name||'—'}</div>
         {invoice.account_email&&<div className="small subtle">{invoice.account_email}</div>}
-        {invoice.notes&&<div className="small subtle" style={{marginTop:4,fontStyle:'italic'}}>{invoice.notes}</div>}
+        {showNotes
+          ? <div style={{marginTop:6,padding:'8px 10px',border:'1px solid var(--border)',borderRadius:8,background:'var(--surface-2,#F8FAFC)'}}>
+              <div className="field-label">Remark on this invoice <span className="subtle">(printed · max 400)</span></div>
+              <textarea className="textarea" style={{minHeight:64}} maxLength={400}
+                value={notesDraft} onChange={e=>setNotesDraft(e.target.value.slice(0,400))}
+                placeholder="e.g. Covers Nov–Jan term for Katelyn and Heston. Company PO 4471." />
+              <div className="small subtle" style={{textAlign:'right'}}>{notesDraft.length}/400</div>
+              <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:4}}>
+                <button className="btn btn-ghost small" onClick={()=>setShowNotes(false)}>Cancel</button>
+                <button className="btn btn-primary small" onClick={submitNotes} disabled={notesBusy}>{notesBusy?'Saving…':'Save remark'}</button>
+              </div>
+            </div>
+          : <>
+              {invoice.notes&&<div className="inv-remark">{invoice.notes}</div>}
+              {onEditNotes&&<button className="btn btn-ghost small" style={{fontWeight:600,marginTop:4}}
+                onClick={()=>{setNotesDraft(invoice.notes||'');setShowNotes(true);}}>
+                {invoice.notes?'✎ Edit remark':'+ Add a remark'}</button>}
+            </>}
         {invoice.status==='void'&&(showReasonEdit
           ? <div style={{marginTop:6,padding:'8px 10px',border:'1px solid var(--red-bd)',borderRadius:8,background:'#FFF5F5'}}>
               <div className="field-label" style={{color:'#B91C1C'}}>Void reason <span className="subtle">(max 100)</span></div>
@@ -14273,7 +14415,7 @@ function PaymentMethodsPanel({ methods, onAdd, onUpdate, onMove }){
           </td>
           <td>
             {editingId===m.id
-              ? <input className="input" value={editLabel} onChange={e=>setEditLabel(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveEdit(); if(e.key==='Escape')setEditingId(null);}} autoFocus style={{maxWidth:220}}/>
+              ? <input className="input" value={editLabel} onChange={e=>setEditLabel(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveEdit(); if(e.key==='Escape'){e.stopPropagation();setEditingId(null);}}} autoFocus style={{maxWidth:220}}/>
               : <span style={{fontWeight:600}}>{m.label}</span>}
           </td>
           <td style={{fontFamily:'monospace',fontSize:12}}>{m.code}</td>
@@ -14397,7 +14539,17 @@ function InvoiceSettingsPanel({ settings, onSave, formatInvoiceNumber, formatRec
 }
 
 
+// Who a line is for. The line's own snapshot first: it was written when
+// the invoice was raised and it is what the customer was billed for,
+// whatever the family looks like now.
+//
+// This used to read ONLY the family group, so an account with three
+// children each on their own lesson type -- the commonest shape there
+// is -- printed three lines that named no one. The column was headed
+// "Description & Swimmers" and listed none.
 function getSwimmerNames(line, membersByGroup){
+  const snap = String(line.student_names || '').trim();
+  if(snap) return snap.split(/\s*,\s*/).filter(Boolean);
   if(!line.family_group_id || !membersByGroup) return [];
   const members = membersByGroup[line.family_group_id] || [];
   return members.map(m => m.name || m.student_name || '').filter(Boolean);
@@ -14453,17 +14605,29 @@ function printInvoice(invoice, lines, membersByGroup){
     const amt = Number(l.amount)||0;
     const amtHtml = amt<0 ? `<span style="color:#DC2626">&minus;RM ${Math.abs(amt).toFixed(2)}</span>` : `RM ${amt.toFixed(2)}`;
     if(isAdjustment){
-      return `<tr><td class="td-desc" style="color:#DC2626">${l.description||'Deduction'}</td><td class="td-type" style="color:#DC2626">Deduction</td><td class="td-amt">${amtHtml}</td></tr>`;
+      return `<tr><td class="td-desc" style="color:#DC2626"><div class="td-who">${adminEsc(l.description||'Deduction')}</div><div class="td-what">Deduction</div></td><td class="td-type"></td><td class="td-amt">${amtHtml}</td></tr>`;
     }
+    // WHO leads, then WHAT. An invoice for three children on three
+    // lesson types used to print three lines reading "CENTRO ASC ·
+    // Normal" with no name on any of them, and the only place the
+    // children appeared was a note somebody had typed by hand.
     const swimmers = getSwimmerNames(l, membersByGroup);
-    // Description = Lesson Type · Package (never the group name)
+    const who = l.family_group_name
+      // A bundle is sold to the group, so the group is named and its
+      // members are listed under it. Three separate enrolments are sold
+      // to three children, so each child is named on their own line.
+      ? adminEsc(l.family_group_name)
+      : (swimmers.length ? adminEsc(swimmers.join(', ')) : '');
     const ltName  = l.lesson_type_name || l.description || '';
     const pkgName = l.package_name || (l.line_type==='group_bundle' ? 'Group Bundle' : 'Individual');
-    const descText = [ltName, pkgName].filter(Boolean).join(' · ');
-    const descHtml = swimmers.length
-      ? `${descText}<div style="font-size:7pt;color:#777;margin-top:2pt;line-height:1.5">${swimmers.join(' &middot; ')}</div>`
-      : descText;
-    return `<tr><td class="td-desc">${descHtml}</td><td class="td-type">${pkgName}</td><td class="td-amt">${amtHtml}</td></tr>`;
+    const what = [ltName, pkgName].filter(Boolean).map(adminEsc).join(' &middot; ');
+    const members = (l.family_group_name && swimmers.length)
+      ? `<div class="td-sub">${swimmers.map(adminEsc).join(' &middot; ')}</div>` : '';
+    const descHtml = who
+      ? `<div class="td-who">${who}</div><div class="td-what">${what}</div>${members}`
+      : `<div class="td-who">${what}</div>`;
+    const qty = Number(l.quantity) || 1;
+    return `<tr><td class="td-desc">${descHtml}</td><td class="td-type">${qty > 1 ? '&times;' + qty : ''}</td><td class="td-amt">${amtHtml}</td></tr>`;
   }).join('');
   const branchRow = (() => {
     try{
@@ -14495,6 +14659,9 @@ table{width:100%;border-collapse:collapse;margin-bottom:5pt}
 thead th{font-size:6.5pt;text-transform:uppercase;letter-spacing:.5px;color:#999;font-weight:600;padding:3pt 4pt;border-bottom:1pt solid #e5e5e5;text-align:left}
 thead th.td-amt{text-align:right}
 .td-desc{padding:3pt 4pt;font-size:8pt;border-bottom:1pt solid #f0f0f0;line-height:1.4}
+.td-who{font-weight:700;font-size:8.5pt}
+.td-what{font-size:7.5pt;color:#555;margin-top:1pt}
+.td-sub{font-size:7pt;color:#888;margin-top:1.5pt;line-height:1.5}
 .td-type{padding:3pt 4pt;font-size:7pt;color:#777;border-bottom:1pt solid #f0f0f0;white-space:nowrap}
 .td-amt{padding:3pt 4pt;font-size:8pt;font-weight:600;text-align:right;border-bottom:1pt solid #f0f0f0;white-space:nowrap}
 .totals{margin-left:auto;min-width:120pt}
@@ -14527,7 +14694,7 @@ thead th.td-amt{text-align:right}
 </div>
 ${invoice.notes?`<div class="notes">${invoice.notes}</div>`:''}
 <table>
-  <thead><tr><th>Description &amp; Swimmers</th><th>Type</th><th class="td-amt">Amount</th></tr></thead>
+  <thead><tr><th>Swimmer &amp; what they are enrolled on</th><th class="td-type">Qty</th><th class="td-amt">Amount</th></tr></thead>
   <tbody>${linesHtml}</tbody>
 </table>
 <div class="totals">
@@ -14696,14 +14863,22 @@ function printInvoiceAndReceipt(invoice, lines, pmt, membersByGroup){
     if(isAdjustment){
       return `<tr><td class="td-d" style="color:#DC2626">${l.description||'Deduction'}</td><td class="td-t" style="color:#DC2626">Deduction</td><td class="td-a">${amtHtml}</td></tr>`;
     }
+    // Same shape as printInvoice: who, then what. The two documents are
+    // the same invoice and must not describe a line differently.
     const swimmers = getSwimmerNames(l, membersByGroup);
+    const who = l.family_group_name
+      ? adminEsc(l.family_group_name)
+      : (swimmers.length ? adminEsc(swimmers.join(', ')) : '');
     const ltName  = l.lesson_type_name || l.description || '';
     const pkgName = l.package_name || (l.line_type==='group_bundle' ? 'Group Bundle' : 'Individual');
-    const descText = [ltName, pkgName].filter(Boolean).join(' · ');
-    const descHtml = swimmers.length
-      ? `${descText}<div style="font-size:6.5pt;color:#666;margin-top:1pt">${swimmers.join(' &middot; ')}</div>`
-      : descText;
-    return `<tr><td class="td-d">${descHtml}</td><td class="td-t">${pkgName}</td><td class="td-a">${amtHtml}</td></tr>`;
+    const what = [ltName, pkgName].filter(Boolean).map(adminEsc).join(' &middot; ');
+    const members = (l.family_group_name && swimmers.length)
+      ? `<div style="font-size:6pt;color:#999;margin-top:1pt">${swimmers.map(adminEsc).join(' &middot; ')}</div>` : '';
+    const descHtml = who
+      ? `<div style="font-weight:700">${who}</div><div style="font-size:6.5pt;color:#666;margin-top:1pt">${what}</div>${members}`
+      : `<div style="font-weight:700">${what}</div>`;
+    const qty = Number(l.quantity) || 1;
+    return `<tr><td class="td-d">${descHtml}</td><td class="td-t">${qty > 1 ? '&times;' + qty : ''}</td><td class="td-a">${amtHtml}</td></tr>`;
   }).join('');
   const co = `<img class="logo" src="${logoUrl}" onerror="this.style.display='none'"><div class="co">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh<br>TIN: C59796139050</div>`;
   const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Invoice & Receipt</title>
@@ -14747,7 +14922,7 @@ th{font-size:5.5pt;text-transform:uppercase;letter-spacing:.4px;color:#999;font-
     </div>
   </div>
   <div class="bill"><span style="font-size:5pt;text-transform:uppercase;letter-spacing:.4px;color:#999">Bill To</span><strong>${adminEsc(invoice.account_name||'—')}</strong>${party.line?`<span style="font-size:6.5pt;color:#666"> ${party.line}</span>`:''}</div>
-  <table><thead><tr><th>Description &amp; Swimmers</th><th>Type</th><th style="text-align:right">Amount</th></tr></thead><tbody>${linesHtml}</tbody></table>
+  <table><thead><tr><th>Swimmer &amp; what they are enrolled on</th><th>Qty</th><th style="text-align:right">Amount</th></tr></thead><tbody>${linesHtml}</tbody></table>
   <div class="totals">
     <div class="tr"><span>Subtotal</span><span>RM ${total.toFixed(2)}</span></div>
     ${paidAmt>0?`<div class="tr" style="color:#059669"><span>Paid</span><span>− RM ${paidAmt.toFixed(2)}</span></div>`:''}
@@ -14892,22 +15067,15 @@ function ProgrammeSessionModal({ modal, setModal, busy, onSave, onDelete, onDupl
   function set(patch){ setModal({ ...modal, form:{ ...modal.form, ...patch } }); }
 
   // Esc / dirty-close — same behaviour as the scheduling session editor.
-  const [escWarn, setEscWarn] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
   const initialFormRef = React.useRef(null);
   React.useEffect(() => { initialFormRef.current = JSON.stringify(modal.form); }, []); // eslint-disable-line
   const isDirty = initialFormRef.current !== null && JSON.stringify(modal.form) !== initialFormRef.current;
-  function requestClose(){ if(isDirty) setEscWarn(true); else setModal(null); }
-  React.useEffect(() => {
-    function onKey(e){
-      if(e.key !== 'Escape') return;
-      e.stopPropagation();
-      if(escWarn){ setEscWarn(false); return; }   // ESC again dismisses warning
-      if(isDirty) setEscWarn(true); else setModal(null);
-    }
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [isDirty, escWarn]);
+  // Shared, as above.
+  const isDirtyRef = React.useRef(false);
+  isDirtyRef.current = isDirty;
+  const esc = useEscapeClose(()=>setModal(null), { isDirty: ()=>isDirtyRef.current });
+  const requestClose = esc.requestClose;
 
   const timeOpts = [];
   for(let m = gridBounds.startMin; m < gridBounds.endMin; m += 30) timeOpts.push(m);
@@ -14925,12 +15093,12 @@ function ProgrammeSessionModal({ modal, setModal, busy, onSave, onDelete, onDupl
         <div style={{fontWeight:800,fontSize:16}}>{modal.mode==='edit' ? 'Edit Programme Session' : 'New Programme Session'}</div>
         <button className="btn btn-ghost small" onClick={requestClose} aria-label="Close" title="Close (Esc)">✕</button>
       </div>
-      {escWarn && <div className="esc-warn-bar">
+      {esc.escWarn && <div className="esc-warn-bar">
         <span>⚠ You have unsaved changes.</span>
         <div style={{display:'flex',gap:6,flexShrink:0}}>
           <button className="btn btn-primary small" onClick={()=>{ setEscWarn(false); onSave(); }}>Save &amp; Close</button>
-          <button className="btn btn-danger small" onClick={()=>{ setEscWarn(false); setModal(null); }}>Discard Changes</button>
-          <button className="btn btn-ghost small" onClick={()=>setEscWarn(false)}>Keep Editing</button>
+          <button className="btn btn-danger small" onClick={()=>{ esc.setEscWarn(false); setModal(null); }}>Discard Changes</button>
+          <button className="btn btn-ghost small" onClick={()=>esc.setEscWarn(false)}>Keep Editing</button>
         </div>
       </div>}
       <div style={{padding:'16px 18px',overflowY:'auto',display:'flex',flexDirection:'column',gap:14}}>
@@ -15313,8 +15481,9 @@ function AdminCompanyModal({ existing, categories, onSave, onClose }){
   const [categoryId,setCategoryId]=useState(existing?.category_id||'');
   const [busy,setBusy]=useState(false);
   async function save(){ if(!name.trim()) return; setBusy(true); await onSave({ name:name.trim(), email:email.trim()||null, phone:phone.trim()||null, address:address.trim()||null, category_id:categoryId||null }); setBusy(false); }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit company':'New company'}</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit company':'New company'}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:10}}>
       <div className="field" style={{margin:0}}><label>Company name *</label><input className="input" autoFocus value={name} onChange={e=>setName(e.target.value)} /></div>
       <div className="field" style={{margin:0}}><label>Category</label><select className="select" value={categoryId} onChange={e=>setCategoryId(e.target.value)}><option value="">— None —</option>{(categories||[]).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
@@ -15322,7 +15491,7 @@ function AdminCompanyModal({ existing, categories, onSave, onClose }){
       <div className="field" style={{margin:0}}><label>Phone</label><input className="input" value={phone} onChange={e=>setPhone(e.target.value)} /></div>
       <div className="field" style={{margin:0}}><label>Address</label><textarea className="textarea" value={address} onChange={e=>setAddress(e.target.value)} /></div>
       <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy||!name.trim()} onClick={save}>{busy?'Saving…':'Save'}</button>
       </div>
     </div>
@@ -15337,8 +15506,9 @@ function AdminContactModal({ existing, companies, preselectCompanyId, onSave, on
   const [companyId,setCompanyId]=useState(existing?.company_id||preselectCompanyId||'');
   const [busy,setBusy]=useState(false);
   async function save(){ if(!name.trim()) return; setBusy(true); await onSave({ name:name.trim(), title:title.trim()||null, email:email.trim()||null, phone:phone.trim()||null, company_id:companyId||null }); setBusy(false); }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit contact':'New contact'}</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit contact':'New contact'}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:10}}>
       <div className="field" style={{margin:0}}><label>Contact name *</label><input className="input" autoFocus value={name} onChange={e=>setName(e.target.value)} /></div>
       <div className="field" style={{margin:0}}><label>Title</label><input className="input" value={title} onChange={e=>setTitle(e.target.value)} /></div>
@@ -15346,7 +15516,7 @@ function AdminContactModal({ existing, companies, preselectCompanyId, onSave, on
       <div className="field" style={{margin:0}}><label>Email</label><input className="input" value={email} onChange={e=>setEmail(e.target.value)} /></div>
       <div className="field" style={{margin:0}}><label>Phone</label><input className="input" value={phone} onChange={e=>setPhone(e.target.value)} /></div>
       <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy||!name.trim()} onClick={save}>{busy?'Saving…':'Save'}</button>
       </div>
     </div>
@@ -15357,8 +15527,9 @@ function AdminCategoryModal({ categories, companies, addCategory, updateCategory
   const [newName,setNewName]=useState('');
   const [editingId,setEditingId]=useState(null);
   const [editName,setEditName]=useState('');
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:480}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>🏷 Categories</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:480}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>🏷 Categories</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:12}}>
       <div style={{display:'flex',gap:8}}>
         <input className="input" value={newName} onChange={e=>setNewName(e.target.value)} placeholder="New category name" />
@@ -15394,8 +15565,9 @@ function AdminScanReviewModal({ scanned, onAccept, onClose }){
     company_name: scanned?.company_name||'', company_email: scanned?.company_email||'', company_phone: scanned?.company_phone||'', address: scanned?.address||''
   });
   const [busy,setBusy]=useState(false);
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:560}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>📸 Card scan — review</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:560}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>📸 Card scan — review</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:14}}>
       <div className="small subtle">Confirm the details before saving. A company will be created if it doesn't already exist, and the contact will be linked to it.</div>
       <div>
@@ -15417,7 +15589,7 @@ function AdminScanReviewModal({ scanned, onAccept, onClose }){
         </div>
       </div>
       <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy||(!d.name.trim()&&!d.company_name.trim())} onClick={async()=>{ setBusy(true); await onAccept(d); setBusy(false); }}>{busy?'Saving…':'Save'}</button>
       </div>
     </div>
@@ -15570,8 +15742,9 @@ function VoucherHistoryModal({ voucher, onClose }){
     if(bi!==fi || bt!==ft) out.push({label:'Line items', from:`${bi} lines · RM ${bt.toFixed(2)}`, to:`${fi} lines · RM ${ft.toFixed(2)}`});
     return out;
   }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:620}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>🕘 Amendment history — {adminPvNo(voucher)}</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:620}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>🕘 Amendment history — {adminPvNo(voucher)}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,maxHeight:'65vh',overflowY:'auto'}}>
       {rows===null && <div className="small subtle">Loading…</div>}
       {rows!==null && rows.length===0 && <div className="small subtle">No amendments recorded for this voucher. Edits made before the amendment log was introduced are not shown.</div>}
@@ -15651,8 +15824,9 @@ function AdminVoucherModal({ existing, payees, savePayee, onSave, onClose }){
     });
     setBusy(false);
   }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?`Edit ${adminPvNo(existing)}`:'New Payment Voucher'}</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?`Edit ${adminPvNo(existing)}`:'New Payment Voucher'}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:12,maxHeight:'70vh',overflowY:'auto'}}>
       {amendingPaid && <div style={{background:'#FEF3C7',border:'1px solid #FDE68A',borderRadius:10,padding:'8px 12px',fontSize:12.5,color:'#92400E'}}>
         ⚠ You are amending a voucher already marked <b>Paid</b>. Its status stays Paid; your changes overwrite the recorded details. Note the reason in Remarks for the audit trail.
@@ -15687,7 +15861,7 @@ function AdminVoucherModal({ existing, payees, savePayee, onSave, onClose }){
       </div>
       <div className="field" style={{margin:0}}><label>Remarks</label><textarea className="textarea" value={remarks} onChange={e=>setRemarks(e.target.value)} /></div>
       <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy} onClick={save}>{busy?'Saving…':(existing?.id?'Save changes':'Issue Voucher')}</button>
       </div>
     </div>
@@ -15708,8 +15882,9 @@ function AdminPayeesModal({ payees, savePayee, deletePayee, onClose }){
     await savePayee({ name:editP.name.trim(), nric_roc:editP.nric_roc?.trim()||null, contact:editP.contact?.trim()||null, detail1:editP.detail1?.trim()||null }, id);
     setEditingId(null);
   }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>👥 Payees</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>👥 Payees</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:12,maxHeight:'70vh',overflowY:'auto'}}>
       <div className="card" style={{padding:10}}>
         <div style={{fontWeight:700,fontSize:13,marginBottom:6}}>+ New payee</div>
@@ -15856,11 +16031,12 @@ function CrewApplicationModal({ app, onClose, decide }){
     catch (e) { setErr(e.message || 'Could not save that.'); setBusy(false); }
   }
 
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:680}}>
       <div className="modal-head">
         <div style={{fontWeight:800,fontSize:16}}>Joining — {app.full_name}</div>
-        <button className="btn btn-ghost small" onClick={onClose} aria-label="Close">✕</button>
+        <button className="btn btn-ghost small" onClick={esc.requestClose} aria-label="Close">✕</button>
       </div>
       <div className="modal-body">
         <div className="small subtle" style={{marginBottom:12}}>
@@ -15930,7 +16106,7 @@ function CrewApplicationModal({ app, onClose, decide }){
           {rejecting ? 'Confirm reject' : 'Reject'}
         </button>
         <div style={{display:'flex',gap:8}}>
-          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-ghost" onClick={esc.requestClose} disabled={busy}>Cancel</button>
           <button className="btn btn-primary" onClick={()=>go(true)} disabled={busy}>
             {busy ? 'Saving…' : 'Approve — add to crew'}
           </button>
@@ -16938,6 +17114,18 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
 
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedA = React.useRef(null);
+  useEffect(()=>{ openedA.current = modal ? JSON.stringify(modal) : null; }, [!!modal]); // eslint-disable-line
+  const escA = useEscapeClose(()=>setModal(null), {
+    enabled: !!modal,
+    isDirty: ()=> !!modal && openedA.current !== null && JSON.stringify(modal) !== openedA.current
+  });
+
   const empById = useMemo(()=>{ const m={}; (employees||[]).forEach(e=>{m[e.id]=e;}); return m; }, [employees]);
   const locById = useMemo(()=>{ const m={}; (locations||[]).forEach(l=>{m[l.id]=l;}); return m; }, [locations]);
   const shiftById = useMemo(()=>{ const m={}; (shifts||[]).forEach(x=>{m[x.id]=x;}); return m; }, [shifts]);
@@ -17108,7 +17296,11 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
       const t = modal.a.type, needsTime = NEEDS_TIME[t] && !modal.markAbsent;
       // Either it arrived as an absence, or it is about to become one.
       const isAbsence = t==='absent' || modal.markAbsent;
-      return <div className="modal-backdrop"><div className="modal-card">
+      return <div className="modal-backdrop" onClick={escA.requestClose}>
+        <div className="modal-card" onClick={ev=>ev.stopPropagation()}>
+        {escA.escWarn && <EscWarnBar
+          onDiscard={()=>{ escA.setEscWarn(false); setModal(null); }}
+          onKeep={()=>escA.setEscWarn(false)} />}
         <div className="modal-head">
           <div style={{minWidth:0,flex:1}}>
             <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>Review — {LABEL[t]||t}</div>
@@ -17193,6 +17385,18 @@ function AttendanceLocationsView({ locations, saveLocation, retireLocation, sett
   const [modal,setModal]=useState(null);   // {id?, name, lat, lng, radius_m, notes, is_active}
   const [busy,setBusy]=useState(false);
   const [geoErr,setGeoErr]=useState('');
+
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedL = React.useRef(null);
+  useEffect(()=>{ openedL.current = modal ? JSON.stringify(modal) : null; }, [!!modal]); // eslint-disable-line
+  const escL = useEscapeClose(()=>setModal(null), {
+    enabled: !!modal,
+    isDirty: ()=> !!modal && openedL.current !== null && JSON.stringify(modal) !== openedL.current
+  });
   const defaultRadius = settings?.default_radius_m || 300;
 
   function openNew(){ setGeoErr(''); setModal({ name:'', lat:'', lng:'', radius_m:defaultRadius, notes:'', is_active:true }); }
@@ -17248,7 +17452,11 @@ function AttendanceLocationsView({ locations, saveLocation, retireLocation, sett
       </tr>)}</tbody>
     </table></div>}
 
-    {modal && <div className="modal-backdrop"><div className="modal-card">
+    {modal && <div className="modal-backdrop" onClick={escL.requestClose}>
+      <div className="modal-card" onClick={ev=>ev.stopPropagation()}>
+      {escL.escWarn && <EscWarnBar
+        onDiscard={()=>{ escL.setEscWarn(false); setModal(null); }}
+        onKeep={()=>escL.setEscWarn(false)} />}
       <div className="modal-head">
         <div style={{minWidth:0,flex:1}}>
           <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>{modal.id?'Edit':'Add'} location</div>
@@ -17369,6 +17577,18 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
   const [repeatWeeks,setRepeatWeeks]=useState(1);
+
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedR = React.useRef(null);
+  useEffect(()=>{ openedR.current = modal ? JSON.stringify(modal) : null; }, [!!modal]); // eslint-disable-line
+  const escR = useEscapeClose(()=>setModal(null), {
+    enabled: !!modal,
+    isDirty: ()=> !!modal && openedR.current !== null && JSON.stringify(modal) !== openedR.current
+  });
   const DAY_NAMES=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const days = useMemo(()=>Array.from({length:7},(_,i)=>addDays(weekStart,i)), [weekStart]);
   const activeLocations = (locations||[]).filter(l=>l.is_active!==false);
@@ -17561,7 +17781,11 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
       </tr>)}</tbody>
     </table></div>}
 
-    {modal && <div className="modal-backdrop"><div className="modal-card">
+    {modal && <div className="modal-backdrop" onClick={escR.requestClose}>
+      <div className="modal-card" onClick={ev=>ev.stopPropagation()}>
+      {escR.escWarn && <EscWarnBar
+        onDiscard={()=>{ escR.setEscWarn(false); setModal(null); }}
+        onKeep={()=>escR.setEscWarn(false)} />}
       <div className="modal-head">
         <div style={{minWidth:0,flex:1}}>
           <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>{modal.id?'Edit':'Add'} session</div>
@@ -17703,7 +17927,8 @@ function ProbationModal({ employee, setProbation, confirmProbation, onClose }){
     } catch(ex){ setErr(ex.message || 'Could not save that.'); setBusy(false); }
   }
 
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={ev=>ev.stopPropagation()} style={{maxWidth:560}}>
       <div className="modal-head">
         <div style={{minWidth:0,flex:1}}>
@@ -17712,7 +17937,7 @@ function ProbationModal({ employee, setProbation, confirmProbation, onClose }){
             {employee.start_date ? 'Started '+pretty(employee.start_date) : 'No start date on record'}
           </div>
         </div>
-        <button className="btn btn-ghost small" onClick={onClose} aria-label="Close">✕</button>
+        <button className="btn btn-ghost small" onClick={esc.requestClose} aria-label="Close">✕</button>
       </div>
       <div className="modal-body">
         {current && <div style={{padding:'10px 12px',background:'var(--surface-2,#F3F1F8)',
@@ -17766,7 +17991,7 @@ function ProbationModal({ employee, setProbation, confirmProbation, onClose }){
           <button className="btn btn-primary" disabled={busy} onClick={go}>
             {busy ? 'Saving…' : mode==='confirm' ? 'Confirm them' : mode==='extend' ? 'Extend' : 'Set probation'}
           </button>
-          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         </div>
       </div>
     </div>
@@ -17826,7 +18051,8 @@ function CrewFilesModal({ employee, loadDocs, uploadDoc, docUrl, deleteDoc, onCl
     setBusy(false);
   }
 
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={ev=>ev.stopPropagation()} style={{maxWidth:640}}>
       <div className="modal-head">
         <div style={{minWidth:0,flex:1}}>
@@ -17835,7 +18061,7 @@ function CrewFilesModal({ employee, loadDocs, uploadDoc, docUrl, deleteDoc, onCl
             Only sysadmin, Centre Owner and Administrator can see these
           </div>
         </div>
-        <button className="btn btn-ghost small" onClick={onClose} aria-label="Close">✕</button>
+        <button className="btn btn-ghost small" onClick={esc.requestClose} aria-label="Close">✕</button>
       </div>
       <div className="modal-body">
         {docs===null && <div className="small subtle">Loading…</div>}
@@ -17906,6 +18132,8 @@ function CrewLoginModal({ employee, mode, provisionLogin, resetLogin, unlinkLogi
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState('');
   const [done,setDone]=useState('');
+  // A password typed and not submitted is work, so Escape asks first.
+  const esc = useEscapeClose(onClose, { isDirty: ()=>!!(password && !done) });
   const needsPassword = mode==='provision' || mode==='reset';
 
   async function submit(){
@@ -17934,13 +18162,17 @@ function CrewLoginModal({ employee, mode, provisionLogin, resetLogin, unlinkLogi
               : mode==='reset'     ? 'Reset password'
                                    : 'Remove login';
 
-  return <div className="modal-backdrop"><div className="modal-card">
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
+    <div className="modal-card" onClick={ev=>ev.stopPropagation()}>
+    {esc.escWarn && <EscWarnBar what="You have typed a password that has not been set."
+      onDiscard={()=>{ esc.setEscWarn(false); onClose(); }}
+      onKeep={()=>esc.setEscWarn(false)} />}
     <div className="modal-head">
       <div style={{minWidth:0,flex:1}}>
         <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>{title}</div>
         <div className="small subtle" style={{fontSize:10.5,marginTop:1}}>{employee.full_name}</div>
       </div>
-      <button className="btn btn-ghost small" onClick={onClose} aria-label="Close">✕</button>
+      <button className="btn btn-ghost small" onClick={esc.requestClose} aria-label="Close">✕</button>
     </div>
     <div className="modal-body">
       {done ? <>
@@ -18175,7 +18407,8 @@ function CrewLeaveModal({ employee, year, setYear, types, balances, saveEntitlem
       onKeyDown={e=>{ if(e.key==='Enter') e.currentTarget.blur(); }} />;
   };
 
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:620}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:12,marginBottom:4}}>
         <div style={{fontWeight:800,fontSize:17}}>🏖 Leave — {employee.full_name}</div>
@@ -18234,7 +18467,7 @@ function CrewLeaveModal({ employee, year, setYear, types, balances, saveEntitlem
         it means more was approved than allowed for, which is sometimes the right call.
       </div>
       <div style={{display:'flex',justifyContent:'flex-end',marginTop:14}}>
-        <button className="btn btn-ghost" onClick={onClose}>Close</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Close</button>
       </div>
     </div>
   </div>;
@@ -18247,6 +18480,11 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState('');
+  // The note is the only thing anybody types here, so it is the only
+  // thing worth stopping to ask about.
+  const escLv = useEscapeClose(()=>setModal(null), {
+    enabled: !!modal, isDirty: ()=>!!note.trim()
+  });
   const empById = useMemo(()=>{ const m={}; (employees||[]).forEach(e=>{m[e.id]=e;}); return m; }, [employees]);
   const typeById = useMemo(()=>{ const m={}; (types||[]).forEach(t=>{m[t.id]=t;}); return m; }, [types]);
 
@@ -18335,8 +18573,11 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
     {modal && (()=>{
       const t = typeById[modal.leave_type_id] || {};
       const e = empById[modal.crew_id] || {};
-      return <div className="modal-backdrop" onClick={()=>!busy&&setModal(null)}>
+      return <div className="modal-backdrop" onClick={()=>!busy&&escLv.requestClose()}>
         <div className="modal-card" onClick={ev=>ev.stopPropagation()} style={{maxWidth:520}}>
+        {escLv.escWarn && <EscWarnBar what="You have written a note that has not been saved."
+          onDiscard={()=>{ escLv.setEscWarn(false); setModal(null); }}
+          onKeep={()=>escLv.setEscWarn(false)} />}
           <div style={{fontWeight:800,fontSize:17,marginBottom:2}}>{t.label} — {e.full_name}</div>
           <div className="small subtle" style={{marginBottom:10}}>
             {leaveRange(modal)} · {Number(modal.days).toFixed(1)} day{Number(modal.days)===1?'':'s'}
@@ -18375,7 +18616,8 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
 function ArchiveCrewModal({ employee, busy, onArchive, onClose }){
   const hasLogin = !!employee.auth_user_id;
   const [removeLogin,setRemoveLogin]=useState(hasLogin);
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:460}}>
       <div style={{fontWeight:800,fontSize:17,marginBottom:4}}>🗄 Archive {employee.full_name}</div>
       <div className="small subtle" style={{marginBottom:12}}>
@@ -18393,7 +18635,7 @@ function ArchiveCrewModal({ employee, busy, onArchive, onClose }){
         </span>
       </label>}
       <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
-        <button className="btn btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" disabled={busy} onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy} onClick={()=>onArchive(employee, removeLogin)}>
           {busy?'Archiving…':'Archive'}
         </button>
@@ -18427,7 +18669,8 @@ function DeleteCrewModal({ employee, tryDelete, onArchive, canArchive, onClose }
     .sort((a,b)=>(b.n||0)-(a.n||0));
   const phrase = found.map(f=>`${f.n} ${f.label}${f.n===1?'':'s'}`).join(' · ');
 
-  return <div className="modal-backdrop" onClick={()=>!busy&&onClose()}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={()=>!busy&&esc.requestClose()}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:470}}>
       {!refused ? <>
         <div style={{fontWeight:800,fontSize:17,marginBottom:4}}>Delete {employee.full_name}?</div>
@@ -18437,7 +18680,7 @@ function DeleteCrewModal({ employee, tryDelete, onArchive, canArchive, onClose }
           you will be told what, and nothing will have been touched.
         </div>
         <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
-          <button className="btn btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={esc.requestClose}>Cancel</button>
           <button className="btn" disabled={busy} style={{background:'#DC2626',color:'#fff'}}
             onClick={go}>{busy?'Checking…':'Delete'}</button>
         </div>
@@ -18471,7 +18714,7 @@ function DeleteCrewModal({ employee, tryDelete, onArchive, canArchive, onClose }
           </> : <>{refused.error||'That did not work.'}</>}
         </div>
         <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
-          <button className="btn btn-ghost" onClick={onClose}>Close</button>
+          <button className="btn btn-ghost" onClick={esc.requestClose}>Close</button>
           {canArchive && (refused.reason==='history' || refused.reason==='login') &&
             <button className="btn btn-primary" onClick={onArchive}>🗄 Archive instead</button>}
         </div>
@@ -18487,6 +18730,12 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
   const [statusFilter,setStatusFilter]=useState('all');
   const [modal,setModal]=useState(null); // {kind:'edit', data?} | {kind:'importPreview', rows, fileName}
   const [importBusy,setImportBusy]=useState(false);
+  // The import preview is a confirmation, not a form: Escape closes it,
+  // but not while the import is actually running. The other dialogs this
+  // screen opens are components of their own and register themselves.
+  const escIm = useEscapeClose(()=>setModal(null), {
+    enabled: modal?.kind === 'importPreview' && !importBusy
+  });
   const fileRef = React.useRef(null);
 
   // Canonical column set — export headers, template headers and import
@@ -19007,10 +19256,11 @@ function AdminPromoModal({ existing, onSave, onPreview, onClose }){
     bar_color: d.bar_color,
   };
 
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:720}}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:720}}>
     <div className="modal-head">
       <div style={{fontWeight:800,fontSize:16}}>{existing?'Edit promo':'New promo'}</div>
-      <button className="btn btn-ghost small" onClick={onClose}>×</button>
+      <button className="btn btn-ghost small" onClick={esc.requestClose}>×</button>
     </div>
     <div style={{padding:16,display:'flex',flexDirection:'column',gap:14,maxHeight:'70vh',overflowY:'auto'}}>
       <div style={{background:'var(--surface-2)',padding:'10px 12px',borderRadius:8,fontSize:12.5,color:'var(--text-2)'}}>
@@ -19076,7 +19326,7 @@ function AdminPromoModal({ existing, onSave, onPreview, onClose }){
       <div style={{display:'flex',justifyContent:'space-between',gap:8,paddingTop:8,borderTop:'1px solid var(--border)'}}>
         <button className="btn btn-ghost" onClick={()=>onPreview(previewPayload)}>👁 Preview</button>
         <div style={{display:'flex',gap:8}}>
-          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
           <button className="btn btn-primary" disabled={busy||!d.title.trim()} onClick={save}>{busy?'Saving…':'Save'}</button>
         </div>
       </div>
@@ -19093,10 +19343,11 @@ function AdminPromoPreviewModal({ promo, onClose }){
   };
   const barCol = colors[promo?.bar_color] || colors.primary;
   const wa = 'https://wa.me/' + (promo?.wa_number||'60122539655') + (promo?.prefill_message?('?text='+encodeURIComponent(promo.prefill_message)):'');
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:720}}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:720}}>
     <div className="modal-head">
       <div style={{fontWeight:800,fontSize:16}}>👁 Preview</div>
-      <button className="btn btn-ghost small" onClick={onClose}>×</button>
+      <button className="btn btn-ghost small" onClick={esc.requestClose}>×</button>
     </div>
     <div style={{padding:16,display:'flex',flexDirection:'column',gap:20,maxHeight:'70vh',overflowY:'auto',background:'#F8FAFC'}}>
       {/* Top bar preview */}
@@ -19159,8 +19410,9 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess }){
     setBusy(false);
   }
   function up(k,v){ setD({...d,[k]:v}); }
-  return <div className="modal-backdrop" onClick={onClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
-    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit employee':'New employee'}</div><button className="btn btn-ghost small" onClick={onClose}>×</button></div>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
+    <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit employee':'New employee'}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
     <div style={{padding:14,display:'flex',flexDirection:'column',gap:12,maxHeight:'70vh',overflowY:'auto'}}>
       <div style={{display:'grid',gridTemplateColumns:'2fr 1fr',gap:8}}>
         <div className="field" style={{margin:0}}><label>Full name *</label><input className="input" autoFocus value={d.full_name} onChange={e=>up('full_name',e.target.value)} /></div>
@@ -19191,7 +19443,7 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess }){
         </div>
       </div>}
       <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
-        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn btn-ghost" onClick={esc.requestClose}>Cancel</button>
         <button className="btn btn-primary" disabled={busy||!d.full_name.trim()} onClick={save}>{busy?'Saving…':'Save'}</button>
       </div>
     </div>
@@ -20069,11 +20321,12 @@ function ProductPickerModal({ products, onPick, onClose }){
   const [q,setQ]=useState('');
   const term=q.trim().toLowerCase();
   const list=(products||[]).filter(p=>p.is_active!==false).filter(p=>!term || (p.name||'').toLowerCase().includes(term) || (p.sku||'').toLowerCase().includes(term) || (p.description||'').toLowerCase().includes(term));
-  return <div className="modal-backdrop" onClick={onClose}>
+  const esc = useEscapeClose(onClose);
+  return <div className="modal-backdrop" onClick={esc.requestClose}>
     <div className="modal-card" onClick={e=>e.stopPropagation()} style={{width:'min(780px,96vw)',maxHeight:'88vh',display:'flex',flexDirection:'column'}}>
       <div style={{padding:'14px 18px',borderBottom:'1px solid var(--border)',display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}>
         <div style={{fontWeight:800,fontSize:16}}>Choose a product</div>
-        <button className="btn btn-ghost small" onClick={onClose}>✕</button>
+        <button className="btn btn-ghost small" onClick={esc.requestClose}>✕</button>
       </div>
       <div style={{padding:'10px 18px'}}><input className="input" autoFocus value={q} onChange={e=>setQ(e.target.value)} placeholder="Search name, SKU or description…" /></div>
       <div style={{padding:'0 18px 18px',overflowY:'auto',display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(180px,1fr))',gap:12}}>

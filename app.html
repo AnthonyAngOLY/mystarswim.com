@@ -1155,6 +1155,12 @@
     .inv-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
     /* Payment recording form — light theme */
     .inv-pay-form{background:var(--surface-2);border:1px solid var(--border-2);border-radius:10px;padding:14px;margin-top:12px}
+    /* The free-text remark. Shown as a quoted note rather than an italic
+       afterthought: it is printed on the invoice the customer receives,
+       so it should look like something that was written on purpose. */
+    .inv-remark{margin-top:6px;padding:6px 10px;border-left:3px solid var(--border-2,#CBD5E1);
+      background:var(--surface-2,#F8FAFC);border-radius:0 6px 6px 0;font-size:12.5px;
+      line-height:1.5;color:var(--text-2);white-space:pre-wrap}
     .inv-overdue-banner{padding:8px 12px;background:linear-gradient(135deg,#FFFBEB,#FEF3C7);border:1px solid #FCD34D;border-radius:7px;color:#92400E;font-size:12px;font-weight:700;margin-bottom:12px}
 
     /* Add custom line form */

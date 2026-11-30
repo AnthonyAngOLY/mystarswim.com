@@ -408,6 +408,132 @@ async function deleteRows(table, match, select = '*') {
 
 // ───────────────────────────────────────────────────────────────────── helpers
 
+// ─── Escape closes the top-most pop-up ───────────────────────────────────
+// One listener for the whole app rather than one per dialog. Twenty-odd
+// modals had grown up here and three of them handled Escape; the other
+// twenty-four trapped you until you found the ✕, which on a laptop
+// trackpad is a worse experience than it sounds.
+//
+// A dialog registers itself while it is mounted. Escape asks the one on
+// top of the stack to close — the TOP one only, so a confirm opened over
+// an editor closes the confirm and leaves the editor alone.
+//
+// Bubble phase, and `defaultPrevented` is respected: an inline rename box
+// that wants Escape for itself calls stopPropagation and this never sees
+// it. Capture phase would have taken Escape away from every one of them.
+const ESC_STACK = [];
+
+// Asking a dialog to close is not the same as closing it. If it says it
+// has unsaved work, it is told to show its own warning bar instead, and
+// Escape again means "keep editing" -- the safe direction, because the
+// person pressing it twice is the person who did not mean to close.
+function escRequestClose(m) {
+  if (!m) return;
+  if (m.escWarn) {
+    m.setEscWarn(false);
+    return;
+  }
+  let dirty = false;
+  try {
+    dirty = !!(m.isDirty && m.isDirty());
+  } catch (_) {
+    dirty = false;
+  }
+  if (dirty) m.setEscWarn(true);else if (m.onClose) m.onClose();
+}
+if (typeof window !== 'undefined' && !window.__ssbEscBound) {
+  window.__ssbEscBound = true;
+  window.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!ESC_STACK.length) return;
+    escRequestClose(ESC_STACK[ESC_STACK.length - 1]);
+  });
+}
+
+// Call this in any dialog. `isDirty` and `onSave` are optional: without
+// them Escape simply closes, which is right for anything read-only.
+//
+// Returns `requestClose`, and the ✕ and the backdrop should both use it
+// rather than onClose directly. A guard that covers only one of the
+// three ways out of a dialog is a guard that does not work.
+function useEscapeClose(onClose, opts) {
+  const o = opts || {};
+  const [escWarn, setEscWarn] = useState(false);
+  const live = React.useRef(null);
+  if (!live.current) live.current = {};
+  // Refreshed every render, so the listener always reads the current
+  // state rather than whatever was true when the dialog opened.
+  live.current.onClose = onClose;
+  live.current.isDirty = o.isDirty;
+  live.current.onSave = o.onSave;
+  live.current.escWarn = escWarn;
+  live.current.setEscWarn = setEscWarn;
+  const self = live.current;
+  // `enabled` exists because several dialogs are written inline inside a
+  // bigger screen -- `{modal && <div className="modal-backdrop">…}` -- and
+  // a hook cannot be called inside that conditional. The screen calls it
+  // unconditionally and says when its dialog is actually open; a closed
+  // dialog is off the stack, so Escape reaches whatever is behind it.
+  const enabled = o.enabled === undefined ? true : !!o.enabled;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    ESC_STACK.push(self);
+    return () => {
+      const i = ESC_STACK.indexOf(self);
+      if (i >= 0) ESC_STACK.splice(i, 1);
+    };
+  }, [enabled]); // eslint-disable-line
+  // Leaving the warning up on a dialog that has since closed would show
+  // it again the next time one opens.
+  useEffect(() => {
+    if (!enabled && escWarn) setEscWarn(false);
+  }, [enabled]); // eslint-disable-line
+  return {
+    escWarn,
+    setEscWarn,
+    requestClose: () => escRequestClose(self)
+  };
+}
+
+// The commonest dirty test: snapshot the form on open, compare on ask.
+// A function rather than a boolean, because it is read at key-press time
+// and a boolean captured at render would be one keystroke stale.
+function useDirtySnapshot(value) {
+  const initial = React.useRef(undefined);
+  const latest = React.useRef(value);
+  latest.current = value;
+  if (initial.current === undefined) initial.current = JSON.stringify(value);
+  return React.useCallback(() => JSON.stringify(latest.current) !== initial.current, []);
+}
+
+// The bar, in the three words that matter. Save first where the dialog
+// knows how to save itself; otherwise two choices, and Keep editing is
+// the one a stray key-press lands on.
+function EscWarnBar({
+  onSave,
+  onDiscard,
+  onKeep,
+  what
+}) {
+  return /*#__PURE__*/React.createElement("div", {
+    className: "esc-warn-bar"
+  }, /*#__PURE__*/React.createElement("span", null, "⚠ ", what || 'You have unsaved changes.'), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 6,
+      flexShrink: 0
+    }
+  }, onSave && /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary small",
+    onClick: onSave
+  }, "Save & Close"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-danger small",
+    onClick: onDiscard
+  }, "Discard Changes"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    onClick: onKeep
+  }, "Keep Editing")));
+}
 function toDateStr(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -1947,6 +2073,26 @@ function App({
     } catch (err) {
       handleErr(err);
       alert(err.message || 'Failed to update void reason');
+    }
+  }
+
+  // The remark a customer asks for after the fact: a reference of theirs,
+  // a cost centre, what the fee covers in their own words. Editable after
+  // issue on purpose -- that is the whole point of it, and the request
+  // always comes later. It changes no amount, so it needs no credit
+  // note; it is printed on the invoice and nowhere else.
+  async function updateInvoiceNotes(id, notes) {
+    try {
+      await patchRows('invoices', {
+        id
+      }, {
+        notes: (notes || '').trim().slice(0, 400) || null,
+        updated_at: new Date().toISOString()
+      });
+      await loadInvoiceData();
+    } catch (err) {
+      handleErr(err);
+      alert(err.message || 'Failed to save the remark');
     }
   }
   async function updateInvoiceStatus(id, newStatus) {
@@ -7604,6 +7750,7 @@ function App({
     onDelete: invoiceSettings.allow_delete_invoice ? deleteInvoice : null,
     onRefund: refundInvoice,
     onEditVoidReason: updateVoidReason,
+    onEditNotes: updateInvoiceNotes,
     onUpdateStatus: updateInvoiceStatus,
     onRecordPayment: recordPayment,
     onConfirmCredit: confirmCredit,
@@ -14092,9 +14239,10 @@ function IntakeShareModal({
     }
   }
   const message = `Hi! Please register your swimmer with Star Swim using this form:\n${url}`;
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -14193,7 +14341,7 @@ function IntakeShareModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Close"))));
 }
 
@@ -15413,7 +15561,10 @@ function BalanceAdjuster({
     onChange: e => setVal(e.target.value),
     onKeyDown: e => {
       if (e.key === 'Enter') submit();
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
     },
     style: {
       width: 60,
@@ -16940,7 +17091,10 @@ function FamilyGroupsAdminView({
           });
           setEditingNameId(null);
         }
-        if (e.key === 'Escape') setEditingNameId(null);
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setEditingNameId(null);
+        }
       },
       autoFocus: true
     }), /*#__PURE__*/React.createElement("button", {
@@ -19783,6 +19937,10 @@ function SwimmerParticulars({
     return t;
   }, [history]);
   const TABS = [['syllabus', 'Syllabus'], ['attendance', 'Attendance'], ['notes', 'Progress notes'], ['record', 'Grading record']];
+
+  // Read-only: Escape just closes it. Nothing here is being edited, so
+  // there is nothing to lose and nothing to ask about.
+  useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
     onMouseDown: e => {
@@ -21426,7 +21584,6 @@ function SessionModal({
   const [reschedDay, setReschedDay] = useState(0);
   const [reschedMinute, setReschedMinute] = useState(480);
   const [initCreditInput, setInitCreditInput] = useState({});
-  const [escWarn, setEscWarn] = useState(false);
 
   // Dirty-check: compare current form to snapshot taken when modal first opened
   const initialFormRef = React.useRef(null);
@@ -21435,20 +21592,14 @@ function SessionModal({
   }, []); // eslint-disable-line
   const isDirty = initialFormRef.current !== null && JSON.stringify(modal.form) !== initialFormRef.current;
 
-  // ESC key: close immediately if clean, warn if dirty
-  React.useEffect(() => {
-    function onKey(e) {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      if (escWarn) {
-        setEscWarn(false);
-        return;
-      } // ESC again dismisses warning
-      if (isDirty) setEscWarn(true);else setModal(null);
-    }
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [isDirty, escWarn]);
+  // Escape is the shared hook's job now -- for every dialog in the app
+  // rather than for the two that happened to have it. The behaviour is
+  // unchanged, because the hook was written from this.
+  const isDirtyRef = React.useRef(false);
+  isDirtyRef.current = isDirty;
+  const esc = useEscapeClose(() => setModal(null), {
+    isDirty: () => isDirtyRef.current
+  });
   const currentLt = lessonTypes.find(t => t.name === modal.form.type);
   const isPersonal = currentLt?.class_type === 'personal';
   const isRescheduled = modal.rescheduledFromDay != null;
@@ -21776,9 +21927,11 @@ function SessionModal({
     return null;
   }
   return /*#__PURE__*/React.createElement("div", {
-    className: "modal-backdrop"
+    className: "modal-backdrop",
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
-    className: "modal-card"
+    className: "modal-card",
+    onClick: e => e.stopPropagation()
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-head"
   }, /*#__PURE__*/React.createElement("div", {
@@ -21800,12 +21953,10 @@ function SessionModal({
     }
   }, DAYS_S[modal.day], " ", minuteToTime(modal.startMinute), previewPool ? ` · ${previewPool.name}` : '')), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: () => {
-      if (isDirty) setEscWarn(true);else setModal(null);
-    },
+    onClick: esc.requestClose,
     "aria-label": "Close",
     title: "Close (Esc)"
-  }, "✕")), escWarn && /*#__PURE__*/React.createElement("div", {
+  }, "✕")), esc.escWarn && /*#__PURE__*/React.createElement("div", {
     className: "esc-warn-bar"
   }, /*#__PURE__*/React.createElement("span", null, "⚠ You have unsaved changes."), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -21816,18 +21967,18 @@ function SessionModal({
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary small",
     onClick: () => {
-      setEscWarn(false);
+      esc.setEscWarn(false);
       saveSession();
     }
   }, "Save & Close"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-danger small",
     onClick: () => {
-      setEscWarn(false);
+      esc.setEscWarn(false);
       setModal(null);
     }
   }, "Discard Changes"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: () => setEscWarn(false)
+    onClick: () => esc.setEscWarn(false)
   }, "Keep Editing"))), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
   }, /*#__PURE__*/React.createElement("div", {
@@ -22908,6 +23059,7 @@ function InvoicesView({
   onDelete,
   onRefund,
   onEditVoidReason,
+  onEditNotes,
   onUpdateStatus,
   onRecordPayment,
   onConfirmCredit,
@@ -23317,6 +23469,7 @@ function InvoicesView({
       products: products,
       onVoid: reason => onVoid(inv.id, reason),
       onEditVoidReason: onEditVoidReason ? reason => onEditVoidReason(inv.id, reason) : null,
+      onEditNotes: onEditNotes ? notes => onEditNotes(inv.id, notes) : null,
       onDelete: onDelete ? () => onDelete(inv.id) : null,
       onRefund: onRefund ? data => onRefund({
         invoiceId: inv.id,
@@ -23388,6 +23541,7 @@ function InvoiceDetailPanel({
   onDelete,
   onRefund,
   onEditVoidReason,
+  onEditNotes,
   onUpdateStatus,
   onRecordPayment,
   onConfirmCredit,
@@ -23525,6 +23679,25 @@ function InvoiceDetailPanel({
     }
   }
   const canEditLines = onAddLine && invoice.status !== 'void' && invoice.status !== 'refunded';
+
+  // The remark. Editable whatever the invoice's state -- a paid invoice
+  // is exactly the one somebody comes back to with "can you add our PO
+  // number", and refusing would send them round the credit-note loop for
+  // a line of text that changes no money.
+  const [showNotes, setShowNotes] = useState(false);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesBusy, setNotesBusy] = useState(false);
+  async function submitNotes() {
+    setNotesBusy(true);
+    try {
+      await onEditNotes(notesDraft.trim());
+      setShowNotes(false);
+    } catch (err) {
+      alert(err.message || 'Failed to save the remark');
+    } finally {
+      setNotesBusy(false);
+    }
+  }
   async function submitRefund() {
     const amt = Math.abs(Number(refAmt) || 0);
     if (!amt) {
@@ -23602,13 +23775,59 @@ function InvoiceDetailPanel({
     }
   }, invoice.account_name || '—'), invoice.account_email && /*#__PURE__*/React.createElement("div", {
     className: "small subtle"
-  }, invoice.account_email), invoice.notes && /*#__PURE__*/React.createElement("div", {
+  }, invoice.account_email), showNotes ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 6,
+      padding: '8px 10px',
+      border: '1px solid var(--border)',
+      borderRadius: 8,
+      background: 'var(--surface-2,#F8FAFC)'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field-label"
+  }, "Remark on this invoice ", /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, "(printed · max 400)")), /*#__PURE__*/React.createElement("textarea", {
+    className: "textarea",
+    style: {
+      minHeight: 64
+    },
+    maxLength: 400,
+    value: notesDraft,
+    onChange: e => setNotesDraft(e.target.value.slice(0, 400)),
+    placeholder: "e.g. Covers Nov–Jan term for Katelyn and Heston. Company PO 4471."
+  }), /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
-      marginTop: 4,
-      fontStyle: 'italic'
+      textAlign: 'right'
     }
-  }, invoice.notes), invoice.status === 'void' && (showReasonEdit ? /*#__PURE__*/React.createElement("div", {
+  }, notesDraft.length, "/400"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      justifyContent: 'flex-end',
+      marginTop: 4
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    onClick: () => setShowNotes(false)
+  }, "Cancel"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary small",
+    onClick: submitNotes,
+    disabled: notesBusy
+  }, notesBusy ? 'Saving…' : 'Save remark'))) : /*#__PURE__*/React.createElement(React.Fragment, null, invoice.notes && /*#__PURE__*/React.createElement("div", {
+    className: "inv-remark"
+  }, invoice.notes), onEditNotes && /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    style: {
+      fontWeight: 600,
+      marginTop: 4
+    },
+    onClick: () => {
+      setNotesDraft(invoice.notes || '');
+      setShowNotes(true);
+    }
+  }, invoice.notes ? '✎ Edit remark' : '+ Add a remark')), invoice.status === 'void' && (showReasonEdit ? /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 6,
       padding: '8px 10px',
@@ -24890,7 +25109,10 @@ function PaymentMethodsPanel({
     onChange: e => setEditLabel(e.target.value),
     onKeyDown: e => {
       if (e.key === 'Enter') saveEdit();
-      if (e.key === 'Escape') setEditingId(null);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setEditingId(null);
+      }
     },
     autoFocus: true,
     style: {
@@ -25230,7 +25452,18 @@ function InvoiceSettingsPanel({
     className: "small subtle"
   }, form.allow_delete_invoice ? 'The 🗑 Delete button is visible on all invoices. Deletions are permanent and cascade to payments and line items.' : 'The delete button is hidden on all invoices. Safe for normal operations.')))));
 }
+
+// Who a line is for. The line's own snapshot first: it was written when
+// the invoice was raised and it is what the customer was billed for,
+// whatever the family looks like now.
+//
+// This used to read ONLY the family group, so an account with three
+// children each on their own lesson type -- the commonest shape there
+// is -- printed three lines that named no one. The column was headed
+// "Description & Swimmers" and listed none.
 function getSwimmerNames(line, membersByGroup) {
+  const snap = String(line.student_names || '').trim();
+  if (snap) return snap.split(/\s*,\s*/).filter(Boolean);
   if (!line.family_group_id || !membersByGroup) return [];
   const members = membersByGroup[line.family_group_id] || [];
   return members.map(m => m.name || m.student_name || '').filter(Boolean);
@@ -25283,15 +25516,25 @@ function printInvoice(invoice, lines, membersByGroup) {
     const amt = Number(l.amount) || 0;
     const amtHtml = amt < 0 ? `<span style="color:#DC2626">&minus;RM ${Math.abs(amt).toFixed(2)}</span>` : `RM ${amt.toFixed(2)}`;
     if (isAdjustment) {
-      return `<tr><td class="td-desc" style="color:#DC2626">${l.description || 'Deduction'}</td><td class="td-type" style="color:#DC2626">Deduction</td><td class="td-amt">${amtHtml}</td></tr>`;
+      return `<tr><td class="td-desc" style="color:#DC2626"><div class="td-who">${adminEsc(l.description || 'Deduction')}</div><div class="td-what">Deduction</div></td><td class="td-type"></td><td class="td-amt">${amtHtml}</td></tr>`;
     }
+    // WHO leads, then WHAT. An invoice for three children on three
+    // lesson types used to print three lines reading "CENTRO ASC ·
+    // Normal" with no name on any of them, and the only place the
+    // children appeared was a note somebody had typed by hand.
     const swimmers = getSwimmerNames(l, membersByGroup);
-    // Description = Lesson Type · Package (never the group name)
+    const who = l.family_group_name
+    // A bundle is sold to the group, so the group is named and its
+    // members are listed under it. Three separate enrolments are sold
+    // to three children, so each child is named on their own line.
+    ? adminEsc(l.family_group_name) : swimmers.length ? adminEsc(swimmers.join(', ')) : '';
     const ltName = l.lesson_type_name || l.description || '';
     const pkgName = l.package_name || (l.line_type === 'group_bundle' ? 'Group Bundle' : 'Individual');
-    const descText = [ltName, pkgName].filter(Boolean).join(' · ');
-    const descHtml = swimmers.length ? `${descText}<div style="font-size:7pt;color:#777;margin-top:2pt;line-height:1.5">${swimmers.join(' &middot; ')}</div>` : descText;
-    return `<tr><td class="td-desc">${descHtml}</td><td class="td-type">${pkgName}</td><td class="td-amt">${amtHtml}</td></tr>`;
+    const what = [ltName, pkgName].filter(Boolean).map(adminEsc).join(' &middot; ');
+    const members = l.family_group_name && swimmers.length ? `<div class="td-sub">${swimmers.map(adminEsc).join(' &middot; ')}</div>` : '';
+    const descHtml = who ? `<div class="td-who">${who}</div><div class="td-what">${what}</div>${members}` : `<div class="td-who">${what}</div>`;
+    const qty = Number(l.quantity) || 1;
+    return `<tr><td class="td-desc">${descHtml}</td><td class="td-type">${qty > 1 ? '&times;' + qty : ''}</td><td class="td-amt">${amtHtml}</td></tr>`;
   }).join('');
   const branchRow = (() => {
     try {
@@ -25325,6 +25568,9 @@ table{width:100%;border-collapse:collapse;margin-bottom:5pt}
 thead th{font-size:6.5pt;text-transform:uppercase;letter-spacing:.5px;color:#999;font-weight:600;padding:3pt 4pt;border-bottom:1pt solid #e5e5e5;text-align:left}
 thead th.td-amt{text-align:right}
 .td-desc{padding:3pt 4pt;font-size:8pt;border-bottom:1pt solid #f0f0f0;line-height:1.4}
+.td-who{font-weight:700;font-size:8.5pt}
+.td-what{font-size:7.5pt;color:#555;margin-top:1pt}
+.td-sub{font-size:7pt;color:#888;margin-top:1.5pt;line-height:1.5}
 .td-type{padding:3pt 4pt;font-size:7pt;color:#777;border-bottom:1pt solid #f0f0f0;white-space:nowrap}
 .td-amt{padding:3pt 4pt;font-size:8pt;font-weight:600;text-align:right;border-bottom:1pt solid #f0f0f0;white-space:nowrap}
 .totals{margin-left:auto;min-width:120pt}
@@ -25357,7 +25603,7 @@ thead th.td-amt{text-align:right}
 </div>
 ${invoice.notes ? `<div class="notes">${invoice.notes}</div>` : ''}
 <table>
-  <thead><tr><th>Description &amp; Swimmers</th><th>Type</th><th class="td-amt">Amount</th></tr></thead>
+  <thead><tr><th>Swimmer &amp; what they are enrolled on</th><th class="td-type">Qty</th><th class="td-amt">Amount</th></tr></thead>
   <tbody>${linesHtml}</tbody>
 </table>
 <div class="totals">
@@ -25536,12 +25782,17 @@ function printInvoiceAndReceipt(invoice, lines, pmt, membersByGroup) {
     if (isAdjustment) {
       return `<tr><td class="td-d" style="color:#DC2626">${l.description || 'Deduction'}</td><td class="td-t" style="color:#DC2626">Deduction</td><td class="td-a">${amtHtml}</td></tr>`;
     }
+    // Same shape as printInvoice: who, then what. The two documents are
+    // the same invoice and must not describe a line differently.
     const swimmers = getSwimmerNames(l, membersByGroup);
+    const who = l.family_group_name ? adminEsc(l.family_group_name) : swimmers.length ? adminEsc(swimmers.join(', ')) : '';
     const ltName = l.lesson_type_name || l.description || '';
     const pkgName = l.package_name || (l.line_type === 'group_bundle' ? 'Group Bundle' : 'Individual');
-    const descText = [ltName, pkgName].filter(Boolean).join(' · ');
-    const descHtml = swimmers.length ? `${descText}<div style="font-size:6.5pt;color:#666;margin-top:1pt">${swimmers.join(' &middot; ')}</div>` : descText;
-    return `<tr><td class="td-d">${descHtml}</td><td class="td-t">${pkgName}</td><td class="td-a">${amtHtml}</td></tr>`;
+    const what = [ltName, pkgName].filter(Boolean).map(adminEsc).join(' &middot; ');
+    const members = l.family_group_name && swimmers.length ? `<div style="font-size:6pt;color:#999;margin-top:1pt">${swimmers.map(adminEsc).join(' &middot; ')}</div>` : '';
+    const descHtml = who ? `<div style="font-weight:700">${who}</div><div style="font-size:6.5pt;color:#666;margin-top:1pt">${what}</div>${members}` : `<div style="font-weight:700">${what}</div>`;
+    const qty = Number(l.quantity) || 1;
+    return `<tr><td class="td-d">${descHtml}</td><td class="td-t">${qty > 1 ? '&times;' + qty : ''}</td><td class="td-a">${amtHtml}</td></tr>`;
   }).join('');
   const co = `<img class="logo" src="${logoUrl}" onerror="this.style.display='none'"><div class="co">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh<br>TIN: C59796139050</div>`;
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Invoice & Receipt</title>
@@ -25585,7 +25836,7 @@ th{font-size:5.5pt;text-transform:uppercase;letter-spacing:.4px;color:#999;font-
     </div>
   </div>
   <div class="bill"><span style="font-size:5pt;text-transform:uppercase;letter-spacing:.4px;color:#999">Bill To</span><strong>${adminEsc(invoice.account_name || '—')}</strong>${party.line ? `<span style="font-size:6.5pt;color:#666"> ${party.line}</span>` : ''}</div>
-  <table><thead><tr><th>Description &amp; Swimmers</th><th>Type</th><th style="text-align:right">Amount</th></tr></thead><tbody>${linesHtml}</tbody></table>
+  <table><thead><tr><th>Swimmer &amp; what they are enrolled on</th><th>Qty</th><th style="text-align:right">Amount</th></tr></thead><tbody>${linesHtml}</tbody></table>
   <div class="totals">
     <div class="tr"><span>Subtotal</span><span>RM ${total.toFixed(2)}</span></div>
     ${paidAmt > 0 ? `<div class="tr" style="color:#059669"><span>Paid</span><span>− RM ${paidAmt.toFixed(2)}</span></div>` : ''}
@@ -25987,29 +26238,19 @@ function ProgrammeSessionModal({
   }
 
   // Esc / dirty-close — same behaviour as the scheduling session editor.
-  const [escWarn, setEscWarn] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
   const initialFormRef = React.useRef(null);
   React.useEffect(() => {
     initialFormRef.current = JSON.stringify(modal.form);
   }, []); // eslint-disable-line
   const isDirty = initialFormRef.current !== null && JSON.stringify(modal.form) !== initialFormRef.current;
-  function requestClose() {
-    if (isDirty) setEscWarn(true);else setModal(null);
-  }
-  React.useEffect(() => {
-    function onKey(e) {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      if (escWarn) {
-        setEscWarn(false);
-        return;
-      } // ESC again dismisses warning
-      if (isDirty) setEscWarn(true);else setModal(null);
-    }
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [isDirty, escWarn]);
+  // Shared, as above.
+  const isDirtyRef = React.useRef(false);
+  isDirtyRef.current = isDirty;
+  const esc = useEscapeClose(() => setModal(null), {
+    isDirty: () => isDirtyRef.current
+  });
+  const requestClose = esc.requestClose;
   const timeOpts = [];
   for (let m = gridBounds.startMin; m < gridBounds.endMin; m += 30) timeOpts.push(m);
   const durOpts = [30, 45, 60, 75, 90, 105, 120, 150, 180];
@@ -26049,7 +26290,7 @@ function ProgrammeSessionModal({
     onClick: requestClose,
     "aria-label": "Close",
     title: "Close (Esc)"
-  }, "✕")), escWarn && /*#__PURE__*/React.createElement("div", {
+  }, "✕")), esc.escWarn && /*#__PURE__*/React.createElement("div", {
     className: "esc-warn-bar"
   }, /*#__PURE__*/React.createElement("span", null, "⚠ You have unsaved changes."), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -26066,12 +26307,12 @@ function ProgrammeSessionModal({
   }, "Save & Close"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-danger small",
     onClick: () => {
-      setEscWarn(false);
+      esc.setEscWarn(false);
       setModal(null);
     }
   }, "Discard Changes"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: () => setEscWarn(false)
+    onClick: () => esc.setEscWarn(false)
   }, "Keep Editing"))), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: '16px 18px',
@@ -26984,9 +27225,10 @@ function AdminCompanyModal({
     });
     setBusy(false);
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -27002,7 +27244,7 @@ function AdminCompanyModal({
     }
   }, existing?.id ? 'Edit company' : 'New company'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -27069,7 +27311,7 @@ function AdminCompanyModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy || !name.trim(),
@@ -27101,9 +27343,10 @@ function AdminContactModal({
     });
     setBusy(false);
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -27119,7 +27362,7 @@ function AdminContactModal({
     }
   }, existing?.id ? 'Edit contact' : 'New contact'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -27186,7 +27429,7 @@ function AdminContactModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy || !name.trim(),
@@ -27204,9 +27447,10 @@ function AdminCategoryModal({
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -27222,7 +27466,7 @@ function AdminCategoryModal({
     }
   }, "🏷 Categories"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -27332,9 +27576,10 @@ function AdminScanReviewModal({
     address: scanned?.address || ''
   });
   const [busy, setBusy] = useState(false);
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -27350,7 +27595,7 @@ function AdminScanReviewModal({
     }
   }, "📸 Card scan — review"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -27490,7 +27735,7 @@ function AdminScanReviewModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy || !d.name.trim() && !d.company_name.trim(),
@@ -27823,9 +28068,10 @@ function VoucherHistoryModal({
     });
     return out;
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -27841,7 +28087,7 @@ function VoucherHistoryModal({
     }
   }, "🕘 Amendment history — ", adminPvNo(voucher)), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -27996,9 +28242,10 @@ function AdminVoucherModal({
     });
     setBusy(false);
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -28014,7 +28261,7 @@ function AdminVoucherModal({
     }
   }, existing?.id ? `Edit ${adminPvNo(existing)}` : 'New Payment Voucher'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -28231,7 +28478,7 @@ function AdminVoucherModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy,
@@ -28277,9 +28524,10 @@ function AdminPayeesModal({
     }, id);
     setEditingId(null);
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -28295,7 +28543,7 @@ function AdminPayeesModal({
     }
   }, "👥 Payees"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -28678,9 +28926,10 @@ function CrewApplicationModal({
       setBusy(false);
     }
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -28696,7 +28945,7 @@ function CrewApplicationModal({
     }
   }, "Joining — ", app.full_name), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose,
+    onClick: esc.requestClose,
     "aria-label": "Close"
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
@@ -28868,7 +29117,7 @@ function CrewApplicationModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose,
+    onClick: esc.requestClose,
     disabled: busy
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
@@ -30610,6 +30859,20 @@ function AttendanceAlertsView({
 }) {
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
+
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedA = React.useRef(null);
+  useEffect(() => {
+    openedA.current = modal ? JSON.stringify(modal) : null;
+  }, [!!modal]); // eslint-disable-line
+  const escA = useEscapeClose(() => setModal(null), {
+    enabled: !!modal,
+    isDirty: () => !!modal && openedA.current !== null && JSON.stringify(modal) !== openedA.current
+  });
   const empById = useMemo(() => {
     const m = {};
     (employees || []).forEach(e => {
@@ -30882,10 +31145,18 @@ function AttendanceAlertsView({
     // Either it arrived as an absence, or it is about to become one.
     const isAbsence = t === 'absent' || modal.markAbsent;
     return /*#__PURE__*/React.createElement("div", {
-      className: "modal-backdrop"
+      className: "modal-backdrop",
+      onClick: escA.requestClose
     }, /*#__PURE__*/React.createElement("div", {
-      className: "modal-card"
-    }, /*#__PURE__*/React.createElement("div", {
+      className: "modal-card",
+      onClick: ev => ev.stopPropagation()
+    }, escA.escWarn && /*#__PURE__*/React.createElement(EscWarnBar, {
+      onDiscard: () => {
+        escA.setEscWarn(false);
+        setModal(null);
+      },
+      onKeep: () => escA.setEscWarn(false)
+    }), /*#__PURE__*/React.createElement("div", {
       className: "modal-head"
     }, /*#__PURE__*/React.createElement("div", {
       style: {
@@ -31020,6 +31291,20 @@ function AttendanceLocationsView({
   const [modal, setModal] = useState(null); // {id?, name, lat, lng, radius_m, notes, is_active}
   const [busy, setBusy] = useState(false);
   const [geoErr, setGeoErr] = useState('');
+
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedL = React.useRef(null);
+  useEffect(() => {
+    openedL.current = modal ? JSON.stringify(modal) : null;
+  }, [!!modal]); // eslint-disable-line
+  const escL = useEscapeClose(() => setModal(null), {
+    enabled: !!modal,
+    isDirty: () => !!modal && openedL.current !== null && JSON.stringify(modal) !== openedL.current
+  });
   const defaultRadius = settings?.default_radius_m || 300;
   function openNew() {
     setGeoErr('');
@@ -31163,10 +31448,18 @@ function AttendanceLocationsView({
       if (confirm(`Retire ${l.name}? Existing sessions keep their history.`)) retireLocation(l.id);
     }
   }, "Retire"))))))), modal && /*#__PURE__*/React.createElement("div", {
-    className: "modal-backdrop"
+    className: "modal-backdrop",
+    onClick: escL.requestClose
   }, /*#__PURE__*/React.createElement("div", {
-    className: "modal-card"
-  }, /*#__PURE__*/React.createElement("div", {
+    className: "modal-card",
+    onClick: ev => ev.stopPropagation()
+  }, escL.escWarn && /*#__PURE__*/React.createElement(EscWarnBar, {
+    onDiscard: () => {
+      escL.setEscWarn(false);
+      setModal(null);
+    },
+    onKeep: () => escL.setEscWarn(false)
+  }), /*#__PURE__*/React.createElement("div", {
     className: "modal-head"
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -31409,6 +31702,20 @@ function AttendanceRosterView({
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [repeatWeeks, setRepeatWeeks] = useState(1);
+
+  // Escape closes this screen's dialog. The hook is called here, not
+  // inside `{modal && …}`, because a hook cannot live in a conditional;
+  // `enabled` tells it when the dialog is actually on screen. The draft
+  // IS the modal state, so "dirty" is simply: it differs from what it
+  // held when it opened.
+  const openedR = React.useRef(null);
+  useEffect(() => {
+    openedR.current = modal ? JSON.stringify(modal) : null;
+  }, [!!modal]); // eslint-disable-line
+  const escR = useEscapeClose(() => setModal(null), {
+    enabled: !!modal,
+    isDirty: () => !!modal && openedR.current !== null && JSON.stringify(modal) !== openedR.current
+  });
   const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const days = useMemo(() => Array.from({
     length: 7
@@ -31785,10 +32092,18 @@ function AttendanceRosterView({
       }
     }, "+"));
   })))))), modal && /*#__PURE__*/React.createElement("div", {
-    className: "modal-backdrop"
+    className: "modal-backdrop",
+    onClick: escR.requestClose
   }, /*#__PURE__*/React.createElement("div", {
-    className: "modal-card"
-  }, /*#__PURE__*/React.createElement("div", {
+    className: "modal-card",
+    onClick: ev => ev.stopPropagation()
+  }, escR.escWarn && /*#__PURE__*/React.createElement(EscWarnBar, {
+    onDiscard: () => {
+      escR.setEscWarn(false);
+      setModal(null);
+    },
+    onKeep: () => escR.setEscWarn(false)
+  }), /*#__PURE__*/React.createElement("div", {
     className: "modal-head"
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -32037,9 +32352,10 @@ function ProbationModal({
       setBusy(false);
     }
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: ev => ev.stopPropagation(),
@@ -32065,7 +32381,7 @@ function ProbationModal({
     }
   }, employee.start_date ? 'Started ' + pretty(employee.start_date) : 'No start date on record')), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose,
+    onClick: esc.requestClose,
     "aria-label": "Close"
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
@@ -32158,7 +32474,7 @@ function ProbationModal({
     onClick: go
   }, busy ? 'Saving…' : mode === 'confirm' ? 'Confirm them' : mode === 'extend' ? 'Extend' : 'Set probation'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel")))));
 }
 
@@ -32229,9 +32545,10 @@ function CrewFilesModal({
     }
     setBusy(false);
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: ev => ev.stopPropagation(),
@@ -32257,7 +32574,7 @@ function CrewFilesModal({
     }
   }, "Only sysadmin, Centre Owner and Administrator can see these")), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose,
+    onClick: esc.requestClose,
     "aria-label": "Close"
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
@@ -32426,6 +32743,10 @@ function CrewLoginModal({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
+  // A password typed and not submitted is work, so Escape asks first.
+  const esc = useEscapeClose(onClose, {
+    isDirty: () => !!(password && !done)
+  });
   const needsPassword = mode === 'provision' || mode === 'reset';
   async function submit() {
     setErr('');
@@ -32459,10 +32780,19 @@ function CrewLoginModal({
   }
   const title = mode === 'provision' ? 'Create attendance login' : mode === 'reset' ? 'Reset password' : 'Remove login';
   return /*#__PURE__*/React.createElement("div", {
-    className: "modal-backdrop"
+    className: "modal-backdrop",
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
-    className: "modal-card"
-  }, /*#__PURE__*/React.createElement("div", {
+    className: "modal-card",
+    onClick: ev => ev.stopPropagation()
+  }, esc.escWarn && /*#__PURE__*/React.createElement(EscWarnBar, {
+    what: "You have typed a password that has not been set.",
+    onDiscard: () => {
+      esc.setEscWarn(false);
+      onClose();
+    },
+    onKeep: () => esc.setEscWarn(false)
+  }), /*#__PURE__*/React.createElement("div", {
     className: "modal-head"
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -32483,7 +32813,7 @@ function CrewLoginModal({
     }
   }, employee.full_name)), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose,
+    onClick: esc.requestClose,
     "aria-label": "Close"
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
@@ -32895,9 +33225,10 @@ function CrewLeaveModal({
       }
     });
   };
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -33008,7 +33339,7 @@ function CrewLeaveModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Close"))));
 }
 
@@ -33029,6 +33360,12 @@ function AdminLeaveView({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // The note is the only thing anybody types here, so it is the only
+  // thing worth stopping to ask about.
+  const escLv = useEscapeClose(() => setModal(null), {
+    enabled: !!modal,
+    isDirty: () => !!note.trim()
+  });
   const empById = useMemo(() => {
     const m = {};
     (employees || []).forEach(e => {
@@ -33225,14 +33562,21 @@ function AdminLeaveView({
     const e = empById[modal.crew_id] || {};
     return /*#__PURE__*/React.createElement("div", {
       className: "modal-backdrop",
-      onClick: () => !busy && setModal(null)
+      onClick: () => !busy && escLv.requestClose()
     }, /*#__PURE__*/React.createElement("div", {
       className: "modal-card",
       onClick: ev => ev.stopPropagation(),
       style: {
         maxWidth: 520
       }
-    }, /*#__PURE__*/React.createElement("div", {
+    }, escLv.escWarn && /*#__PURE__*/React.createElement(EscWarnBar, {
+      what: "You have written a note that has not been saved.",
+      onDiscard: () => {
+        escLv.setEscWarn(false);
+        setModal(null);
+      },
+      onKeep: () => escLv.setEscWarn(false)
+    }), /*#__PURE__*/React.createElement("div", {
       style: {
         fontWeight: 800,
         fontSize: 17,
@@ -33316,9 +33660,10 @@ function ArchiveCrewModal({
 }) {
   const hasLogin = !!employee.auth_user_id;
   const [removeLogin, setRemoveLogin] = useState(hasLogin);
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -33369,7 +33714,7 @@ function ArchiveCrewModal({
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
     disabled: busy,
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy,
@@ -33416,9 +33761,10 @@ function DeleteCrewModal({
   // after "1 file" is reading it second.
   const found = (refused && refused.found || []).slice().sort((a, b) => (b.n || 0) - (a.n || 0));
   const phrase = found.map(f => `${f.n} ${f.label}${f.n === 1 ? '' : 's'}`).join(' · ');
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: () => !busy && onClose()
+    onClick: () => !busy && esc.requestClose()
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -33445,7 +33791,7 @@ function DeleteCrewModal({
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
     disabled: busy,
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn",
     disabled: busy,
@@ -33486,7 +33832,7 @@ function DeleteCrewModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Close"), canArchive && (refused.reason === 'history' || refused.reason === 'login') && /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     onClick: onArchive
@@ -33523,6 +33869,12 @@ function AdminCrewView({
   const [statusFilter, setStatusFilter] = useState('all');
   const [modal, setModal] = useState(null); // {kind:'edit', data?} | {kind:'importPreview', rows, fileName}
   const [importBusy, setImportBusy] = useState(false);
+  // The import preview is a confirmation, not a form: Escape closes it,
+  // but not while the import is actually running. The other dialogs this
+  // screen opens are components of their own and register themselves.
+  const escIm = useEscapeClose(() => setModal(null), {
+    enabled: modal?.kind === 'importPreview' && !importBusy
+  });
   const fileRef = React.useRef(null);
 
   // Canonical column set — export headers, template headers and import
@@ -34644,9 +34996,10 @@ function AdminPromoModal({
     bar_dismissible: d.bar_dismissible,
     bar_color: d.bar_color
   };
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -34662,7 +35015,7 @@ function AdminPromoModal({
     }
   }, existing ? 'Edit promo' : 'New promo'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 16,
@@ -34910,7 +35263,7 @@ function AdminPromoModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy || !d.title.trim(),
@@ -34941,9 +35294,10 @@ function AdminPromoPreviewModal({
   };
   const barCol = colors[promo?.bar_color] || colors.primary;
   const wa = 'https://wa.me/' + (promo?.wa_number || '60122539655') + (promo?.prefill_message ? '?text=' + encodeURIComponent(promo.prefill_message) : '');
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -34959,7 +35313,7 @@ function AdminPromoPreviewModal({
     }
   }, "👁 Preview"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 16,
@@ -35132,9 +35486,10 @@ function AdminEmployeeModal({
       [k]: v
     });
   }
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -35150,7 +35505,7 @@ function AdminEmployeeModal({
     }
   }, existing?.id ? 'Edit employee' : 'New employee'), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "×")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: 14,
@@ -35332,7 +35687,7 @@ function AdminEmployeeModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "Cancel"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
     disabled: busy || !d.full_name.trim(),
@@ -37205,9 +37560,10 @@ function ProductPickerModal({
   const [q, setQ] = useState('');
   const term = q.trim().toLowerCase();
   const list = (products || []).filter(p => p.is_active !== false).filter(p => !term || (p.name || '').toLowerCase().includes(term) || (p.sku || '').toLowerCase().includes(term) || (p.description || '').toLowerCase().includes(term));
+  const esc = useEscapeClose(onClose);
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
-    onClick: onClose
+    onClick: esc.requestClose
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     onClick: e => e.stopPropagation(),
@@ -37233,7 +37589,7 @@ function ProductPickerModal({
     }
   }, "Choose a product"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
-    onClick: onClose
+    onClick: esc.requestClose
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: '10px 18px'

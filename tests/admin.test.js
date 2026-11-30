@@ -1974,6 +1974,258 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the sheet does not say which month it is');
   });
 
+
+  // ── Escape closes the top pop-up ──────────────────────────────────────
+  // Twenty-eight dialogs had grown up in this bundle and three of them
+  // handled Escape; the rest trapped you until you found the ✕. The hook
+  // is driven here directly — it is a top-level function in the bundle,
+  // so a fixture can mount it and press keys at it without standing up
+  // every screen that happens to contain a dialog.
+  const escDrive = (script) => page.evaluate(script);
+
+  await step('Escape closes a dialog that has nothing to lose', async () => {
+    const r = await escDrive(async () => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      let closed = 0;
+      function Dlg(){ useEscapeClose(()=>{closed++;}); return React.createElement('div',null,'x'); }
+      // A DELTA, not an absolute. The real app is mounted on this page and
+      // may legitimately have a dialog of its own registered; asserting
+      // the stack is empty would be asserting something about the screen
+      // the previous test left behind.
+      const before = ESC_STACK.length;
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(Dlg));
+      await new Promise(r=>setTimeout(r,60));
+      const pushed = ESC_STACK.length - before;
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await new Promise(r=>setTimeout(r,60));
+      const out = { closed, pushed };
+      root.unmount(); host.remove();
+      await new Promise(r=>setTimeout(r,30));
+      return { ...out, leaked: ESC_STACK.length - before };
+    });
+    if (r.pushed !== 1) throw new Error('the dialog never registered itself');
+    if (r.closed !== 1) throw new Error('Escape did not close it: ' + JSON.stringify(r));
+    if (r.leaked !== 0)
+      throw new Error('the dialog stayed on the stack after unmount — every screen '
+        + 'that ever opened one would keep answering Escape: ' + r.leaked);
+  });
+
+  await step('a dialog with unsaved work asks instead of closing', async () => {
+    const r = await escDrive(async () => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      let closed = 0, saved = 0;
+      function Dlg(){
+        const esc = useEscapeClose(()=>{closed++;}, { isDirty: ()=>true, onSave: ()=>{saved++;} });
+        return esc.escWarn
+          ? React.createElement(EscWarnBar, {
+              onSave: ()=>{ esc.setEscWarn(false); saved++; },
+              onDiscard: ()=>{ esc.setEscWarn(false); closed++; },
+              onKeep: ()=>esc.setEscWarn(false) })
+          : React.createElement('div', {id:'__clean'}, 'editing');
+      }
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(Dlg));
+      await new Promise(r=>setTimeout(r,60));
+      const esc = () => window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+
+      esc(); await new Promise(r=>setTimeout(r,60));
+      const warned = !!host.querySelector('.esc-warn-bar');
+      const closedAfterFirst = closed;
+      const buttons = [...host.querySelectorAll('.esc-warn-bar button')].map(b=>b.textContent.trim());
+
+      // Escape again means keep editing. The person pressing it twice is
+      // the person who did not mean to close.
+      esc(); await new Promise(r=>setTimeout(r,60));
+      const stillOpen = !!host.querySelector('#__clean');
+      const closedAfterSecond = closed;
+
+      // And Discard does close it.
+      esc(); await new Promise(r=>setTimeout(r,60));
+      const discard = [...host.querySelectorAll('.esc-warn-bar button')]
+        .find(b=>/Discard/.test(b.textContent));
+      discard.click(); await new Promise(r=>setTimeout(r,60));
+
+      const out = { warned, closedAfterFirst, buttons, stillOpen, closedAfterSecond, closed, saved };
+      root.unmount(); host.remove();
+      return out;
+    });
+    if (r.closedAfterFirst !== 0)
+      throw new Error('it closed on an unsaved dialog, which is the whole thing this prevents');
+    if (!r.warned) throw new Error('nothing asked — no warning bar appeared');
+    for (const want of ['Save & Close', 'Discard Changes', 'Keep Editing'])
+      if (!r.buttons.some(b => b === want))
+        throw new Error('the bar does not offer "' + want + '": ' + JSON.stringify(r.buttons));
+    if (!r.stillOpen || r.closedAfterSecond !== 0)
+      throw new Error('Escape twice closed it; the second press must mean keep editing');
+    if (r.closed !== 1) throw new Error('Discard did not close it');
+  });
+
+  await step('only the dialog on top answers Escape', async () => {
+    const r = await escDrive(async () => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      const hit = [];
+      function Under(){ useEscapeClose(()=>hit.push('under')); return null; }
+      function Over(){  useEscapeClose(()=>hit.push('over'));  return null; }
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(React.Fragment, null,
+        React.createElement(Under), React.createElement(Over)));
+      await new Promise(r=>setTimeout(r,60));
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await new Promise(r=>setTimeout(r,60));
+      const out = hit.slice();
+      root.unmount(); host.remove();
+      return out;
+    });
+    if (r.length !== 1 || r[0] !== 'over')
+      throw new Error('a confirm opened over an editor should close the confirm and '
+        + 'leave the editor alone, but Escape hit: ' + JSON.stringify(r));
+  });
+
+  await step('a dialog that is not on screen does not answer Escape', async () => {
+    const r = await escDrive(async () => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      let closed = 0;
+      // The shape used by screens that write their dialog inline: the
+      // hook is called unconditionally and told when it is open.
+      function Screen({ open }){ useEscapeClose(()=>{closed++;}, { enabled: open }); return null; }
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(Screen, { open:false }));
+      await new Promise(r=>setTimeout(r,60));
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await new Promise(r=>setTimeout(r,60));
+      const whileClosed = closed;
+      root.render(React.createElement(Screen, { open:true }));
+      await new Promise(r=>setTimeout(r,60));
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await new Promise(r=>setTimeout(r,60));
+      const out = { whileClosed, whileOpen: closed };
+      root.unmount(); host.remove();
+      return out;
+    });
+    if (r.whileClosed !== 0)
+      throw new Error('a screen answered Escape for a dialog it was not showing');
+    if (r.whileOpen !== 1) throw new Error('and then did not answer when it was');
+  });
+
+  await step('an inline editor keeps Escape for itself', async () => {
+    const r = await escDrive(async () => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      let closed = 0;
+      function Dlg(){
+        useEscapeClose(()=>{closed++;});
+        // What a rename box inside a dialog does: cancel the rename, and
+        // stop there. Without stopPropagation the dialog goes too.
+        return React.createElement('input', { id:'__inline', onKeyDown:(e)=>{
+          if(e.key==='Escape'){ e.stopPropagation(); } } });
+      }
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(Dlg));
+      await new Promise(r=>setTimeout(r,60));
+      host.querySelector('#__inline')
+        .dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await new Promise(r=>setTimeout(r,60));
+      const out = closed;
+      root.unmount(); host.remove();
+      return out;
+    });
+    if (r !== 0)
+      throw new Error('cancelling an inline edit also closed the dialog around it');
+  });
+
+  // The one that catches the next dialog somebody writes.
+  await step('every dialog in the bundle is wired to it', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const lines = src.split('\n');
+    const starts = [];
+    lines.forEach((l, i) => { const m = /^function ([A-Za-z0-9_]+)\(/.exec(l);
+      if (m) starts.push([i, m[1]]); });
+    const owner = (idx) => {
+      for (let k = 0; k < starts.length; k++) {
+        const [i, n] = starts[k];
+        const nxt = k + 1 < starts.length ? starts[k + 1][0] : lines.length;
+        if (i <= idx && idx < nxt) return [n, i, nxt];
+      }
+      return null;
+    };
+    const missing = [], seen = new Set();
+    lines.forEach((l, i) => {
+      if (!/modal-backdrop/.test(l) || !/className=/.test(l)) return;
+      const o = owner(i);
+      if (!o) { missing.push('line ' + (i + 1) + ' (not inside a component)'); return; }
+      const [name, a, b] = o;
+      if (seen.has(name)) return;
+      seen.add(name);
+      if (!/useEscapeClose/.test(lines.slice(a, b).join('\n'))) missing.push(name);
+    });
+    if (seen.size < 20)
+      throw new Error('only found ' + seen.size + ' dialogs — the scan is not finding them, '
+        + 'so a pass here means nothing');
+    if (missing.length)
+      throw new Error(missing.length + ' dialog(s) cannot be closed with Escape: '
+        + missing.join(', ') + '. Call useEscapeClose(onClose) in each.');
+  });
+
+
+  // ── The invoice names who each line is for ────────────────────────────
+  // An account with three children on three lesson types printed three
+  // lines reading "CENTRO ASC · Normal" and named nobody. The column was
+  // headed "Description & Swimmers" and listed none: getSwimmerNames only
+  // looked at the family group, and three separate enrolments have none.
+  await step('every invoice line names its swimmer', async () => {
+    const r = await page.evaluate(() => {
+      const invoice = { invoice_number:'INV-1', issue_date:'2026-11-04', status:'paid',
+        account_name:'Ng Ling Wei', total_amount:240, amount_paid:240,
+        notes:'Company PO 4471.' };
+      const lines = [
+        { is_billable:true, line_type:'individual', student_names:'Katelyn Ng',
+          lesson_type_name:'CENTRO ASC', package_name:'Normal', quantity:1, amount:60 },
+        { is_billable:true, line_type:'individual', student_names:'Heston Ng',
+          lesson_type_name:'CENTRO ASC', package_name:'Normal', quantity:1, amount:60 },
+        // A bundle is sold to the group, so the group is named and its
+        // members are listed under it.
+        { is_billable:true, line_type:'group_bundle', family_group_id:'g1',
+          family_group_name:'Ng family', student_names:'Leanne Ng, Jason Ng',
+          lesson_type_name:'CENTRO LTS GROUP', package_name:'Family', quantity:2, amount:120 }
+      ];
+      let out=''; const real = window.open;
+      window.open = () => ({ document:{ write:(h)=>{out=h;}, close:()=>{} } });
+      printInvoice(invoice, lines, {});
+      window.open = real;
+      return out;
+    });
+    for (const name of ['Katelyn Ng', 'Heston Ng'])
+      if (!r.includes(name))
+        throw new Error('the invoice does not name ' + name + ' on their own line');
+    if (!r.includes('Ng family'))
+      throw new Error('a bundle line does not name the group it was sold to');
+    if (!r.includes('Leanne Ng &middot; Jason Ng'))
+      throw new Error('a bundle line does not list who it covers');
+    if (!/CENTRO ASC/.test(r) || !/Normal/.test(r))
+      throw new Error('the lesson type and package are gone from the line');
+    if (!r.includes('Company PO 4471.'))
+      throw new Error('the remark is not printed on the invoice');
+    if (!/&times;2/.test(r))
+      throw new Error('a quantity of two is not shown');
+    // The old layout repeated the package in a column headed Type, which
+    // said the same thing twice and left no room for the swimmer.
+    if (/Description &amp; Swimmers/.test(r))
+      throw new Error('still the old column heading');
+  });
+
+  await step('a line with no swimmer still says what it is', async () => {
+    const r = await page.evaluate(() => {
+      let out=''; const real = window.open;
+      window.open = () => ({ document:{ write:(h)=>{out=h;}, close:()=>{} } });
+      printInvoice({ invoice_number:'INV-2', status:'sent', total_amount:35, amount_paid:0 },
+        [{ is_billable:true, line_type:'product', description:'Goggles', quantity:1, amount:35 }], {});
+      window.open = real;
+      return out;
+    });
+    if (!r.includes('Goggles'))
+      throw new Error('a product sale lost its description when the swimmer column arrived');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');
