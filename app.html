@@ -1477,6 +1477,23 @@
       font-size:11.5px;font-weight:700;white-space:nowrap}
     tr.cert-void{opacity:.62}
     tr.cert-void .cert-serial{text-decoration:line-through}
+    /* ── Instructors: linked, or not ──────────────────────────────────
+       The timetable's coaches and the onboarded crew were two unrelated
+       lists, so a name typed into the timetable began life unlinked and
+       stayed that way — and an unlinked coach's attendance app shows no
+       swimmers, which reads as an empty class list rather than a
+       missing link. These three chips are the difference, on the row,
+       without opening the editor. */
+    .inst-link{flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.3px;
+      padding:2px 7px;border-radius:999px;white-space:nowrap}
+    .inst-link.is-crew{background:#DCFCE7;color:#166534}
+    .inst-link.is-office{background:#E0E7FF;color:#3730A3}
+    .inst-link.is-none{background:#FEE2E2;color:#991B1B}
+    .inst-unlinked{margin-top:10px;padding:9px 12px;border-radius:9px;
+      background:#FEF3C7;border:1px solid #FCD34D;color:#78350F;
+      font-size:12px;line-height:1.5}
+    .inst-add .select{flex:0 0 auto;min-width:200px}
+
     .cert-void-warn{padding:10px 12px;border-radius:9px;background:#FEF2F2;
       border:1px solid #FCA5A5;color:#7F1D1D;font-size:12.5px;line-height:1.5}
 

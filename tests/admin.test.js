@@ -1397,6 +1397,92 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + JSON.stringify(sent.voids));
   });
 
+  // ── Matching a timetable coach to an onboarded crew member ────────────
+  // The timetable's coaches and the crew the attendance app runs on are
+  // two unrelated tables, so every name typed into the timetable began
+  // life unlinked — and an unlinked coach's attendance app shows NO
+  // swimmers, which reads as an empty class list rather than a missing
+  // link. The matcher offers the obvious ones. What it must never do is
+  // guess: linking the wrong person hands one coach another's swimmers
+  // and nothing on screen would say so.
+  await step('a coach is matched to the crew only when the name is unambiguous', async () => {
+    const r = await page.evaluate(() => {
+      const crew = [
+        { id: 'c1', full_name: 'Pui Ling Tan' },
+        { id: 'c2', full_name: 'Sally Chong' },
+        { id: 'c3', full_name: 'Sally Wong' },
+        { id: 'c4', full_name: 'Fakhri Bin Ahmad' },
+        { id: 'c5', full_name: 'Zoe Lim' }
+      ];
+      const id = (n) => { const m = matchCrewByName(n, crew); return m ? m.id : null; };
+      return {
+        // The timetable has always been first names; the crew list is
+        // whatever is on their IC.
+        firstName: id('Pui Ling'),
+        exact:     id('Zoe Lim'),
+        // Noise a person would ignore.
+        spacing:   id('Pui  Ling'),
+        casing:    id('zoe lim'),
+        punct:     id('Fakhri.'),
+        // TWO SALLYS. No suggestion, somebody picks.
+        ambiguous: id('Sally'),
+        // Nothing to go on.
+        unknown:   id('Haarish'),
+        blank:     id(''),
+        // An exact full-name match beats a first-name collision: there
+        // is one Sally Chong even though there are two Sallys.
+        exactOverAmbiguous: id('Sally Chong'),
+        noCrew:    (() => { const m = matchCrewByName('Zoe Lim', null); return m ? m.id : null; })()
+      };
+    });
+    const want = { firstName:'c1', exact:'c5', spacing:'c1', casing:'c5', punct:'c4',
+                   ambiguous:null, unknown:null, blank:null,
+                   exactOverAmbiguous:'c2', noCrew:null };
+    const why = {
+      firstName: 'a timetable first name does not reach the crew member it obviously is',
+      exact: 'an exact name does not match',
+      spacing: 'a double space stops a match a person would make without thinking',
+      casing: 'the match is case-sensitive',
+      punct: 'a trailing full stop stops a match',
+      ambiguous: 'TWO people answer to this name and it picked one — that hands a coach '
+               + 'somebody else\'s swimmers, silently',
+      unknown: 'a name nobody answers to was matched to somebody',
+      blank: 'an empty name matched a crew member',
+      exactOverAmbiguous: 'a full name that is unique was refused because the first word '
+                        + 'is shared',
+      noCrew: 'it threw or guessed when the crew list had not loaded'
+    };
+    for (const k of Object.keys(want))
+      if (r[k] !== want[k])
+        throw new Error(why[k] + ' (' + k + ': expected ' + JSON.stringify(want[k])
+          + ', got ' + JSON.stringify(r[k]) + ')');
+  });
+
+  // A coach created unlinked is a coach who is unlinked for however long
+  // it takes somebody to remember, and for that whole time their
+  // attendance app shows no swimmers. So the link goes in on the INSERT.
+  //
+  // Checked by reading the source, which is weaker than calling it --
+  // addOption lives inside App and is not reachable from here. It can
+  // prove the column is being written and cannot prove the value is
+  // right; the matcher test above covers where the value comes from.
+  await step('a coach added from the crew list is linked as they are created', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const i = src.indexOf("if(kind === 'instructor')");
+    if (i < 0)
+      throw new Error('the instructor insert is gone — this check is now about the '
+        + 'wrong thing and needs rewriting, not deleting');
+    const stmt = src.slice(i, src.indexOf('\n', i));
+    if (!/crew_id:/.test(stmt))
+      throw new Error('a new instructor is inserted without crew_id, so one picked from '
+        + 'the crew list still starts unlinked and sees no swimmers: ' + stmt.slice(0, 200));
+    // And the picker has to offer the crew at all.
+    const sec = src.slice(src.indexOf("section === 'instructors'"));
+    if (!/Add from the crew/.test(sec.slice(0, 6000)))
+      throw new Error('the instructor list offers no way to pick an onboarded crew '
+        + 'member, so every name typed there starts unlinked');
+  });
+
   // ── Telling a dropdown from a text box ────────────────────────────────
   // The lesson-type form has six dropdowns among a dozen inputs and they
   // were drawn identically, so finding which offered a choice meant

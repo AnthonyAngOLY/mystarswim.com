@@ -4860,9 +4860,14 @@ function App({
 
   async function addOption(kind, extra = {}) {
     try {
+      // crew_id goes in on the INSERT, not on a follow-up edit. A coach
+      // created unlinked and linked afterwards is a coach who is
+      // unlinked for however long it takes somebody to remember, and
+      // during that time their attendance app shows no swimmers.
       if (kind === 'instructor') await insertRows('scheduler_instructors', {
         name: extra.name,
         gender: extra.gender || null,
+        crew_id: extra.crewId || null,
         sort_order: options.instructors.length + 1,
         is_active: true
       });
@@ -11602,6 +11607,9 @@ function SettingsView({
   }
   const [newInstructor, setNewInstructor] = useState('');
   const [newInstructorGender, setNewInstructorGender] = useState(null);
+  // '' = nothing picked, a uuid = that onboarded crew member,
+  // 'manual' = somebody who is not on the crew list.
+  const [newInstructorCrew, setNewInstructorCrew] = useState('');
   const [editingInstructorId, setEditingInstructorId] = useState(null);
   const [newTypeName, setNewTypeName] = useState('');
   const [newTypeBranchId, setNewTypeBranchId] = useState(() => {
@@ -11954,11 +11962,48 @@ function SettingsView({
     style: {
       marginTop: 4
     }
-  }, "Names available in the session instructor dropdown. Edit to rename or set a gender."), /*#__PURE__*/React.createElement("div", {
+  }, "Names available in the session instructor dropdown. A coach linked to an onboarded crew member sees their own swimmers in the attendance app; one who is not sees none."), (() => {
+    // THE REAL CONSEQUENCE, counted and said out loud. An unlinked
+    // coach is not a cosmetic gap: their attendance app shows an
+    // empty class list, which reads as "nobody is booked" rather
+    // than as a missing link.
+    const insts = options.instructors || [];
+    const unlinked = insts.filter(r => r.is_active !== false && !r.crew_id && !r.app_user_id);
+    if (!unlinked.length) return null;
+    const matchable = unlinked.filter(r => matchCrewByName(r.name, crewForLinking));
+    return /*#__PURE__*/React.createElement("div", {
+      className: "inst-unlinked"
+    }, /*#__PURE__*/React.createElement("b", null, unlinked.length, " of ", insts.filter(r => r.is_active !== false).length, " active coaches are not linked to an onboarded crew member."), /*#__PURE__*/React.createElement("span", null, " Their attendance app shows no swimmers at all, which looks like an empty class list rather than a missing link.", matchable.length > 0 && ` ${matchable.length} of them match an onboarded
+              name — use Match on the row.`));
+  })(), /*#__PURE__*/React.createElement("div", {
     className: "inst-add"
-  }, /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("select", {
+    className: "select",
+    value: newInstructorCrew,
+    onChange: e => {
+      setNewInstructorCrew(e.target.value);
+      if (e.target.value && e.target.value !== 'manual') {
+        const c = (crewForLinking || []).find(x => x.id === e.target.value);
+        if (c) setNewInstructor(c.full_name || '');
+      } else if (e.target.value === 'manual') setNewInstructor('');
+    }
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, "Add from the crew…"), (() => {
+    const taken = new Set((options.instructors || []).map(r => r.crew_id).filter(Boolean));
+    const free = (crewForLinking || []).filter(c => !taken.has(c.id));
+    return free.length ? free.map(c => /*#__PURE__*/React.createElement("option", {
+      key: c.id,
+      value: c.id
+    }, c.full_name)) : /*#__PURE__*/React.createElement("option", {
+      value: "",
+      disabled: true
+    }, "Everyone onboarded is already on this list");
+  })(), /*#__PURE__*/React.createElement("option", {
+    value: "manual"
+  }, "Someone not on the crew list…")), /*#__PURE__*/React.createElement("input", {
     className: "input",
-    placeholder: "Add instructor name",
+    placeholder: newInstructorCrew === 'manual' ? 'Name of the coach' : 'Or type a name',
     value: newInstructor,
     onChange: e => setNewInstructor(e.target.value)
   }), /*#__PURE__*/React.createElement("div", {
@@ -11980,12 +12025,15 @@ function SettingsView({
     onClick: () => {
       const v = newInstructor.trim();
       if (!v) return;
+      const crewId = newInstructorCrew && newInstructorCrew !== 'manual' ? newInstructorCrew : null;
       addOption('instructor', {
         name: v,
-        gender: newInstructorGender
+        gender: newInstructorGender,
+        crewId
       });
       setNewInstructor('');
       setNewInstructorGender(null);
+      setNewInstructorCrew('');
     }
   }, "Add")), /*#__PURE__*/React.createElement("div", {
     className: "settings-list"
@@ -12061,12 +12109,39 @@ function SettingsView({
         },
         title: `Primary branch: ${b.name}`
       }, "🏢 ", b.code || b.name) : null;
+    })(), (() => {
+      if (r.crew_id) {
+        const c = (crewForLinking || []).find(x => x.id === r.crew_id);
+        return /*#__PURE__*/React.createElement("span", {
+          className: "inst-link is-crew",
+          title: `Onboarded crew: ${c ? c.full_name : r.crew_id}`
+        }, "✓ ", c ? shortName(c.full_name) : 'Crew');
+      }
+      if (r.app_user_id) return /*#__PURE__*/React.createElement("span", {
+        className: "inst-link is-office",
+        title: "An office login who also teaches"
+      }, "✓ Office");
+      return /*#__PURE__*/React.createElement("span", {
+        className: "inst-link is-none",
+        title: "Sees no swimmers in the attendance app"
+      }, "Not linked");
     })()), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         gap: 6
       }
-    }, /*#__PURE__*/React.createElement("button", {
+    }, !r.crew_id && !r.app_user_id && (() => {
+      const m = matchCrewByName(r.name, crewForLinking);
+      return m ? /*#__PURE__*/React.createElement("button", {
+        className: "btn btn-primary small",
+        title: `Link this coach to ${m.full_name}`,
+        onClick: () => {
+          if (confirm(`Link "${r.name}" to the onboarded crew member ` + `"${m.full_name}"?\n\nThey will then see their own swimmers in the ` + `attendance app.`)) patchOption('scheduler_instructors', r.id, {
+            crew_id: m.id
+          });
+        }
+      }, "Match") : null;
+    })(), /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost small",
       onClick: () => setEditingInstructorId(r.id)
     }, "Edit"), /*#__PURE__*/React.createElement("button", {
@@ -40798,6 +40873,34 @@ function canBroadcast(role) {
 // Written out rather than aliased to canEditSessions, which it currently
 // matches exactly. They are two different questions and the day one of
 // them moves, a shared definition moves both.
+// Two names for one person, compared the way a person would.
+// Case, punctuation and runs of spaces are noise; "Pui  Ling" and
+// "Pui Ling" are the same coach and "Sally" and "sally." are too.
+function normPerson(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Which onboarded crew member a typed-in instructor name obviously IS.
+//
+// Conservative on purpose. It returns a match only when exactly ONE
+// crew member answers to that name, and it OFFERS the match rather than
+// applying it: linking the wrong person hands one coach another's
+// swimmers in the attendance app, and nothing on screen would say so.
+// Two Sallys get no suggestion and somebody picks.
+//
+// Full name first, then the first word, because the timetable has
+// always been first names -- "Pui Ling" against "Pui Ling Tan" -- while
+// the crew list is whatever is on their IC.
+function matchCrewByName(name, crew) {
+  const list = Array.isArray(crew) ? crew : [];
+  const want = normPerson(name);
+  if (!want) return null;
+  const exact = list.filter(c => normPerson(c.full_name) === want);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const first = list.filter(c => normPerson(c.full_name).split(' ')[0] === want.split(' ')[0]);
+  return first.length === 1 ? first[0] : null;
+}
 function canIssueCertificates(role) {
   const r = roleOf(role);
   return r === 'sysadmin' || r === 'center_owner' || r === 'administrator' || r === 'scheduler';
