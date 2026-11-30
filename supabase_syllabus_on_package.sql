@@ -428,10 +428,20 @@ notify pgrst, 'reload schema';
 -- still what every enrolment with no package relies on tomorrow.
 select z.k as "#", z.thing, z.detail
   from (
+  -- Both halves counted over the SAME set, which the first run of this
+  -- did not do: the numerator counted hidden packages and the
+  -- denominator did not, so row 1 said 22 while row 2 listed 21 and the
+  -- missing one looked like a package the seed had skipped. A count that
+  -- does not match the list beside it sends somebody hunting for a fault
+  -- that is not there.
   select 1 k, 'packages now carrying a syllabus' as thing,
-         (select count(*)::text from packages where grading_program_id is not null)
+         (select count(*)::text from packages
+           where grading_program_id is not null and is_active is not false)
       || ' of ' || (select count(*)::text from packages where is_active is not false)
-      || ' active package(s)' as detail
+      || ' active package(s). Hidden packages are left out of both halves, and '
+      || (select count(*)::text from packages
+           where grading_program_id is not null and is_active is false)
+      || ' hidden package(s) carry one.' as detail
   union all
   select 2, 'which package goes to which syllabus',
          coalesce((select string_agg(lt.name || ' / ' || pk.name || ' → ' || g.name,
