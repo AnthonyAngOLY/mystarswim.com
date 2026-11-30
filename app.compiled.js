@@ -4930,7 +4930,8 @@ function App({
           billing_count: extra.billingCount === '' || extra.billingCount == null ? null : Number(extra.billingCount),
           is_group: !!extra.isGroup,
           fallback_per_pax: extra.fallbackPerPax === '' || extra.fallbackPerPax == null ? null : Number(extra.fallbackPerPax),
-          grading_program_id: extra.gradingProgramId || null,
+          grading_program_id: extra.gradingProgramId === SYLLABUS_NONE ? null : extra.gradingProgramId || null,
+          no_syllabus: extra.gradingProgramId === SYLLABUS_NONE,
           sort_order: siblings.length + 1,
           is_active: true
         });
@@ -9722,7 +9723,7 @@ function PackageEditor({
   // where the question belongs. Blank means "whatever the lesson type
   // says", which is not a tidy-up: an enrolment can have no package at
   // all, and the lesson type is the only thing left holding the answer.
-  const [prog, setProg] = useState(row.grading_program_id || '');
+  const [prog, setProg] = useState(row.no_syllabus ? SYLLABUS_NONE : row.grading_program_id || '');
   const [pax, setPax] = useState(row.pax == null ? '' : String(row.pax));
   const [amount, setAmount] = useState(row.amount == null ? '' : String(row.amount));
   const [mode, setMode] = useState(row.billing_mode === 'credit' ? 'credit' : 'monthly');
@@ -9796,12 +9797,14 @@ function PackageEditor({
   }, "Use the lesson type's"), (gradingPrograms || []).filter(p => p.is_active !== false).map(p => /*#__PURE__*/React.createElement("option", {
     key: p.id,
     value: p.id
-  }, p.name, p.subtitle ? ` — ${p.subtitle}` : ''))), /*#__PURE__*/React.createElement("div", {
+  }, p.name, p.subtitle ? ` — ${p.subtitle}` : '')), /*#__PURE__*/React.createElement("option", {
+    value: SYLLABUS_NONE
+  }, "No syllabus — this package grades nobody")), /*#__PURE__*/React.createElement("div", {
     className: "hint",
     style: {
       marginTop: 4
     }
-  }, "Which ladder a swimmer on this package is graded against. Left as “use the lesson type's”, they stay on whatever the lesson type is set to.")), /*#__PURE__*/React.createElement("label", {
+  }, prog === SYLLABUS_NONE ? 'Nobody on this package is put on a ladder, even though the ' + 'lesson type has one. For a holiday intensive, a make-up block ' + 'or a one-off clinic. A swimmer who is also enrolled on a ' + 'graded package keeps that one.' : 'Which ladder a swimmer on this package is graded against. Left ' + 'as “use the lesson type\u2019s”, they stay on whatever the ' + 'lesson type is set to.')), /*#__PURE__*/React.createElement("label", {
     className: "gb-check",
     style: {
       marginTop: 10
@@ -9847,7 +9850,8 @@ function PackageEditor({
         billing_count: count === '' ? null : Number(count),
         is_group: isGroup,
         fallback_per_pax: fallback === '' ? null : Number(fallback),
-        grading_program_id: prog || null
+        grading_program_id: prog === SYLLABUS_NONE ? null : prog || null,
+        no_syllabus: prog === SYLLABUS_NONE
       });
     }
   }, "Save")));
@@ -12616,7 +12620,7 @@ function LessonTypePackages({
     style: {
       fontWeight: 700
     }
-  }, "📘 ", progName(r.grading_program_id) || (progName(lessonType.grading_program_id) ? `${progName(lessonType.grading_program_id)} (from the lesson type)` : 'No syllabus'))), /*#__PURE__*/React.createElement("div", {
+  }, r.no_syllabus ? '🚫 Grades nobody' : `📘 ${progName(r.grading_program_id) || (progName(lessonType.grading_program_id) ? `${progName(lessonType.grading_program_id)} (from the lesson type)` : 'No syllabus set anywhere')}`)), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 6
@@ -12694,7 +12698,9 @@ function LessonTypePackages({
   }, "Use the lesson type's"), (gradingPrograms || []).filter(p => p.is_active !== false).map(p => /*#__PURE__*/React.createElement("option", {
     key: p.id,
     value: p.id
-  }, p.name, p.subtitle ? ` — ${p.subtitle}` : '')))), /*#__PURE__*/React.createElement("div", {
+  }, p.name, p.subtitle ? ` — ${p.subtitle}` : '')), /*#__PURE__*/React.createElement("option", {
+    value: SYLLABUS_NONE
+  }, "No syllabus — this package grades nobody"))), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       justifyContent: 'space-between',
@@ -16036,9 +16042,21 @@ function swimmerAccent(idx) {
 // wanted because two copies drift, and this one drifting means the
 // Accounts row and the swimmer's own panel naming different syllabuses
 // for the same enrolment.
+// THREE answers, not two. A package naming none is INHERIT; a package
+// with no_syllabus set is a refusal, and the refusal beats the lesson
+// type. That is the whole reason it needs a flag of its own: there is
+// no value of grading_program_id that means "stop", because null
+// already means "ask upstairs".
 function enrolmentSyllabusId(lessonType, pkg) {
+  if (pkg && pkg.no_syllabus) return null;
   return pkg && pkg.grading_program_id || lessonType && lessonType.grading_program_id || null;
 }
+
+// What the dropdown puts in its value when somebody picks the refusal.
+// A sentinel rather than a second control, because the three answers are
+// one question -- which ladder? -- and splitting it across a select and
+// a checkbox is how a package ends up naming a syllabus it also refuses.
+const SYLLABUS_NONE = '__none__';
 
 // ============================================================================
 // swimmerSyllabus — the browser's copy of student_syllabus_id().
@@ -16916,7 +16934,10 @@ function ParentsView({
           className: "subtle"
         }, "—")), /*#__PURE__*/React.createElement("td", {
           className: "col-syl"
-        }, rowProg ? /*#__PURE__*/React.createElement("button", {
+        }, pkg && pkg.no_syllabus ? /*#__PURE__*/React.createElement("em", {
+          className: "subtle",
+          title: "This package is set to grade nobody"
+        }, "Not graded") : rowProg ? /*#__PURE__*/React.createElement("button", {
           type: "button",
           className: "syl-link",
           title: `${sylOpen ? 'Close' : 'Open'} the ${rowProg.name} syllabus for ${sw.name}`,

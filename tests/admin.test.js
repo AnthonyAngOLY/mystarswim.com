@@ -2364,7 +2364,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       };
       const pks = {
         pk1: { id:'pk1', lesson_type_id:'lt1', grading_program_id:'pr3' },
-        pk2: { id:'pk2', lesson_type_id:'lt1', grading_program_id:null }
+        pk2: { id:'pk2', lesson_type_id:'lt1', grading_program_id:null },
+        // The refusal: grades nobody, even though lt1 has a syllabus.
+        pk3: { id:'pk3', lesson_type_id:'lt1', grading_program_id:null, no_syllabus:true }
       };
       const ltBy = (id) => lts[id] || null;
       const pkBy = (id) => pks[id] || null;
@@ -2386,12 +2388,21 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         rowPkg:    enrolmentSyllabusId(lts.lt1, pks.pk1),
         rowFall:   enrolmentSyllabusId(lts.lt1, pks.pk2),
         rowNoPkg:  enrolmentSyllabusId(lts.lt1, null),
-        rowNone:   enrolmentSyllabusId(null, null)
+        rowNone:   enrolmentSyllabusId(null, null),
+        // A package that grades nobody. Blank means inherit; this is a
+        // refusal, and it has to beat the lesson type or the option is
+        // decorative.
+        refuse:    go({ enrollments:[{ lessonTypeId:'lt1', packageId:'pk3' }] }),
+        rowRefuse: enrolmentSyllabusId(lts.lt1, pks.pk3),
+        // Silent, not an eraser: the other enrolment still answers.
+        refuseAlso: go({ enrollments:[{ lessonTypeId:'lt1', packageId:'pk3' },
+                                      { lessonTypeId:'lt2', packageId:null }] })
       };
     });
     const want = { pkgWins:'pr3', pkgBlank:'pr1', noPkg:'pr1', legacy:'pr1',
                    order:'pr1', none:null, ghost:null,
-                   rowPkg:'pr3', rowFall:'pr1', rowNoPkg:'pr1', rowNone:null };
+                   rowPkg:'pr3', rowFall:'pr1', rowNoPkg:'pr1', rowNone:null,
+                   refuse:null, rowRefuse:null, refuseAlso:'pr2' };
     const why = {
       pkgWins: 'the package did not outrank the lesson type, which is the whole move',
       pkgBlank: 'a package naming no syllabus blanked the swimmer instead of falling '
@@ -2408,7 +2419,13 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       rowFall: 'a package naming none left the Accounts row blank instead of '
              + 'falling back to the lesson type',
       rowNoPkg: 'an enrolment with no package showed no syllabus in the row',
-      rowNone: 'a row with neither was given a syllabus'
+      rowNone: 'a row with neither was given a syllabus',
+      refuse: 'a package set to grade nobody still handed the swimmer the lesson '
+            + 'type\'s ladder — the option is decorative',
+      rowRefuse: 'the Accounts row ignores a package set to grade nobody',
+      refuseAlso: 'one silent package took the swimmer off a ladder they are on '
+                + 'through a different enrolment — it is meant to be silent, not '
+                + 'an eraser'
     };
     for (const k of Object.keys(want))
       if (out[k] !== want[k])

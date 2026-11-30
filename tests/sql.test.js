@@ -1639,6 +1639,110 @@ const FILES = [
         q(`update student_enrollments set package_id = null where student_id='${stu}';
            delete from packages where id in ('${PKG}','${PKG2}')`);
       }
+    } },
+  { file: 'supabase_syllabus_package_none.sql',
+    probe: () => {
+      const PKG = '88888888-8888-8888-8888-888888888888';
+      const stu = q(`select id from students limit 1`);
+      const lt  = q(`select id from scheduler_lesson_types
+                      where grading_program_id is not null limit 1`);
+      const was = q(`select grading_program_id from scheduler_lesson_types where id='${lt}'`);
+      const wasName = q(`select name from grading_programs where id='${was}'`);
+      const prog = () => q(`select coalesce(student_grading('${stu}')->'program'->>'name','')`);
+      const rerun = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+                       + path.join(WORK, 'supabase_syllabus_package_none.sql'));
+        if (r.status !== 0)
+          throw new Error('the file does not survive a second run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      };
+
+      try {
+        // ── 1. One meaning, not three ────────────────────────────────
+        // A nullable boolean here would read "no syllabus, maybe", and
+        // every caller would have to coalesce it or take null for false
+        // by accident.
+        const col = q(`select is_nullable || '/' || coalesce(column_default,'none')
+                         from information_schema.columns
+                        where table_schema='public' and table_name='packages'
+                          and column_name='no_syllabus'`);
+        if (!/^NO\/false/.test(col))
+          throw new Error('no_syllabus is not "not null default false": ' + col);
+
+        // ── 2. NOTHING MOVED. The file migrates no package ───────────
+        if (q(`select count(*) from packages where no_syllabus`) !== '0')
+          throw new Error('running the file set the flag on something — it is '
+            + 'supposed to add the option, not use it');
+        if (prog() !== wasName)
+          throw new Error('a swimmer with no package at all changed syllabus: '
+            + JSON.stringify(prog()) + ' — the coalesce that keeps them on the '
+            + 'lesson type has gone');
+
+        // ── 3. The database refuses to hold both answers ─────────────
+        // Not only the screen. A stray update or an import skips a
+        // screen, and then two columns disagree with nothing to say
+        // which wins.
+        q(`insert into packages (id, lesson_type_id, name) values ('${PKG}', '${lt}', 'Holiday clinic')`);
+        let refused = false;
+        try {
+          q(`update packages set no_syllabus = true, grading_program_id = '${was}'
+              where id='${PKG}'`);
+        } catch (e) { refused = true; }
+        if (!refused)
+          throw new Error('a package was allowed to name a syllabus AND refuse one');
+
+        // ── 4. THE WHOLE POINT. It silences that enrolment ───────────
+        q(`update packages set grading_program_id = null, no_syllabus = true where id='${PKG}';
+           update student_enrollments set package_id='${PKG}' where student_id='${stu}'`);
+        if (prog() !== '')
+          throw new Error('a package set to grade nobody still handed the swimmer the '
+            + 'lesson type\'s ladder: ' + JSON.stringify(prog()));
+        if (q(`select coalesce(student_syllabus_id('${stu}')::text,'')`) !== '')
+          throw new Error('the one function and the panel disagree about the refusal');
+
+        // ── 5. Silent, not an eraser ─────────────────────────────────
+        // A child in a Saturday clinic that grades nobody and a weekday
+        // class that does is still on the weekday ladder. If the
+        // refusal answered for the whole swimmer rather than dropping
+        // that one enrolment, it would take the ladder off a child
+        // nobody meant to touch.
+        const LT2 = '99999999-9999-9999-9999-999999999999';
+        q(`insert into scheduler_lesson_types (id, name, grading_program_id, sort_order)
+             values ('${LT2}', 'Weekday LTS', '${was}', 50);
+           insert into student_enrollments (student_id, lesson_type_id)
+             values ('${stu}', '${LT2}')`);
+        if (prog() !== wasName)
+          throw new Error('one silent package took the swimmer off a ladder they are '
+            + 'on through another enrolment entirely: ' + JSON.stringify(prog()));
+        q(`delete from student_enrollments where lesson_type_id='${LT2}';
+           delete from scheduler_lesson_types where id='${LT2}'`);
+        if (prog() !== '')
+          throw new Error('the cleanup did not put the swimmer back on the silent package');
+
+        // ── 6. Twice, and it still says the same ─────────────────────
+        rerun();
+        if (q(`select count(*) from packages where no_syllabus and id='${PKG}'`) !== '1')
+          throw new Error('re-running the file cleared a flag the office had set');
+        if (prog() !== '')
+          throw new Error('re-running put the swimmer back on a ladder they were '
+            + 'deliberately taken off');
+
+        // ── 7. Who may ask ───────────────────────────────────────────
+        if (q(`select has_function_privilege('anon',
+                 'public.student_syllabus_id(uuid)', 'execute')`) === 't')
+          throw new Error('re-creating it gave anon the ability to read any child\'s '
+            + 'placement, and the anon key is in every page we serve');
+        mayCall('student_syllabus_id(uuid)');
+        mayCall('student_grading(uuid)');
+        if (q(`select has_function_privilege('authenticated',
+                 'public.my_roster_grading(date,date)', 'execute')`) !== 't')
+          throw new Error('the coach app lost its grant');
+      } finally {
+        q(`update student_enrollments set package_id = null where student_id='${stu}';
+           delete from student_enrollments where lesson_type_id='99999999-9999-9999-9999-999999999999';
+           delete from scheduler_lesson_types where id='99999999-9999-9999-9999-999999999999';
+           delete from packages where id='${PKG}'`);
+      }
     } }
 ];
 

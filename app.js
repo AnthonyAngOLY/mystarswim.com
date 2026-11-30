@@ -3509,7 +3509,7 @@ function App({ currentUser, onLogout }){
         const parentLt = ltId ? options.lessonTypes.find(t => t.id === ltId) : null;
         const pkgBranch = (parentLt && parentLt.branch_id) || (currentBranchId && currentBranchId !== 'all' ? currentBranchId : null);
         const siblings = ltId ? options.packages.filter(p => p.lesson_type_id === ltId) : options.packages.filter(p => !p.lesson_type_id);
-        await insertRows('packages', { lesson_type_id: ltId, branch_id: pkgBranch, name: extra.name, pax: (extra.pax === '' || extra.pax == null) ? null : Number(extra.pax), amount: (extra.amount === '' || extra.amount == null) ? null : Number(extra.amount), billing_mode: extra.billingMode || 'monthly', billing_count: (extra.billingCount === '' || extra.billingCount == null) ? null : Number(extra.billingCount), is_group: !!extra.isGroup, fallback_per_pax: (extra.fallbackPerPax === '' || extra.fallbackPerPax == null) ? null : Number(extra.fallbackPerPax), grading_program_id: extra.gradingProgramId || null, sort_order: siblings.length + 1, is_active:true });
+        await insertRows('packages', { lesson_type_id: ltId, branch_id: pkgBranch, name: extra.name, pax: (extra.pax === '' || extra.pax == null) ? null : Number(extra.pax), amount: (extra.amount === '' || extra.amount == null) ? null : Number(extra.amount), billing_mode: extra.billingMode || 'monthly', billing_count: (extra.billingCount === '' || extra.billingCount == null) ? null : Number(extra.billingCount), is_group: !!extra.isGroup, fallback_per_pax: (extra.fallbackPerPax === '' || extra.fallbackPerPax == null) ? null : Number(extra.fallbackPerPax), grading_program_id: (extra.gradingProgramId === SYLLABUS_NONE ? null : (extra.gradingProgramId || null)), no_syllabus: (extra.gradingProgramId === SYLLABUS_NONE), sort_order: siblings.length + 1, is_active:true });
       }
       await loadOptions();
     } catch(err){ handleErr(err); alert(err.message || 'Failed to add option'); }
@@ -6283,7 +6283,8 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
   // where the question belongs. Blank means "whatever the lesson type
   // says", which is not a tidy-up: an enrolment can have no package at
   // all, and the lesson type is the only thing left holding the answer.
-  const [prog, setProg] = useState(row.grading_program_id || '');
+  const [prog, setProg] = useState(
+    row.no_syllabus ? SYLLABUS_NONE : (row.grading_program_id || ''));
   const [pax, setPax] = useState(row.pax == null ? '' : String(row.pax));
   const [amount, setAmount] = useState(row.amount == null ? '' : String(row.amount));
   const [mode, setMode] = useState(row.billing_mode === 'credit' ? 'credit' : 'monthly');
@@ -6303,18 +6304,24 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
         <option value="">Use the lesson type's</option>
         {(gradingPrograms||[]).filter(p=>p.is_active!==false).map(p=>
           <option key={p.id} value={p.id}>{p.name}{p.subtitle?` — ${p.subtitle}`:''}</option>)}
+        <option value={SYLLABUS_NONE}>No syllabus — this package grades nobody</option>
       </select>
       <div className="hint" style={{marginTop:4}}>
-        Which ladder a swimmer on this package is graded against. Left as
-        “use the lesson type's”, they stay on whatever the lesson type is
-        set to.
+        {prog === SYLLABUS_NONE
+          ? 'Nobody on this package is put on a ladder, even though the '
+            + 'lesson type has one. For a holiday intensive, a make-up block '
+            + 'or a one-off clinic. A swimmer who is also enrolled on a '
+            + 'graded package keeps that one.'
+          : 'Which ladder a swimmer on this package is graded against. Left '
+            + 'as “use the lesson type\u2019s”, they stay on whatever the '
+            + 'lesson type is set to.'}
       </div>
     </div>
     <label className="gb-check" style={{marginTop:10}}><input type="checkbox" checked={isGroup} onChange={e=>setIsGroup(e.target.checked)} /> Family unit (single payer for the required pax)</label>
     {isGroup ? <div className="field" style={{marginTop:8,maxWidth:280}}><label>Standard rate per pax if under-enrolled (RM)</label><input className="input" type="number" min="0" step="0.01" value={fallback} onChange={e=>setFallback(e.target.value)} placeholder="200" /></div> : null}
     <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:10}}>
       <button className="btn btn-ghost small" onClick={onCancel}>Cancel</button>
-      <button className="btn btn-primary small" onClick={()=>{ const v = name.trim(); if(!v) return; onSave({ name:v, pax:(pax === '' ? null : Number(pax)), amount:(amount === '' ? null : Number(amount)), billing_mode:mode, billing_count:(count === '' ? null : Number(count)), is_group:isGroup, fallback_per_pax:(fallback === '' ? null : Number(fallback)), grading_program_id:(prog || null) }); }}>Save</button>
+      <button className="btn btn-primary small" onClick={()=>{ const v = name.trim(); if(!v) return; onSave({ name:v, pax:(pax === '' ? null : Number(pax)), amount:(amount === '' ? null : Number(amount)), billing_mode:mode, billing_count:(count === '' ? null : Number(count)), is_group:isGroup, fallback_per_pax:(fallback === '' ? null : Number(fallback)), grading_program_id:(prog === SYLLABUS_NONE ? null : (prog || null)), no_syllabus:(prog === SYLLABUS_NONE) }); }}>Save</button>
     </div>
   </div>;
 }
@@ -7592,11 +7599,17 @@ function LessonTypePackages({ lessonType, packages, gradingPrograms, editPkgId, 
               <span className="pill" style={{background:r.is_active?'var(--primary-soft)':'#F0F0F5',color:r.is_active?'var(--primary-on-soft)':'#9C9CAD'}}>{r.is_active?'Active':'Hidden'}</span>
               <div style={{fontWeight:700}}>{r.name}</div>
               <span className="small subtle">{r.pax != null ? `${r.pax}${r.is_group ? ' pax req.' : ' pax'}` : '—'} · {r.amount != null ? `RM${r.amount}${r.is_group ? ' bundle' : ''}` : 'no amount'}{billingText(r.billing_mode, r.billing_count) ? ` · ${billingText(r.billing_mode, r.billing_count)}` : ''}{r.is_group ? ` · 👪 family${r.fallback_per_pax != null ? `, RM${r.fallback_per_pax}/pax fallback` : ''}` : ''}</span>
+              {/* Three answers read three ways. "grades nobody" and
+                  "there is no syllabus anywhere" look identical if both
+                  print "No syllabus", and only one of them is a thing
+                  somebody chose. */}
               <span className="small subtle" style={{fontWeight:700}}>
-                📘 {progName(r.grading_program_id)
-                     || (progName(lessonType.grading_program_id)
-                          ? `${progName(lessonType.grading_program_id)} (from the lesson type)`
-                          : 'No syllabus')}
+                {r.no_syllabus
+                  ? '🚫 Grades nobody'
+                  : `📘 ${progName(r.grading_program_id)
+                       || (progName(lessonType.grading_program_id)
+                            ? `${progName(lessonType.grading_program_id)} (from the lesson type)`
+                            : 'No syllabus set anywhere')}`}
               </span>
             </div>
             <div style={{display:'flex',gap:6}}>
@@ -7619,6 +7632,7 @@ function LessonTypePackages({ lessonType, packages, gradingPrograms, editPkgId, 
           <option value="">Use the lesson type's</option>
           {(gradingPrograms||[]).filter(p=>p.is_active!==false).map(p=>
             <option key={p.id} value={p.id}>{p.name}{p.subtitle?` — ${p.subtitle}`:''}</option>)}
+          <option value={SYLLABUS_NONE}>No syllabus — this package grades nobody</option>
         </select>
       </div>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-end',gap:12,marginTop:10,flexWrap:'wrap'}}>
@@ -9626,9 +9640,21 @@ function swimmerAccent(idx){ return SWIMMER_ACCENTS[idx % SWIMMER_ACCENTS.length
 // wanted because two copies drift, and this one drifting means the
 // Accounts row and the swimmer's own panel naming different syllabuses
 // for the same enrolment.
+// THREE answers, not two. A package naming none is INHERIT; a package
+// with no_syllabus set is a refusal, and the refusal beats the lesson
+// type. That is the whole reason it needs a flag of its own: there is
+// no value of grading_program_id that means "stop", because null
+// already means "ask upstairs".
 function enrolmentSyllabusId(lessonType, pkg){
+  if(pkg && pkg.no_syllabus) return null;
   return (pkg && pkg.grading_program_id) || (lessonType && lessonType.grading_program_id) || null;
 }
+
+// What the dropdown puts in its value when somebody picks the refusal.
+// A sentinel rather than a second control, because the three answers are
+// one question -- which ladder? -- and splitting it across a select and
+// a checkbox is how a package ends up naming a syllabus it also refuses.
+const SYLLABUS_NONE = '__none__';
 
 // ============================================================================
 // swimmerSyllabus — the browser's copy of student_syllabus_id().
@@ -10265,7 +10291,9 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
                               stage in the same ink. A syllabus with none
                               falls back to the app's blue rather than
                               drawing a colourless chip. */}
-                          <td className="col-syl">{rowProg
+                          <td className="col-syl">{(pkg && pkg.no_syllabus)
+                            ? <em className="subtle" title="This package is set to grade nobody">Not graded</em>
+                            : rowProg
                             ? <button type="button" className="syl-link"
                                 title={`${sylOpen ? 'Close' : 'Open'} the ${rowProg.name} syllabus for ${sw.name}`}
                                 onClick={()=>setSylForSwimmer(sylOpen?null:sw.id)}
