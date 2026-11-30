@@ -1744,6 +1744,20 @@ const FILES = [
            delete from packages where id='${PKG}'`);
       }
     } },
+  // The register builds its serial out of the family's account number,
+  // so the file that creates account numbers has to have run. It was
+  // never in this list, which meant the one column the serial depends on
+  // was being checked by reading.
+  { file: 'supabase_account_numbers.sql',
+    probe: () => {
+      const no = q(`select account_no from parent_accounts limit 1`);
+      if (!/^[A-Z]{2,4}-[0-9]{4}$/.test(no))
+        throw new Error('the family got no usable account number: ' + JSON.stringify(no));
+      // Back-filled, not just offered to new rows. Every certificate
+      // serial for a family that existed before this ran depends on it.
+      if (q(`select count(*) from parent_accounts where account_no is null`) !== '0')
+        throw new Error('an existing family was left without a number');
+    } },
   { file: 'supabase_certificates_to_issue.sql',
     probe: () => {
       const stu = q(`select id from students limit 1`);
@@ -1882,6 +1896,234 @@ const FILES = [
         q(`update _test_state set office = true;
            update students set is_active = true where id='${stu}';
            delete from student_milestones where student_id='${stu}' and milestone_id='${ms}'`);
+      }
+    } },
+  { file: 'supabase_certificate_register.sql',
+    probe: () => {
+      const stu = q(`select id from students limit 1`);
+      // A stage that really offers a certificate AND has artwork, so the
+      // whole path is exercised rather than the error branch.
+      const ms = q(`select m.id from grading_milestones m
+                     where m.certificate and m.certificate_layout is not null
+                       and exists (select 1 from grading_tasks t
+                                    where t.milestone_id = m.id and t.is_active)
+                     order by m.level_no limit 1`);
+      if (!ms) throw new Error('no stage has certificate artwork, so nothing here can '
+        + 'be printed — the seeding step did not take');
+      const tasks = q(`select string_agg(id::text, ',') from grading_tasks
+                        where milestone_id='${ms}' and is_active`).split(',');
+
+      const tickAll = () => tasks.forEach(t =>
+        q(`select mark_grading_task('${stu}','${t}',true)`));
+      const clear = () => {
+        q(`delete from certificates_issued where student_id='${stu}'`);
+        q(`delete from student_task_marks where student_id='${stu}'`);
+        q(`delete from student_milestones where student_id='${stu}'`);
+      };
+
+      try {
+        clear();
+
+        // ── 1. The artwork is attached, and to the right pages ───────
+        const arts = q(`select count(*) from grading_milestones
+                         where certificate_layout is not null`);
+        const awards = q(`select count(*) from grading_milestones
+                           where award_certificate_layout is not null`);
+        if (Number(arts) < 8)
+          throw new Error('only ' + arts + ' stage(s) have certificate artwork; the '
+            + 'passport has eight');
+        if (Number(awards) < 3)
+          throw new Error('only ' + awards + ' award(s) have artwork; there are three');
+        // Matched on the PRINTED label, not level_no. A and B moved to
+        // their own syllabus and the numbers shifted under them; the
+        // certificate still says 1.
+        const one = q(`select certificate_layout->>'img' from grading_milestones
+                        where label='1' and certificate_layout is not null limit 1`);
+        if (one !== '/certs/lts-1-starfish.png')
+          throw new Error('stage 1 does not point at the Starfish page: ' + one);
+        const a = q(`select certificate_layout->>'img' from grading_milestones
+                      where label='A' and certificate_layout is not null limit 1`);
+        if (a !== '/certs/ss-a-water-discovery.png')
+          throw new Error('stage A does not point at Water Discovery: ' + a);
+
+        // ── 2. A draft is refused before the level is finished ───────
+        let d = JSON.parse(q(`select certificate_draft('${stu}','${ms}')`));
+        if (d.ok !== false || !/has not finished/.test(d.error || ''))
+          throw new Error('it offers a certificate for a level nobody has finished: '
+            + JSON.stringify(d));
+
+        // ── 3. Finished: the draft fills itself in ───────────────────
+        tickAll();
+        d = JSON.parse(q(`select certificate_draft('${stu}','${ms}')`));
+        if (d.ok !== true) throw new Error('no draft on a finished level: ' + JSON.stringify(d));
+        if (!d.printed_name) throw new Error('the draft has no name to print');
+        // The examiner falls back to whoever ticked the LAST task, not
+        // to today's coach: the person who signs should be the person
+        // who saw it.
+        if (!d.examiner_name)
+          throw new Error('the draft does not offer the coach who saw the last task');
+        if (!d.issued_on)
+          throw new Error('the draft does not offer the date the level was finished');
+        if (!d.layout || !d.layout.img || !d.layout.name || !d.layout.serial)
+          throw new Error('the draft carries no printable layout: ' + JSON.stringify(d.layout));
+
+        // ── 4. Issuing it, and the shape of the serial ───────────────
+        let r = JSON.parse(q(`select issue_certificate('${stu}','${ms}','certificate',
+                                null, 'Coach Sally', null)`));
+        if (r.ok !== true) throw new Error('it would not issue: ' + JSON.stringify(r));
+        const ser = r.certificate.serial;
+        const acct = q(`select account_no from parent_accounts limit 1`).replace(/-/g, '');
+        if (!new RegExp('^[0-9]{4}-' + acct + '-[A-Z0-9]{2,6}[0-9]{4}$').test(ser))
+          throw new Error('the serial is not YYMM-ACCOUNT-CODEnnnn: ' + JSON.stringify(ser));
+        if (r.certificate.examiner_name !== 'Coach Sally')
+          throw new Error('the examiner typed in was not the one recorded');
+
+        // The old flag the coaches' pad and the parent app watch moves
+        // too, or the certificate sits on the register and on the
+        // "to issue" list at the same time.
+        if (q(`select certificate_claimed_at is not null from student_milestones
+                where student_id='${stu}' and milestone_id='${ms}'`) !== 't')
+          throw new Error('issuing it left the certificate on the to-issue list');
+
+        // ── 5. THE LOCK. The whole point of the feature ──────────────
+        const un = JSON.parse(q(`select mark_grading_task('${stu}','${tasks[0]}',false)`));
+        if (un.ok !== false || un.locked !== true)
+          throw new Error('a coach took a tick back off a level whose certificate is in '
+            + 'a family\'s hands: ' + JSON.stringify(un));
+        if (!un.error.includes(ser))
+          throw new Error('the refusal does not name the certificate, so nobody can act '
+            + 'on it: ' + JSON.stringify(un.error));
+        if (q(`select count(*) from student_task_marks
+                where student_id='${stu}' and task_id='${tasks[0]}' and removed_at is null`) !== '1')
+          throw new Error('it refused and removed the tick anyway');
+        // Adding a tick is still fine: a task added to the syllabus
+        // afterwards has to be tickable on a level already certified.
+        const addBack = JSON.parse(q(`select mark_grading_task('${stu}','${tasks[0]}',true)`));
+        if (addBack.ok !== true)
+          throw new Error('the lock also blocks putting a tick ON, which it must not: '
+            + JSON.stringify(addBack));
+
+        // ── 6. The ladder says so, with the keys LAST ────────────────
+        const prog = q(`select program_id from grading_milestones where id='${ms}'`);
+        const lad = JSON.parse(q(`select grading_ladder('${stu}','${prog}')`));
+        const row = lad.find(x => x.id === ms);
+        if (!row) throw new Error('the stage vanished from the ladder');
+        if (row.locked !== true || row.serial !== ser)
+          throw new Error('the ladder does not carry the lock: '
+            + JSON.stringify([row.locked, row.serial]));
+        // The contract is NOT about literal key order -- jsonb stores keys
+        // sorted by length then bytes, so "at the end" is a statement
+        // about the object a client sees, not about the text. What an
+        // older build actually depends on is that every key it already
+        // reads is still there and still means what it meant. So that is
+        // what is checked, name by name.
+        for (const k of ['id','level_no','label','name','formal_name','band',
+                         'description','icon','colour','certificate','award',
+                         'award_icon','award_claimed_at','award_claimed_by',
+                         'achieved_at','activated','certificate_claimed_at',
+                         'certificate_claimed_by','total','done','tasks'])
+          if (!(k in row))
+            throw new Error('re-creating the ladder dropped `' + k + '`, which an '
+              + 'installed phone reads by name: ' + Object.keys(row).join(','));
+        for (const k of ['locked','serial'])
+          if (!(k in row)) throw new Error('the ladder does not carry `' + k + '`');
+        if (!(row.tasks || []).every(t => 'video' in t && 'marked_by' in t))
+          throw new Error('a task lost a key the three apps read');
+
+        // ── 7. Issuing twice is refused, and says what to do ─────────
+        const again = JSON.parse(q(`select issue_certificate('${stu}','${ms}')`));
+        if (again.ok !== false || !again.error.includes(ser))
+          throw new Error('it issued a second certificate for the same level: '
+            + JSON.stringify(again));
+
+        // ── 8. A correction keeps the serial ─────────────────────────
+        // Same sheet of paper, reprinted. A new serial would mean two
+        // documents answering to one event.
+        const id = r.certificate.id;
+        const ed = JSON.parse(q(`select edit_certificate('${id}','Mira K','Coach Yong',null)`));
+        if (ed.ok !== true) throw new Error('it would not take a correction: ' + JSON.stringify(ed));
+        if (ed.certificate.serial !== ser)
+          throw new Error('correcting a typo minted a new serial: ' + ed.certificate.serial);
+        if (ed.certificate.printed_name !== 'Mira K' || ed.certificate.examiner_name !== 'Coach Yong')
+          throw new Error('the correction did not take');
+        if (!ed.certificate.edited_at)
+          throw new Error('nothing records that it was edited');
+
+        // ── 9. The register finds it, by serial however it is typed ──
+        const find = (qq) => q(`select count(*) from certificates_register('${qq}')`);
+        if (find(ser) !== '1') throw new Error('the register cannot find a serial typed in full');
+        if (find(ser.replace(/-/g, '')) !== '1')
+          throw new Error('a serial typed without the hyphens finds nothing, and that is '
+            + 'how it gets typed off a sheet of paper');
+        if (find(ser.toLowerCase()) !== '1') throw new Error('the search is case-sensitive');
+        if (find('Coach Yong') !== '1') throw new Error('it cannot be found by examiner');
+        if (find('Mira K') !== '1') throw new Error('it cannot be found by printed name');
+        if (find('nobodyatall') !== '0') throw new Error('the search matches everything');
+
+        // ── 10. Withdrawing it: the only way back ────────────────────
+        const noWhy = JSON.parse(q(`select void_certificate('${id}','')`));
+        if (noWhy.ok !== false || !/why/i.test(noWhy.error))
+          throw new Error('a certificate was withdrawn with no reason given: '
+            + JSON.stringify(noWhy));
+        const v = JSON.parse(q(`select void_certificate('${id}','printed in error')`));
+        if (v.ok !== true) throw new Error('it would not withdraw: ' + JSON.stringify(v));
+        // Void, do not delete.
+        if (q(`select count(*) from certificates_issued where id='${id}'`) !== '1')
+          throw new Error('withdrawing deleted the row instead of marking it');
+        if (q(`select void_reason from certificates_issued where id='${id}'`) !== 'printed in error')
+          throw new Error('the reason was not kept');
+        // The level unlocks, and the certificate goes back on the list.
+        const un2 = JSON.parse(q(`select mark_grading_task('${stu}','${tasks[0]}',false)`));
+        if (un2.ok !== true)
+          throw new Error('withdrawing the certificate did not unlock the level: '
+            + JSON.stringify(un2));
+        q(`select mark_grading_task('${stu}','${tasks[0]}',true)`);
+        if (q(`select certificate_claimed_at is null from student_milestones
+                where student_id='${stu}' and milestone_id='${ms}'`) !== 't')
+          throw new Error('a withdrawn certificate is still marked as handed over');
+        // Out of the register by default, findable when asked for.
+        if (q(`select count(*) from certificates_register('${ser}')`) !== '0')
+          throw new Error('a withdrawn certificate is still in the live register');
+        if (q(`select count(*) from certificates_register('${ser}', 200, true)`) !== '1')
+          throw new Error('a withdrawn certificate cannot be looked up at all');
+
+        // ── 11. Reissue gets a NEW serial, the old one stays spent ───
+        const r2 = JSON.parse(q(`select issue_certificate('${stu}','${ms}','certificate',
+                                   null,'Coach Sally',null)`));
+        if (r2.ok !== true)
+          throw new Error('it will not reissue after a withdrawal: ' + JSON.stringify(r2));
+        if (r2.certificate.serial === ser)
+          throw new Error('the reissue reused the withdrawn serial, so two sheets of '
+            + 'paper answer to one name: ' + ser);
+
+        // ── 12. Who may ask ──────────────────────────────────────────
+        for (const sig of ['certificates_register(text,integer,boolean)',
+                           'certificate_for_print(uuid)',
+                           'issue_certificate(uuid,uuid,text,text,text,date)',
+                           'void_certificate(uuid,text)']) {
+          if (q(`select has_function_privilege('anon','public.${sig}','execute')`) === 't')
+            throw new Error('anon can call ' + sig + ', and the anon key is printed in '
+              + 'every page we serve');
+          mayCall(sig);
+        }
+        // mark_grading_task is a signed-in coach's call and has only ever
+        // been granted to `authenticated` -- no Edge Function makes it.
+        // Checked as it actually is rather than widened to match a
+        // convenience here.
+        if (q(`select has_function_privilege('authenticated',
+                 'public.mark_grading_task(uuid,uuid,boolean,uuid)','execute')`) !== 't')
+          throw new Error('re-creating it lost the grant the coaches\' pad signs in with');
+        // The office gate is real, not decorative.
+        q(`update _test_state set office = false`);
+        const noOffice = q(`select count(*) from certificates_register(null)`);
+        const editNo = q(`select edit_certificate('${id}','X',null,null)->>'error'`);
+        q(`update _test_state set office = true`);
+        if (noOffice !== '0')
+          throw new Error('a caller who is not the office read the register');
+        if (editNo !== 'Not allowed.')
+          throw new Error('a caller who is not the office edited a certificate: ' + editNo);
+      } finally {
+        clear();
       }
     } }
 ];
