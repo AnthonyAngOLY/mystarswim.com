@@ -68,8 +68,27 @@ cnt as (
       -- the query is parsed before any guard could stop it.
       ('syl_mas', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
          else 'select count(*) as c from grading_programs where name ilike ''%BADGES%''' end),
-      ('syl_passport', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
-         else 'select count(*) as c from grading_programs where name = ''Swim Passport''' end),
+      -- NOT `where name = 'Swim Passport'`. That is what this said, and
+      -- it reported NOT IN on a database where the ladder was plainly
+      -- installed, because the office had renamed the programme.
+      --
+      -- supabase_swim_starters_split.sql finds the same ladder by a
+      -- milestone labelled '6', and says in a comment why: "the name is
+      -- the office's to change ... a file that finds it by name stops
+      -- working the day somebody does." This now asks the same question.
+      --
+      -- '6' is unambiguous: the Swim Passport labels its stages A, B and
+      -- 1 to 6, and the only other ladder here labels its stages with
+      -- creature names.
+      --
+      -- AND ERRING TOWARDS "IN" IS DELIBERATE. A false NOT IN tells
+      -- somebody to re-run supabase_swim_passport_syllabus.sql, which
+      -- looks the programme up BY NAME and creates a new one when it
+      -- does not find it -- a second eight-stage ladder, with new
+      -- milestone ids, while every tick a swimmer has stays on the old
+      -- ones. A false IN costs nothing by comparison.
+      ('syl_passport', case when to_regclass('public.grading_milestones') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_milestones where label = ''6''' end),
       ('syl_starters', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
          else 'select count(*) as c from grading_programs where name = ''Swim Starters''' end),
       -- The passport's own wording, as the 30 November book prints it.
