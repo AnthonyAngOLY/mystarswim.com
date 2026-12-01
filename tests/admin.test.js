@@ -1632,10 +1632,36 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     await page.waitForTimeout(400);
     await page.locator('#rs-host button').filter({ hasText: /Add session/ }).first().click();
     await page.waitForTimeout(400);
+    // ONE link, on Category, and NOT on Location.
+    //
+    // Location looks like the same kind of list and is not. A row in
+    // `locations` carries lat and lng NOT NULL with no default, a
+    // generated geography column and a radius with a sanity check: it
+    // is the geofence a punch is validated against, not a label. The
+    // generic dialog writes {name, is_active, sort_order}, so a Manage
+    // link there opens something that fails on Save -- which is worse
+    // than no link, because it looks like the feature is there.
+    // Locations have their own screen, with the fields they need.
+    const labelled = await page.evaluate(() => {
+      const out = {};
+      for (const l of document.querySelectorAll('#rs-host label')) {
+        const t = (l.textContent || '').replace(/Manage\s*$/, '').trim();
+        if (t) out[t] = !!l.querySelector('.manage-link');
+      }
+      return out;
+    });
+    if (labelled.Category !== true)
+      throw new Error('the Category field has no Manage link, so adding a category '
+        + 'still means asking for a migration: ' + JSON.stringify(labelled));
+    if (labelled.Location === true)
+      throw new Error('the Location field has a Manage link. ManagedListDialog '
+        + 'inserts {name, is_active, sort_order} and locations.lat / locations.lng '
+        + 'are NOT NULL with no default, so that dialog cannot save. Locations are '
+        + 'edited on their own screen: ' + JSON.stringify(labelled));
     const links = await page.locator('#rs-host .manage-link').allInnerTexts();
-    if (links.length < 2)
-      throw new Error('the Add session dialog offers ' + links.length + ' Manage link(s); '
-        + 'Category and Location are both lists the office owns');
+    if (links.length !== 1)
+      throw new Error('the Add session dialog offers ' + links.length + ' Manage '
+        + 'link(s); exactly one, on Category, is right: ' + JSON.stringify(links));
     // A HIDDEN category stays in the dropdown while it is the one
     // selected. Without that, opening an old session silently changes
     // what it was worked under the moment somebody presses Save.
@@ -1659,7 +1685,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
 
   await step('adding a category writes it to the table, not to the code', async () => {
     await page.evaluate(() => fetch('/__patches').then(r => r.json()));
-    await page.locator('#rs-host .manage-link').nth(1).click();
+    await page.locator('#rs-host .manage-link').first().click();
     await page.waitForTimeout(400);
     const dlg = page.locator('.mlist-modal');
     if (!await dlg.count()) throw new Error('no manage dialog opened');

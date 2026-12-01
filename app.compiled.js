@@ -33690,13 +33690,7 @@ function AttendanceRosterView({
     })
   }))), /*#__PURE__*/React.createElement("div", {
     className: "field"
-  }, /*#__PURE__*/React.createElement("label", {
-    className: "lbl-manage"
-  }, "Location", /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    className: "manage-link",
-    onClick: () => setManage('locations')
-  }, "Manage")), /*#__PURE__*/React.createElement("select", {
+  }, /*#__PURE__*/React.createElement("label", null, "Location"), /*#__PURE__*/React.createElement("select", {
     className: "input",
     value: modal.location_id,
     onChange: e => setModal({
@@ -33726,13 +33720,13 @@ function AttendanceRosterView({
   }, (categories || []).filter(c => c.is_active !== false || c.id === modal.category_id).map(c => /*#__PURE__*/React.createElement("option", {
     key: c.id,
     value: c.id
-  }, c.name)))), manage && /*#__PURE__*/React.createElement(ManagedListDialog, {
-    title: manage === 'categories' ? 'Manage categories' : 'Manage locations',
-    table: manage === 'categories' ? 'shift_categories' : 'locations',
-    rows: manage === 'categories' ? categories || [] : locations || [],
-    colour: manage === 'categories',
-    note: manage === 'categories' ? 'What a session is worked under — Regular, Part-time, and anything ' + 'else the centre needs. Hiding one takes it out of this dropdown ' + 'and leaves every session already stamped with it readable.' : 'Where a session is worked. Hiding one keeps every session that was ' + 'worked there.',
-    usedBy: manage === 'categories' ? countingWith(['shifts', 'shift_patterns'], 'category_id') : countingWith(['shifts', 'shift_patterns'], 'location_id'),
+  }, c.name)))), manage === 'categories' && /*#__PURE__*/React.createElement(ManagedListDialog, {
+    title: "Manage categories",
+    table: "shift_categories",
+    rows: categories || [],
+    colour: true,
+    note: 'What a session is worked under — Regular, Part-time, and anything ' + 'else the centre needs. Hiding one takes it out of this dropdown ' + 'and leaves every session already stamped with it readable.',
+    usedBy: countingWith(['shifts', 'shift_patterns'], 'category_id'),
     onClose: () => setManage(null),
     onReload: async () => {
       if (onRefresh) await onRefresh();

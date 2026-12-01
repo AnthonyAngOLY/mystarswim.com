@@ -19093,10 +19093,16 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
             <input className="input" type="time" value={modal.end_time}
               onChange={e=>setModal({...modal,end_time:e.target.value})} /></div>
         </div>
-        <div className="field">
-          <label className="lbl-manage">Location
-            <button type="button" className="manage-link"
-                    onClick={()=>setManage('locations')}>Manage</button></label>
+        {/* NO Manage link here, on purpose. A location is not a short
+            label list: lat and lng are NOT NULL with no default, the
+            radius has a sanity check, and the whole row is a geofence
+            that punches are validated against. A generic add-a-name
+            dialog would have failed on insert — and a link that opens
+            something which cannot save is worse than no link.
+
+            Locations have their own screen, with the fields a geofence
+            needs: Attendance → Locations. */}
+        <div className="field"><label>Location</label>
           <select className="input" value={modal.location_id} onChange={e=>setModal({...modal,location_id:e.target.value})}>
             <option value="">Choose…</option>
             {activeLocations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
@@ -19112,20 +19118,15 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
             {(categories||[]).filter(c=>c.is_active!==false || c.id===modal.category_id)
               .map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
           </select></div>
-        {manage && <ManagedListDialog
-          title={manage==='categories' ? 'Manage categories' : 'Manage locations'}
-          table={manage==='categories' ? 'shift_categories' : 'locations'}
-          rows={manage==='categories' ? (categories||[]) : (locations||[])}
-          colour={manage==='categories'}
-          note={manage==='categories'
-            ? 'What a session is worked under — Regular, Part-time, and anything '
+        {manage === 'categories' && <ManagedListDialog
+          title="Manage categories"
+          table="shift_categories"
+          rows={categories||[]}
+          colour
+          note={'What a session is worked under — Regular, Part-time, and anything '
               + 'else the centre needs. Hiding one takes it out of this dropdown '
-              + 'and leaves every session already stamped with it readable.'
-            : 'Where a session is worked. Hiding one keeps every session that was '
-              + 'worked there.'}
-          usedBy={manage==='categories'
-            ? countingWith(['shifts','shift_patterns'], 'category_id')
-            : countingWith(['shifts','shift_patterns'], 'location_id')}
+              + 'and leaves every session already stamped with it readable.'}
+          usedBy={countingWith(['shifts','shift_patterns'], 'category_id')}
           onClose={()=>setManage(null)}
           onReload={async ()=>{ if(onRefresh) await onRefresh(); }} />}
         {!modal.id && <div className="field"><label>Repeat weekly</label>
