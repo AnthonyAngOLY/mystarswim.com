@@ -5164,7 +5164,10 @@ function App({ currentUser, onLogout }){
           <button className={`sub-tab ${attendanceSection==='marks'?'active':''}`} onClick={()=>setAttendanceSection('marks')}>Class marks</button>
           <button className={`sub-tab ${attendanceSection==='report'?'active':''}`} onClick={()=>setAttendanceSection('report')}>Report</button>
           <button className={`sub-tab ${attendanceSection==='locations'?'active':''}`} onClick={()=>setAttendanceSection('locations')}>Locations</button>
-          <button className={`sub-tab ${attendanceSection==='staffapp'?'active':''}`} onClick={()=>setAttendanceSection('staffapp')}>Staff app</button>
+          {/* The Staff app card lives on CREW now. Handing somebody the app
+              is part of taking them on, not part of watching today's
+              register — and the person doing it is already on Crew,
+              approving their application and issuing their staff ID. */}
         </div></div>
         {attBlocked && <div className="card" style={{borderColor:'#FCD34D',background:'#FFFBEB'}}>
           <div style={{fontWeight:700,marginBottom:4}}>Attendance data is not available for this login.</div>
@@ -5220,7 +5223,6 @@ function App({ currentUser, onLogout }){
         {/* No attBlocked guard: this screen reads nothing. If a login cannot
             reach the attendance tables, handing out the app link is exactly
             what is still worth doing. */}
-        {attendanceSection==='staffapp' && <StaffAppView />}
         {!attBlocked && attendanceSection==='roster' && <AttendanceRosterView
           shifts={attShifts}
           locations={attLocations}
@@ -17450,10 +17452,70 @@ function CrewApplicationsPanel({ applications, decide }){
 // looks right and scans as nothing is worse than no QR at all. This one was
 // made once and read back with a scanner to prove it.
 const STAFF_APP_URL = 'https://attendance.mystarswim.com';
+// The explainer, written for the pool deck: checking in, the register,
+// the syllabus chip, progress notes, and what a mark costs the family.
+// Absolute, not a relative path, because this string is pasted into
+// WhatsApp and printed on a poster — both of which are read somewhere
+// that has no idea what site it came from.
+const COACH_GUIDE_URL = 'https://www.mystarswim.com/coach-guide.html';
 
-function StaffAppView(){
+// A crew phone the way staff_phone_e164() in the database writes it.
+// The one place the browser answers "can this person text themselves a
+// code", and it has to agree with the gate or the card promises
+// something the database refuses.
+function crewPhoneE164(raw){
+  const s = String(raw ?? '').trim();
+  if (s.startsWith('+')) return '+' + s.slice(1).replace(/\D/g, '');
+  const d = s.replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('60')) return '+' + d;
+  if (d.startsWith('0'))  return '+60' + d.slice(1);
+  return '+60' + d;
+}
+function canTextThemselvesACode(e){
+  return crewPhoneE164(e && e.phone).replace(/\D/g, '').length >= 9;
+}
+
+// What the office pastes into WhatsApp. A bare URL is a link somebody
+// has to be told what to do with; by the time it has been explained in
+// a follow-up message the first one has already been tapped, failed and
+// forgotten about. So the link travels with the three things that make
+// it work: how to sign in, where the explainer is, and what to do when
+// the password has gone.
+function staffAppWhatsApp(){
+  return [
+    '*Star Swim — staff attendance app*',
+    '',
+    'Check in and out, see your roster, mark your classes and apply for leave.',
+    '',
+    'Open this on your phone:',
+    STAFF_APP_URL,
+    '',
+    'Sign in with the staff ID and password the office gave you. Then add it to '
+      + 'your home screen so it opens like any other app — on Android tap the ⋮ '
+      + 'menu and Add to Home screen; on iPhone tap Share and Add to Home Screen.',
+    '',
+    'How it all works, with pictures:',
+    COACH_GUIDE_URL,
+    '',
+    'Forgotten your password? Tap *Forgotten your password?* on the sign-in '
+      + 'screen and we will text a code to your mobile. You then choose a new '
+      + 'password yourself — nobody has to read one out to you.'
+  ].join('\n');
+}
+
+function StaffAppView({ employees }){
   const [copied,setCopied] = useState('');
   const note = (what) => { setCopied(what); setTimeout(()=>setCopied(''), 2200); };
+
+  // Who has a login but no mobile on their record. They cannot text
+  // themselves a code, so a forgotten password is still an errand for
+  // the office — and that is worth knowing HERE, where somebody is
+  // handing the app out, rather than at 7am when they ring.
+  const strandedIfTheyForget = (employees||[]).filter(e =>
+    e.auth_user_id && !e.archived_at
+    && String(e.status||'Active').toLowerCase() !== 'inactive'
+    && !canTextThemselvesACode(e));
 
   async function copy(text, what){
     try {
@@ -17505,11 +17567,13 @@ function StaffAppView(){
 
       <div style={{flex:'1 1 280px',minWidth:260}}>
         <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:14}}>
-          <button className="btn btn-primary" onClick={()=>copy(STAFF_APP_URL,'link')}>🔗 Copy link</button>
+          <button className="btn btn-primary" onClick={()=>copy(staffAppWhatsApp(),'msg')}>💬 Copy WhatsApp message</button>
+          <button className="btn" onClick={()=>copy(STAFF_APP_URL,'link')}>🔗 Copy link only</button>
           <a className="btn" href="./attendance-qr.png" download="star-swim-attendance-qr.png"
              style={{textDecoration:'none'}}>⬇ Download code</a>
           <button className="btn" onClick={print}>🖨 Print poster</button>
         </div>
+        {copied==='msg'    && <div className="small" style={{color:'#059669',fontWeight:700,marginBottom:12}}>Message copied — paste the whole thing into WhatsApp.</div>}
         {copied==='link'   && <div className="small" style={{color:'#059669',fontWeight:700,marginBottom:12}}>Link copied — paste it into WhatsApp.</div>}
         {copied==='select' && <div className="small" style={{color:'#B45309',fontWeight:700,marginBottom:12}}>This browser would not let the app copy for you. The link is selected — copy it by hand.</div>}
 
@@ -17521,12 +17585,42 @@ function StaffAppView(){
             <li>Sign in with the staff ID and password you gave them.</li>
             <li><b>On Android:</b> tap the ⋮ menu, then <b>Add to Home screen</b>. It then opens like any other app.</li>
             <li><b>On iPhone:</b> tap Share, then <b>Add to Home Screen</b>.</li>
+            <li><b>Read the guide before the first class:</b>{' '}
+              <a href={COACH_GUIDE_URL} target="_blank" rel="noopener">{COACH_GUIDE_URL.replace('https://','')}</a>{' '}
+              — checking in, the class register, ticking off a syllabus stage, writing a
+              note home, and what a mark costs a family. It draws the actual buttons, so
+              they recognise them at the poolside.</li>
+            <li><b>If they forget the password:</b> <b>Forgotten your password?</b> on the
+              sign-in screen texts a code to the mobile on their crew record, and they
+              choose a new password themselves. Nobody reads a password down the phone.</li>
           </ol>
           <div className="small subtle" style={{marginTop:8}}>
             Installing is optional — it works in the browser either way. It
             just saves them hunting for the link every shift.
           </div>
         </div>
+
+        {/* The gap between "we gave them the app" and "they can get back
+            into it on their own". Named rather than counted: at 7am the
+            useful thing is whose record to open. */}
+        {strandedIfTheyForget.length > 0 &&
+          <div style={{marginTop:12,padding:'11px 13px',background:'#FFFBEB',
+               border:'1px solid #FDE68A',borderRadius:10}}>
+            <div className="small" style={{fontWeight:800,marginBottom:4}}>
+              {strandedIfTheyForget.length === 1
+                ? 'One person cannot reset their own password'
+                : `${strandedIfTheyForget.length} people cannot reset their own password`}
+            </div>
+            <div className="small" style={{marginBottom:6}}>
+              There is no mobile number on their crew record, so the code has
+              nowhere to go and a forgotten password is still a phone call to
+              the office. Add a mobile on their record and it fixes itself.
+            </div>
+            <div className="small subtle">
+              {strandedIfTheyForget.slice(0,12).map(e=>e.full_name||'(no name)').join('  ·  ')}
+              {strandedIfTheyForget.length > 12 ? `  ·  and ${strandedIfTheyForget.length-12} more` : ''}
+            </div>
+          </div>}
       </div>
     </div>
   </div>
@@ -17545,7 +17639,15 @@ function StaffAppView(){
       <b>1.</b> Scan the code with your phone camera, or type the address above.<br />
       <b>2.</b> Sign in with the staff ID and password you were given.<br />
       <b>3.</b> <b>Android:</b> tap ⋮ then <b>Add to Home screen</b>.<br />
-      <span style={{paddingLeft:'7mm'}}><b>iPhone:</b> tap Share then <b>Add to Home Screen</b>.</span>
+      <span style={{paddingLeft:'7mm'}}><b>iPhone:</b> tap Share then <b>Add to Home Screen</b>.</span><br />
+      <b>4.</b> Forgotten your password? Tap <b>Forgotten your password?</b> on the
+      sign-in screen — we text a code to your mobile.
+    </div>
+    {/* On the poster, because a wall is where somebody looks when they
+        are stuck and the person who sent the WhatsApp has gone home. */}
+    <div className="pq-guide">
+      How it all works, with pictures:<br />
+      <span className="pq-guide-url">{COACH_GUIDE_URL}</span>
     </div>
   </div>
   </>;
@@ -19514,8 +19616,13 @@ function CrewLoginModal({ employee, mode, provisionLogin, resetLogin, unlinkLogi
             autoFocus={mode==='reset'} onChange={ev=>setPassword(ev.target.value)} />
           <div className="small subtle" style={{marginTop:4}}>
             Shown as plain text so you can read it out. We start everybody on
-            <b> star1234</b>. They get one change of their own on the phone;
-            after that it is a reset from here.
+            <b> star1234</b>, and they change it on the phone.
+            <div style={{marginTop:5}}>
+              After that they do not need you: <b>Forgotten your password?</b> on
+              the sign-in screen texts them a code and they pick a new one
+              themselves. Resetting from here is the fallback for somebody with
+              no mobile on their record.
+            </div>
           </div></div>}
 
         {err && <div className="small" style={{color:'#DC2626',fontWeight:600,marginTop:6}}>{err}</div>}
@@ -20211,10 +20318,13 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
       </div>}
       {canManageLogins && !showingArchive && <div className="small subtle" style={{marginTop:8,background:'#F8FAFC',border:'1px solid #E2E8F0',borderRadius:8,padding:'7px 10px'}}>
         🔑 New attendance logins start on <b>star1234</b> — the password we hand out, and the
-        one to type into <b>+ Create login</b>. It is theirs to change once on the phone;
-        after that it is <b>Reset password</b> from this screen. A website login is a separate
-        thing with a separate password and does not open the attendance app, except for
-        Sysadmin and Centre Owner.
+        one to type into <b>+ Create login</b>. It is theirs to change once on the phone.
+        After that a forgotten password is <b>theirs</b> to sort out: <b>Forgotten your
+        password?</b> on the sign-in screen texts a code to the mobile on their crew
+        record. <b>Reset password</b> here is the fallback for anyone with no mobile on
+        file — the card at the bottom of this page names them. A website login is a
+        separate thing with a separate password and does not open the attendance app,
+        except for Sysadmin and Centre Owner.
       </div>}
       {showingArchive && <div className="small subtle" style={{marginTop:8,background:'#F8FAFC',border:'1px solid #E2E8F0',borderRadius:8,padding:'7px 10px'}}>
         Archived crew keep every record — attendance history, dates worked, banking details — but are out of the crew roster and cannot be picked for a session. Restore puts them back as <b>Inactive</b>.
@@ -20326,6 +20436,11 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
     {/* The link is a tool you reach for on purpose, so it sits below the
         roster rather than in front of it every visit. */}
     {onboardReady && canManageLogins && <OnboardLinkPanel getOnboardLink={getOnboardLink} />}
+
+    {/* Giving somebody the app is the last step of taking them on, so it
+        sits under the onboarding link rather than on the Attendance
+        screen, which is for watching today. */}
+    <StaffAppView employees={employees} />
     {onboardReady && canManageLogins && pendingApplications === 0 && (applications||[]).length > 0 &&
       <CrewApplicationsPanel applications={applications} decide={decideApplication} />}
 

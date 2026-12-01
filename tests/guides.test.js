@@ -328,6 +328,46 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
        'the sign-in illustration did not land on the setup page');
   });
 
+  // ── A forgotten password stopped being an errand ──────────────────────
+  // It used to be: ring the office, somebody with the Centre Owner seat
+  // opens Users & Logins, types a new password and READS IT DOWN THE
+  // PHONE. Office hours only, and the coach who is locked out is at the
+  // poolside at 7am with a class in the water. Both manuals have to
+  // carry the new answer, or the old one keeps being given.
+  await step('the coach manual says how to get back in without the office', () => {
+    const g = read('coach-guide.html');
+    // The LABEL ON THE LINK, read out of the app rather than remembered.
+    // A manual that says "tap Reset password" for a link that says
+    // "Forgotten your password?" is a manual that sends somebody hunting.
+    const label = (read('attendance/index.html')
+      .match(/id="forgotLink"[^>]*>([^<]+)</) || [])[1];
+    ok(label, 'the sign-in screen has no forgotten-password link at all');
+    ok(g.includes(label),
+       'the coach manual never shows the "' + label + '" link the app has');
+    ok(/staff ID/i.test(g), 'it does not say what to type');
+    ok(/code/i.test(g) && /text/i.test(g),
+       'it does not say a code arrives by text');
+    // THE CODE IS NOT A WAY IN. If the manual leaves that out, a coach
+    // reasonably concludes their phone is a key to the register, which
+    // is exactly what it is not.
+    ok(/not a way in|only gets you as far as/i.test(g),
+       'the manual does not say the code only gets you as far as choosing a '
+       + 'password, so it reads as a second way to sign in');
+    // And what to do when nothing arrives, which is the state somebody
+    // is actually in when they go looking for this page.
+    ok(/no mobile|no number/i.test(g),
+       'it never says that a missing mobile number is why no code came');
+    ok(/012 253 9655/.test(g), 'it does not give the office number as the way out');
+  });
+
+  await step('the staff guide gives the office the answer to give', () => {
+    const g = read('staff-guide.html');
+    ok(/Forgotten your password\?/.test(g),
+       'the staff guide does not name the link to point a coach at');
+    ok(/no mobile number/i.test(g) && /Crew/.test(g),
+       'it does not say where to add the missing number that caused the call');
+  });
+
   // ── Rendered ─────────────────────────────────────────────────────────
   const browser = await B.launch({ args: ['--headless', '--no-sandbox'] });
 

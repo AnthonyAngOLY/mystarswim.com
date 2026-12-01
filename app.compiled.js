@@ -7617,10 +7617,7 @@ function App({
   }, "Report"), /*#__PURE__*/React.createElement("button", {
     className: `sub-tab ${attendanceSection === 'locations' ? 'active' : ''}`,
     onClick: () => setAttendanceSection('locations')
-  }, "Locations"), /*#__PURE__*/React.createElement("button", {
-    className: `sub-tab ${attendanceSection === 'staffapp' ? 'active' : ''}`,
-    onClick: () => setAttendanceSection('staffapp')
-  }, "Staff app"))), attBlocked && /*#__PURE__*/React.createElement("div", {
+  }, "Locations"))), attBlocked && /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       borderColor: '#FCD34D',
@@ -7680,7 +7677,7 @@ function App({
     settings: attSettings,
     saveLocation: attSaveLocation,
     retireLocation: attRetireLocation
-  }), attendanceSection === 'staffapp' && /*#__PURE__*/React.createElement(StaffAppView, null), !attBlocked && attendanceSection === 'roster' && /*#__PURE__*/React.createElement(AttendanceRosterView, {
+  }), !attBlocked && attendanceSection === 'roster' && /*#__PURE__*/React.createElement(AttendanceRosterView, {
     shifts: attShifts,
     locations: attLocations,
     categories: attCategories,
@@ -30749,12 +30746,53 @@ function CrewApplicationsPanel({
 // looks right and scans as nothing is worse than no QR at all. This one was
 // made once and read back with a scanner to prove it.
 const STAFF_APP_URL = 'https://attendance.mystarswim.com';
-function StaffAppView() {
+// The explainer, written for the pool deck: checking in, the register,
+// the syllabus chip, progress notes, and what a mark costs the family.
+// Absolute, not a relative path, because this string is pasted into
+// WhatsApp and printed on a poster — both of which are read somewhere
+// that has no idea what site it came from.
+const COACH_GUIDE_URL = 'https://www.mystarswim.com/coach-guide.html';
+
+// A crew phone the way staff_phone_e164() in the database writes it.
+// The one place the browser answers "can this person text themselves a
+// code", and it has to agree with the gate or the card promises
+// something the database refuses.
+function crewPhoneE164(raw) {
+  const s = String(raw ?? '').trim();
+  if (s.startsWith('+')) return '+' + s.slice(1).replace(/\D/g, '');
+  const d = s.replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('60')) return '+' + d;
+  if (d.startsWith('0')) return '+60' + d.slice(1);
+  return '+60' + d;
+}
+function canTextThemselvesACode(e) {
+  return crewPhoneE164(e && e.phone).replace(/\D/g, '').length >= 9;
+}
+
+// What the office pastes into WhatsApp. A bare URL is a link somebody
+// has to be told what to do with; by the time it has been explained in
+// a follow-up message the first one has already been tapped, failed and
+// forgotten about. So the link travels with the three things that make
+// it work: how to sign in, where the explainer is, and what to do when
+// the password has gone.
+function staffAppWhatsApp() {
+  return ['*Star Swim — staff attendance app*', '', 'Check in and out, see your roster, mark your classes and apply for leave.', '', 'Open this on your phone:', STAFF_APP_URL, '', 'Sign in with the staff ID and password the office gave you. Then add it to ' + 'your home screen so it opens like any other app — on Android tap the ⋮ ' + 'menu and Add to Home screen; on iPhone tap Share and Add to Home Screen.', '', 'How it all works, with pictures:', COACH_GUIDE_URL, '', 'Forgotten your password? Tap *Forgotten your password?* on the sign-in ' + 'screen and we will text a code to your mobile. You then choose a new ' + 'password yourself — nobody has to read one out to you.'].join('\n');
+}
+function StaffAppView({
+  employees
+}) {
   const [copied, setCopied] = useState('');
   const note = what => {
     setCopied(what);
     setTimeout(() => setCopied(''), 2200);
   };
+
+  // Who has a login but no mobile on their record. They cannot text
+  // themselves a code, so a forgotten password is still an errand for
+  // the office — and that is worth knowing HERE, where somebody is
+  // handing the app out, rather than at 7am when they ring.
+  const strandedIfTheyForget = (employees || []).filter(e => e.auth_user_id && !e.archived_at && String(e.status || 'Active').toLowerCase() !== 'inactive' && !canTextThemselvesACode(e));
   async function copy(text, what) {
     try {
       await navigator.clipboard.writeText(text);
@@ -30855,8 +30893,11 @@ function StaffAppView() {
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-primary",
+    onClick: () => copy(staffAppWhatsApp(), 'msg')
+  }, "💬 Copy WhatsApp message"), /*#__PURE__*/React.createElement("button", {
+    className: "btn",
     onClick: () => copy(STAFF_APP_URL, 'link')
-  }, "🔗 Copy link"), /*#__PURE__*/React.createElement("a", {
+  }, "🔗 Copy link only"), /*#__PURE__*/React.createElement("a", {
     className: "btn",
     href: "./attendance-qr.png",
     download: "star-swim-attendance-qr.png",
@@ -30866,7 +30907,14 @@ function StaffAppView() {
   }, "⬇ Download code"), /*#__PURE__*/React.createElement("button", {
     className: "btn",
     onClick: print
-  }, "🖨 Print poster")), copied === 'link' && /*#__PURE__*/React.createElement("div", {
+  }, "🖨 Print poster")), copied === 'msg' && /*#__PURE__*/React.createElement("div", {
+    className: "small",
+    style: {
+      color: '#059669',
+      fontWeight: 700,
+      marginBottom: 12
+    }
+  }, "Message copied — paste the whole thing into WhatsApp."), copied === 'link' && /*#__PURE__*/React.createElement("div", {
     className: "small",
     style: {
       color: '#059669',
@@ -30900,12 +30948,37 @@ function StaffAppView() {
       paddingLeft: 18,
       lineHeight: 1.7
     }
-  }, /*#__PURE__*/React.createElement("li", null, "Open the link, or scan the code with the phone camera."), /*#__PURE__*/React.createElement("li", null, "Sign in with the staff ID and password you gave them."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "On Android:"), " tap the ⋮ menu, then ", /*#__PURE__*/React.createElement("b", null, "Add to Home screen"), ". It then opens like any other app."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "On iPhone:"), " tap Share, then ", /*#__PURE__*/React.createElement("b", null, "Add to Home Screen"), ".")), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("li", null, "Open the link, or scan the code with the phone camera."), /*#__PURE__*/React.createElement("li", null, "Sign in with the staff ID and password you gave them."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "On Android:"), " tap the ⋮ menu, then ", /*#__PURE__*/React.createElement("b", null, "Add to Home screen"), ". It then opens like any other app."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "On iPhone:"), " tap Share, then ", /*#__PURE__*/React.createElement("b", null, "Add to Home Screen"), "."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "Read the guide before the first class:"), ' ', /*#__PURE__*/React.createElement("a", {
+    href: COACH_GUIDE_URL,
+    target: "_blank",
+    rel: "noopener"
+  }, COACH_GUIDE_URL.replace('https://', '')), ' ', "— checking in, the class register, ticking off a syllabus stage, writing a note home, and what a mark costs a family. It draws the actual buttons, so they recognise them at the poolside."), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "If they forget the password:"), " ", /*#__PURE__*/React.createElement("b", null, "Forgotten your password?"), " on the sign-in screen texts a code to the mobile on their crew record, and they choose a new password themselves. Nobody reads a password down the phone.")), /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
       marginTop: 8
     }
-  }, "Installing is optional — it works in the browser either way. It just saves them hunting for the link every shift."))))), /*#__PURE__*/React.createElement("div", {
+  }, "Installing is optional — it works in the browser either way. It just saves them hunting for the link every shift.")), strandedIfTheyForget.length > 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 12,
+      padding: '11px 13px',
+      background: '#FFFBEB',
+      border: '1px solid #FDE68A',
+      borderRadius: 10
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "small",
+    style: {
+      fontWeight: 800,
+      marginBottom: 4
+    }
+  }, strandedIfTheyForget.length === 1 ? 'One person cannot reset their own password' : `${strandedIfTheyForget.length} people cannot reset their own password`), /*#__PURE__*/React.createElement("div", {
+    className: "small",
+    style: {
+      marginBottom: 6
+    }
+  }, "There is no mobile number on their crew record, so the code has nowhere to go and a forgotten password is still a phone call to the office. Add a mobile on their record and it fixes itself."), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle"
+  }, strandedIfTheyForget.slice(0, 12).map(e => e.full_name || '(no name)').join('  ·  '), strandedIfTheyForget.length > 12 ? `  ·  and ${strandedIfTheyForget.length - 12} more` : ''))))), /*#__PURE__*/React.createElement("div", {
     className: "print-qr",
     "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("div", {
@@ -30923,7 +30996,11 @@ function StaffAppView() {
     style: {
       paddingLeft: '7mm'
     }
-  }, /*#__PURE__*/React.createElement("b", null, "iPhone:"), " tap Share then ", /*#__PURE__*/React.createElement("b", null, "Add to Home Screen"), "."))));
+  }, /*#__PURE__*/React.createElement("b", null, "iPhone:"), " tap Share then ", /*#__PURE__*/React.createElement("b", null, "Add to Home Screen"), "."), /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("b", null, "4."), " Forgotten your password? Tap ", /*#__PURE__*/React.createElement("b", null, "Forgotten your password?"), " on the sign-in screen — we text a code to your mobile."), /*#__PURE__*/React.createElement("div", {
+    className: "pq-guide"
+  }, "How it all works, with pictures:", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("span", {
+    className: "pq-guide-url"
+  }, COACH_GUIDE_URL))));
 }
 
 // ── Attendance: Live board ───────────────────────────────────────────────
@@ -34394,7 +34471,11 @@ function CrewLoginModal({
     style: {
       marginTop: 4
     }
-  }, "Shown as plain text so you can read it out. We start everybody on", /*#__PURE__*/React.createElement("b", null, " star1234"), ". They get one change of their own on the phone; after that it is a reset from here.")), err && /*#__PURE__*/React.createElement("div", {
+  }, "Shown as plain text so you can read it out. We start everybody on", /*#__PURE__*/React.createElement("b", null, " star1234"), ", and they change it on the phone.", /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 5
+    }
+  }, "After that they do not need you: ", /*#__PURE__*/React.createElement("b", null, "Forgotten your password?"), " on the sign-in screen texts them a code and they pick a new one themselves. Resetting from here is the fallback for somebody with no mobile on their record."))), err && /*#__PURE__*/React.createElement("div", {
     className: "small",
     style: {
       color: '#DC2626',
@@ -35779,7 +35860,7 @@ function AdminCrewView({
       borderRadius: 8,
       padding: '7px 10px'
     }
-  }, "🔑 New attendance logins start on ", /*#__PURE__*/React.createElement("b", null, "star1234"), " — the password we hand out, and the one to type into ", /*#__PURE__*/React.createElement("b", null, "+ Create login"), ". It is theirs to change once on the phone; after that it is ", /*#__PURE__*/React.createElement("b", null, "Reset password"), " from this screen. A website login is a separate thing with a separate password and does not open the attendance app, except for Sysadmin and Centre Owner."), showingArchive && /*#__PURE__*/React.createElement("div", {
+  }, "🔑 New attendance logins start on ", /*#__PURE__*/React.createElement("b", null, "star1234"), " — the password we hand out, and the one to type into ", /*#__PURE__*/React.createElement("b", null, "+ Create login"), ". It is theirs to change once on the phone. After that a forgotten password is ", /*#__PURE__*/React.createElement("b", null, "theirs"), " to sort out: ", /*#__PURE__*/React.createElement("b", null, "Forgotten your password?"), " on the sign-in screen texts a code to the mobile on their crew record. ", /*#__PURE__*/React.createElement("b", null, "Reset password"), " here is the fallback for anyone with no mobile on file — the card at the bottom of this page names them. A website login is a separate thing with a separate password and does not open the attendance app, except for Sysadmin and Centre Owner."), showingArchive && /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
       marginTop: 8,
@@ -36036,6 +36117,8 @@ function AdminCrewView({
     }, "×"))));
   }))))), onboardReady && canManageLogins && /*#__PURE__*/React.createElement(OnboardLinkPanel, {
     getOnboardLink: getOnboardLink
+  }), /*#__PURE__*/React.createElement(StaffAppView, {
+    employees: employees
   }), onboardReady && canManageLogins && pendingApplications === 0 && (applications || []).length > 0 && /*#__PURE__*/React.createElement(CrewApplicationsPanel, {
     applications: applications,
     decide: decideApplication

@@ -717,6 +717,155 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         + 'px — too small to hit with a wet thumb');
   });
 
+  // ── Forgotten password ────────────────────────────────────────────────
+  // LAST IN THE FILE ON PURPOSE: it signs out, and everything above it
+  // runs signed in. It also has to run against the LOGIN screen, which is
+  // the one place in this app a locked-out coach can reach.
+  //
+  // The errand it replaces: ring the office, somebody with the Centre
+  // Owner seat types a new password and READS IT DOWN THE PHONE, in
+  // office hours, while a class is in the water.
+  const reset = (qs) => page.request.get(BASE + '/__reset' + (qs || '')).then(r => r.json());
+
+  await step('the sign-in screen offers a way out of a forgotten password', async () => {
+    // Through the app's own Sign out, not by clearing storage: the mock's
+    // config.js re-plants a session on every load, so a reload would put
+    // one straight back and this would be testing nothing.
+    await page.evaluate(() => { document.getElementById('signOutBtn').click(); });
+    await page.waitForTimeout(600);
+    if (!(await page.locator('#loginScreen').isVisible()))
+      throw new Error('Sign out did not land on the login screen');
+    // Both links are INSIDE the screen, under the button, where somebody
+    // who has just been told their password is wrong is already looking.
+    if (!(await page.locator('#forgotLink').isVisible()))
+      throw new Error('there is no forgotten-password link on the sign-in screen');
+    const guide = await page.locator('#guideLink').getAttribute('href');
+    if (!/^https:\/\/.+coach-guide/.test(String(guide)))
+      throw new Error('the sign-in screen does not link the guide: ' + guide);
+  });
+
+  await step('it carries over the staff ID already typed', async () => {
+    // Somebody who has just failed a sign-in has their ID in front of
+    // them and should not have to find it again.
+    await page.fill('#staffId', 'SS-012');
+    await page.click('#forgotLink');
+    await page.waitForTimeout(300);
+    if (!(await page.locator('#resetScreen').isVisible()))
+      throw new Error('the forgotten-password screen did not open');
+    if (await page.locator('#loginScreen').isVisible())
+      throw new Error('the sign-in screen is still showing behind it');
+    if ((await page.inputValue('#resetId')) !== 'SS-012')
+      throw new Error('the staff ID was not carried over: '
+        + (await page.inputValue('#resetId')));
+  });
+
+  await step('a refusal is shown in the database\'s own words', async () => {
+    // THE REFUSALS ARE THE HALF SOMEBODY LOCKED OUT ACTUALLY MEETS, and
+    // the sentence comes from the gate -- "we have no mobile on your
+    // record" is a different errand from "wait a minute", and the app
+    // must not flatten them into "that did not work".
+    await reset('?clear=1&refuse=request&status=200&error='
+      + encodeURIComponent('We have no mobile number on your record, so we cannot '
+                           + 'send you a code. Ring the office on 012 253 9655.'));
+    await page.click('#resetAskBtn');
+    await page.waitForTimeout(500);
+    const err = await page.locator('#resetAskError').innerText();
+    if (!/no mobile number/i.test(err))
+      throw new Error('the gate\'s reason was replaced with something generic: ' + err);
+    // And it stays on step one, because there is no code to type.
+    if (await page.locator('#resetDoForm').isVisible())
+      throw new Error('a refused request still moved on to the code screen');
+  });
+
+  await step('a code is asked for, and the screen says which phone to look at', async () => {
+    await reset('?clear=1&cooldown=2');
+    await page.click('#resetAskBtn');
+    await page.waitForTimeout(500);
+    const sent = await reset();
+    if (!sent.length || sent[0].action !== 'request')
+      throw new Error('nothing was asked for: ' + JSON.stringify(sent));
+    if (sent[0].staff_id !== 'SS-012')
+      throw new Error('the wrong staff ID was sent: ' + JSON.stringify(sent[0]));
+    const note = await page.locator('#resetSentNote').innerText();
+    if (!/477/.test(note))
+      throw new Error('it does not say which phone the code went to: ' + note);
+    // THE MASK, NOT THE NUMBER. Anyone can type a colleague's staff ID,
+    // so a screen that prints the whole number is a staff directory with
+    // no sign-in on it.
+    if (/\d{6,}/.test(note))
+      throw new Error('the screen printed enough of the number to be the number: ' + note);
+  });
+
+  await step('the resend button is held for as long as the database will refuse it', async () => {
+    const label = await page.locator('#resetAgain').innerText();
+    if (!/\(\d+s\)/.test(label))
+      throw new Error('Send another code is not counting down, so it offers '
+        + 'something the gate will refuse: ' + label);
+    if (!(await page.locator('#resetAgain').isDisabled()))
+      throw new Error('it is offered straight away');
+    await page.waitForTimeout(2600);
+    if (await page.locator('#resetAgain').isDisabled())
+      throw new Error('it never came back, so a code that did not arrive strands them');
+  });
+
+  await step('a mistyped second password never costs a code', async () => {
+    // Codes are capped per number per day. Spending one on a typo the
+    // browser can see is spending a real person's way back in.
+    await reset('?clear=1');
+    await page.fill('#resetCode', '123456');
+    await page.fill('#resetPw', 'swimswim1');
+    await page.fill('#resetPw2', 'swimswim2');
+    await page.click('#resetDoBtn');
+    await page.waitForTimeout(400);
+    if (!/do not match/i.test(await page.locator('#resetDoError').innerText()))
+      throw new Error('it did not catch two different passwords');
+    if ((await reset()).length)
+      throw new Error('a typo the browser could see was sent to the server anyway');
+    await page.fill('#resetPw2', 'short');
+    await page.fill('#resetPw', 'short');
+    await page.click('#resetDoBtn');
+    await page.waitForTimeout(400);
+    if (!/8 characters/i.test(await page.locator('#resetDoError').innerText()))
+      throw new Error('it did not catch a password under the floor');
+    if ((await reset()).length)
+      throw new Error('a password under the floor was sent to the server anyway');
+  });
+
+  await step('a wrong code is said to be wrong, and nothing is signed in', async () => {
+    await page.fill('#resetCode', '000000');
+    await page.fill('#resetPw', 'swimswim1');
+    await page.fill('#resetPw2', 'swimswim1');
+    await page.click('#resetDoBtn');
+    await page.waitForTimeout(600);
+    if (!/not right|expired/i.test(await page.locator('#resetDoError').innerText()))
+      throw new Error('a wrong code was not reported');
+    if (!(await page.locator('#resetScreen').isVisible()))
+      throw new Error('a wrong code left the reset screen');
+  });
+
+  await step('the right code sets the password and signs them straight in', async () => {
+    // STRAIGHT IN, not back to the sign-in form. Somebody at a poolside
+    // with a class in the water has typed enough. The app re-uses the
+    // password they just chose, through the ordinary front door -- the
+    // code itself is never a session.
+    await reset('?clear=1');
+    await page.fill('#resetCode', '123456');
+    await page.fill('#resetPw', 'swimswim1');
+    await page.fill('#resetPw2', 'swimswim1');
+    await page.click('#resetDoBtn');
+    await page.waitForTimeout(1200);
+    const sent = await reset();
+    const confirm = sent.find(x => x.action === 'confirm');
+    if (!confirm) throw new Error('nothing was confirmed: ' + JSON.stringify(sent));
+    if (confirm.new_password !== 'swimswim1' || confirm.staff_id !== 'SS-012')
+      throw new Error('the wrong thing was confirmed: ' + JSON.stringify(confirm));
+    if (await page.locator('#resetScreen').isVisible())
+      throw new Error('it stayed on the reset screen after succeeding');
+    if (await page.locator('#loginScreen').isVisible())
+      throw new Error('it sent them back to the sign-in form after they had already '
+        + 'typed a password');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

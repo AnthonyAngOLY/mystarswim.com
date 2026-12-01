@@ -2847,6 +2847,114 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
 
+  // ── Handing somebody the app is part of taking them on ────────────────
+  // The Staff app card was a tab on ATTENDANCE, which is the screen for
+  // watching today's register. Nobody sets up a new coach from there:
+  // they are on Crew, approving the application and issuing the staff
+  // ID, and the card was two clicks away under a heading about something
+  // else.
+  await step('the Staff app card is on Crew, not buried under Attendance', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    if (/attendanceSection==='staffapp'/.test(src))
+      throw new Error('the Attendance tab bar still has a Staff app tab');
+    const crew = src.slice(src.indexOf('function AdminCrewView('));
+    if (!/<StaffAppView/.test(crew.slice(0, 40000)))
+      throw new Error('AdminCrewView does not render StaffAppView, so moving it off '
+        + 'Attendance left it nowhere at all');
+  });
+
+  // THE WHATSAPP MESSAGE IS THE WHOLE HAND-OFF, not a bare link.
+  // A URL on its own is a link somebody has to be told what to do with,
+  // and by the time that has been explained in a follow-up message the
+  // first one has been tapped, failed and forgotten.
+  await step('the WhatsApp message carries the app, the guide and the way back in', async () => {
+    const r = await page.evaluate(() => ({
+      msg: staffAppWhatsApp(),
+      app: STAFF_APP_URL,
+      guide: COACH_GUIDE_URL
+    }));
+    if (!r.msg.includes(r.app))
+      throw new Error('the message does not contain the app link: ' + r.msg);
+    if (!r.msg.includes(r.guide))
+      throw new Error('the message does not contain the guide link, so a new coach '
+        + 'gets the app and no explainer: ' + r.msg);
+    if (!/^https:\/\//.test(r.guide))
+      throw new Error('the guide link is relative; it is pasted into WhatsApp and '
+        + 'printed on a poster, neither of which knows what site it came from: '
+        + r.guide);
+    if (!/Forgotten your password/i.test(r.msg))
+      throw new Error('the message never tells them what to do when the password '
+        + 'has gone, which is the message they will go looking for weeks later');
+    if (!/Add to Home/i.test(r.msg))
+      throw new Error('the message drops the install step');
+  });
+
+  await step('the printed poster carries the guide too', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const fn = src.slice(src.indexOf('function StaffAppView('));
+    const poster = fn.slice(fn.indexOf('className="print-qr"'), fn.indexOf('</>;'));
+    if (!/COACH_GUIDE_URL/.test(poster))
+      throw new Error('the wall poster does not name the guide. The wall is where '
+        + 'somebody looks when they are stuck and whoever sent the WhatsApp has '
+        + 'gone home.');
+    if (!/Forgotten your password/i.test(poster))
+      throw new Error('the poster does not say how to get back in');
+    // And the style it uses has to exist, or it prints as unstyled text
+    // in the middle of a poster nobody proof-reads before pinning up.
+    const css = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
+    if (!/\.pq-guide\b/.test(css))
+      throw new Error('.pq-guide is on the poster and nowhere in app.html');
+  });
+
+  // The card names who will still ring. That list is the difference
+  // between "we have self-service resets" and "we have them for the
+  // people who happen to have a number on file".
+  await step('the card names anybody who still cannot reset their own password', async () => {
+    const r = await page.evaluate(() => {
+      const rows = [
+        { id:'a', full_name:'Has Mobile',  auth_user_id:'u1', phone:'012-524 3477', status:'Active' },
+        { id:'b', full_name:'No Mobile',   auth_user_id:'u2', phone:'',             status:'Active' },
+        { id:'c', full_name:'Short Number',auth_user_id:'u3', phone:'123',          status:'Active' },
+        // No login: nothing to reset, so not stranded.
+        { id:'d', full_name:'No Login',    auth_user_id:null, phone:'',             status:'Active' },
+        // Left the centre: not stranded either.
+        { id:'e', full_name:'Gone',        auth_user_id:'u5', phone:'', status:'Active',
+          archived_at:'2026-01-01' },
+        { id:'f', full_name:'Inactive',    auth_user_id:'u6', phone:'', status:'Inactive' }
+      ];
+      let host = document.getElementById('sa-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'sa-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(
+        React.createElement(StaffAppView, { employees: rows }));
+      return { e164: ['012-524 3477','0125243477','+60125243477','60125243477']
+                       .map(crewPhoneE164) };
+    });
+    // One number, four ways of writing it. The browser's answer has to
+    // match staff_phone_e164() in the database, or this card promises a
+    // reset the gate then refuses.
+    if (new Set(r.e164).size !== 1 || r.e164[0] !== '+60125243477')
+      throw new Error('the browser normalises a crew mobile differently from the '
+        + 'database: ' + JSON.stringify(r.e164));
+    await page.waitForTimeout(500);
+    const txt = await page.locator('#sa-host').innerText();
+    if (!/2 people cannot reset their own password/i.test(txt))
+      throw new Error('the card does not count the stranded correctly: '
+        + txt.slice(0, 400));
+    for (const want of ['No Mobile', 'Short Number'])
+      if (!txt.includes(want))
+        throw new Error('it does not name ' + want + ', and at 7am the useful thing '
+          + 'is whose record to open');
+    for (const nope of ['Has Mobile', 'No Login', 'Gone', 'Inactive'])
+      if (txt.includes(nope))
+        throw new Error(nope + ' is listed as stranded and is not');
+    await page.evaluate(() => {
+      const h = document.getElementById('sa-host'); if (h) h.remove();
+    });
+  });
+
+
   // ── The invoice names who each line is for ────────────────────────────
   // An account with three children on three lesson types printed three
   // lines reading "CENTRO ASC · Normal" and named nobody. The column was

@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 31;
+  var BUILD = 32;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -247,6 +247,7 @@
     clearSession();
     session = null; profile = null;
     hide($('appScreen')); hide($('consentScreen')); hide($('passwordScreen'));
+    hide($('resetScreen'));
     show($('loginScreen'));
     $('password').value = '';
     prefillLogin();
@@ -2959,6 +2960,140 @@
         box.innerHTML = '<div class="note err">' + esc(e.message) + '</div>';
       });
   }
+
+  // ── Forgotten password ─────────────────────────────────────────────────
+  // A code to the mobile on the crew record, and then THEY choose the
+  // password. It is deliberately not a way in: the code gets as far as
+  // the choosing, and the sign-in that follows is the ordinary one, with
+  // the password they have just typed. A code that signed you straight
+  // in would make every crew phone a permanent key to the register, and
+  // a phone is lost, lent and resold far more often than a password is
+  // guessed.
+  //
+  // Everything that decides who may be sent a message — the caps, the
+  // record being active, the login existing, the mobile being there —
+  // lives in the database behind the staff-reset function. Nothing here
+  // is a check; it is a form.
+  var resetCooldown = 0, resetTimer = null;
+
+  function resetCall(bodyObj) {
+    return fetch(cfg.supabaseUrl + '/functions/v1/staff-reset', {
+      method: 'POST',
+      headers: { 'apikey': cfg.supabaseAnonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(bodyObj)
+    }).catch(asOffline).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok || d.error) throw new Error(d.error || 'That did not work. Try again.');
+        return d;
+      });
+    });
+  }
+
+  function showReset(on) {
+    hide($('resetAskError')); hide($('resetDoError'));
+    if (on) {
+      // Carry over whatever they already typed on the sign-in screen —
+      // somebody who has just failed a sign-in has their staff ID in
+      // front of them and should not have to find it again.
+      $('resetId').value = $('staffId').value.trim() || $('resetId').value;
+      $('resetAskForm').classList.remove('hidden');
+      $('resetDoForm').classList.add('hidden');
+      hide($('loginScreen')); show($('resetScreen'));
+      try { $('resetId').focus(); } catch (e) {}
+    } else {
+      if (resetTimer) { clearInterval(resetTimer); resetTimer = null; }
+      $('resetCode').value = $('resetPw').value = $('resetPw2').value = '';
+      hide($('resetScreen')); show($('loginScreen'));
+    }
+  }
+
+  // The resend button is held for exactly as long as the DATABASE will
+  // refuse another code. The number travels back with the permission
+  // rather than being written here as well: two copies of one setting is
+  // how the office changes a limit in one of them.
+  function holdResend(sec) {
+    var btn = $('resetAgain');
+    resetCooldown = sec || 0;
+    if (resetTimer) clearInterval(resetTimer);
+    function tick() {
+      if (resetCooldown <= 0) {
+        clearInterval(resetTimer); resetTimer = null;
+        btn.disabled = false; btn.textContent = 'Send another code';
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Send another code (' + resetCooldown + 's)';
+      resetCooldown--;
+    }
+    tick();
+    resetTimer = setInterval(tick, 1000);
+  }
+
+  function sendResetCode(btn, errEl, label) {
+    var id = $('resetId').value.trim();
+    hide(errEl); btn.disabled = true; btn.textContent = 'Sending…';
+    return resetCall({ action: 'request', staff_id: id })
+      .then(function (d) {
+        $('resetUser').value = id;
+        $('resetSentNote').textContent =
+          'We sent a code to ' + (d.masked || 'your mobile')
+          + '. It is good for a few minutes.';
+        $('resetAskForm').classList.add('hidden');
+        $('resetDoForm').classList.remove('hidden');
+        holdResend(d.cooldown_sec || 60);
+        try { $('resetCode').focus(); } catch (e) {}
+      })
+      .catch(function (ex) { errEl.textContent = ex.message; show(errEl); })
+      .then(function () { btn.disabled = false; btn.textContent = label; });
+  }
+
+  $('forgotLink').addEventListener('click', function (e) {
+    e.preventDefault(); showReset(true);
+  });
+  $('resetBack').addEventListener('click', function () { showReset(false); });
+  $('resetBack2').addEventListener('click', function () { showReset(false); });
+
+  $('resetAskForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    sendResetCode($('resetAskBtn'), $('resetAskError'), 'Text me a code');
+  });
+
+  $('resetAgain').addEventListener('click', function () {
+    sendResetCode($('resetAgain'), $('resetDoError'), 'Send another code');
+  });
+
+  $('resetDoForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var btn = $('resetDoBtn'), err = $('resetDoError');
+    var id = $('resetUser').value || $('resetId').value.trim();
+    var code = $('resetCode').value.trim();
+    var a = $('resetPw').value, b = $('resetPw2').value;
+    hide(err);
+    // The two cheap checks are made here as well as in the function, so
+    // that a mistyped second password does not spend one of the handful
+    // of codes a number is allowed in a day.
+    if (a !== b) { err.textContent = 'The two new passwords do not match.'; show(err); return; }
+    if (a.length < 8) { err.textContent = 'Use at least 8 characters.'; show(err); return; }
+    btn.disabled = true; btn.textContent = 'Setting…';
+    resetCall({ action: 'confirm', staff_id: id, code: code, new_password: a })
+      // Straight in with the password they have just chosen. Signing in
+      // here rather than sending them back to the form is the whole
+      // point: somebody standing at a poolside with a class in the water
+      // has typed enough.
+      .then(function () { return doLogin(id, a, true); })
+      .then(function () { rememberStaffId(id, true); offerCredentialSave(id, a); })
+      .then(loadProfile)
+      .then(function () {
+        if (resetTimer) { clearInterval(resetTimer); resetTimer = null; }
+        $('resetCode').value = $('resetPw').value = $('resetPw2').value = '';
+        hide($('resetScreen'));
+      })
+      .catch(function (ex) {
+        err.textContent = ex.message; show(err);
+        clearSession(); session = null;
+      })
+      .then(function () { btn.disabled = false; btn.textContent = 'Set it and sign in'; });
+  });
 
   // ── Wiring ─────────────────────────────────────────────────────────────
   $('loginForm').addEventListener('submit', function (e) {

@@ -2368,6 +2368,203 @@ const FILES = [
            delete from packages where id in ('${PK1}','${PK2}');
            delete from scheduler_lesson_types where id='${LT2}'`);
       }
+    } },
+
+  // ── A coach who forgets their password gets themselves back in ────────
+  // The gate decides who may be sent an SMS code, at whose expense, and
+  // in what words. None of that is visible by reading: the caps are time
+  // arithmetic, the refusals are full sentences, and the function is
+  // SECURITY DEFINER behind a revoke-from-public that has taken the
+  // privilege off service_role before, on this exact pattern.
+  { file: 'supabase_staff_password_reset.sql',
+    probe: () => {
+      const CREW = 'eeeeeeee-0000-0000-0000-00000000000a';
+      const CRW2 = 'eeeeeeee-0000-0000-0000-00000000000b';
+      const set = (col, val) => q(`update staff_otp_settings set ${col} = ${val}`);
+      const call = (sid) => JSON.parse(q(`select staff_reset_check('${sid}')`));
+      const clear = () => q(`delete from staff_otp_sends`);
+      const before = {
+        cool: q(`select cooldown_sec from staff_otp_settings`),
+        hour: q(`select max_per_hour from staff_otp_settings`),
+        day:  q(`select max_per_day from staff_otp_settings`),
+        bad:  q(`select max_bad_codes from staff_otp_settings`),
+      };
+      try {
+        q(`insert into admin_employees (id, full_name, staff_id, phone, status,
+                                        auth_user_id, archived_at)
+           values ('${CREW}', 'Coach Reset', 'SS-900', '012-524 3477', 'Active',
+                   '11111111-1111-1111-1111-111111111111', null)`);
+
+        // ── 1. THE THREE SHAPES OF ONE NUMBER ────────────────────────
+        // The crew row is typed by whoever onboarded them and is not
+        // normalised on the way in, so 012-524 3477 and +60125243477
+        // have to be one number -- otherwise the caps count two.
+        for (const [raw, want] of [['012-524 3477', '+60125243477'],
+                                   ['0125243477',   '+60125243477'],
+                                   ['+60125243477', '+60125243477'],
+                                   ['60125243477',  '+60125243477'],
+                                   ['125243477',    '+60125243477']])
+          if (q(`select staff_phone_e164('${raw}')`) !== want)
+            throw new Error(`${raw} normalises to `
+              + q(`select staff_phone_e164('${raw}')`) + ', not ' + want);
+
+        // ── 2. The ordinary case, and what it is allowed to say ──────
+        clear();
+        const ok = call('SS-900');
+        if (ok.ok !== true) throw new Error('an active coach with a login and a '
+          + 'mobile was refused: ' + JSON.stringify(ok));
+        if (ok.phone !== '+60125243477')
+          throw new Error('the gate resolved the wrong number: ' + ok.phone);
+        // THE MASK IS NOT THE NUMBER. Anyone can type a colleague's staff
+        // ID, so what comes back to the browser must not be a directory.
+        if (/\d{6}/.test(String(ok.masked)))
+          throw new Error('the mask shows enough of the number to be the number: '
+            + ok.masked);
+        if (!String(ok.masked).endsWith('477'))
+          throw new Error('the mask does not say which phone to look at: ' + ok.masked);
+        if (!ok.log_id) throw new Error('nothing was logged, so the caps count nothing');
+        if (q(`select outcome from staff_otp_sends where id='${ok.log_id}'`) !== 'allowed')
+          throw new Error('the allowed row was not written before the send, so two '
+            + 'requests at once could both pass the cap');
+
+        // ── 3. Each refusal names its own reason ─────────────────────
+        // Deliberately NOT the parent side's one-sentence-for-everything.
+        // A staff ID cannot be walked the way a phone number can, and the
+        // person reading this is at a poolside deciding whether to ring
+        // the office or try their other number.
+        clear();
+        const unknown = call('SS-NOPE');
+        if (unknown.ok !== false) throw new Error('an unknown staff ID was allowed');
+        if (!/do not have the staff ID/i.test(unknown.error))
+          throw new Error('an unknown staff ID is not told so: ' + unknown.error);
+
+        q(`insert into admin_employees (id, full_name, staff_id, phone, status, auth_user_id)
+           values ('${CRW2}', 'Coach Nologin', 'SS-901', '012-253 9655', 'Active', null)`);
+        clear();
+        const nologin = call('SS-901');
+        if (nologin.ok !== false || !/no login/i.test(nologin.error))
+          throw new Error('a crew member with no login is not told there is no '
+            + 'password to reset: ' + JSON.stringify(nologin));
+
+        q(`update admin_employees set auth_user_id='22222222-2222-2222-2222-222222222222',
+                  phone='' where id='${CRW2}'`);
+        clear();
+        const nophone = call('SS-901');
+        if (nophone.ok !== false || !/no mobile number/i.test(nophone.error))
+          throw new Error('a crew member with no mobile is not told why no code '
+            + 'arrives: ' + JSON.stringify(nophone));
+        if (q(`select outcome from staff_otp_sends order by at desc limit 1`) !== 'no_phone')
+          throw new Error('a refusal was not logged, and a run of refusals is what '
+            + 'somebody poking at the endpoint looks like');
+
+        q(`update admin_employees set archived_at = now() where id='${CREW}'`);
+        clear();
+        if (call('SS-900').ok !== false)
+          throw new Error('an archived crew member can still reset their password');
+        q(`update admin_employees set archived_at = null, status='Inactive' where id='${CREW}'`);
+        if (call('SS-900').ok !== false)
+          throw new Error('an inactive crew member can still reset their password');
+        q(`update admin_employees set status='Active' where id='${CREW}'`);
+
+        // ── 4. THE CAPS, counted on the NUMBER ───────────────────────
+        // The phone is what costs money and what a real person is
+        // bothered by. Counting per staff ID would let one number be
+        // sprayed from several IDs.
+        clear(); set('cooldown_sec', 60);
+        if (call('SS-900').ok !== true) throw new Error('the first code was refused');
+        const cooled = call('SS-900');
+        if (cooled.ok !== false || !cooled.wait_sec)
+          throw new Error('a second code straight away was allowed: '
+            + JSON.stringify(cooled));
+        if (!/more second/.test(cooled.error))
+          throw new Error('the cooldown does not say how long to wait: ' + cooled.error);
+
+        // A REFUSAL MUST NOT SPEND THE ALLOWANCE. Only outcome='allowed'
+        // counts, or a locked-out coach burns their hourly cap on
+        // messages nobody paid for and nobody received.
+        if (q(`select count(*) from staff_otp_sends where outcome='allowed'`) !== '1')
+          throw new Error('a refusal was counted as a send');
+
+        clear(); set('cooldown_sec', 0); set('max_per_hour', 2);
+        if (call('SS-900').ok !== true || call('SS-900').ok !== true)
+          throw new Error('the hourly cap bit before it was reached');
+        const capped = call('SS-900');
+        if (capped.ok !== false || !/lot of codes/i.test(capped.error))
+          throw new Error('the hourly cap did not bite: ' + JSON.stringify(capped));
+
+        clear(); set('max_per_hour', 99); set('max_per_day', 2);
+        call('SS-900'); call('SS-900');
+        if (call('SS-900').ok !== false)
+          throw new Error('the daily cap did not bite');
+
+        // ── 5. WRONG CODES ARE COUNTED TOO ───────────────────────────
+        // The cooldown slows asking for codes; it does nothing about
+        // typing them. Without this the only thing between a six-digit
+        // secret and a script is the code's own expiry.
+        clear(); set('max_per_day', 99); set('max_bad_codes', 3);
+        q(`select staff_reset_attempt('SS-900', false, 'bad')`);
+        q(`select staff_reset_attempt('SS-900', false, 'bad')`);
+        if (call('SS-900').ok !== true)
+          throw new Error('two wrong codes already stopped a real reset');
+        clear();
+        for (let i = 0; i < 3; i++) q(`select staff_reset_attempt('SS-900', false, 'bad')`);
+        const brute = call('SS-900');
+        if (brute.ok !== false || !/wrong codes/i.test(brute.error))
+          throw new Error('wrong codes are not counted, so the code can be guessed: '
+            + JSON.stringify(brute));
+        // And a RIGHT one is not held against them.
+        clear();
+        for (let i = 0; i < 5; i++) q(`select staff_reset_attempt('SS-900', true, null)`);
+        if (call('SS-900').ok !== true)
+          throw new Error('successful resets count towards the brute-force cap');
+
+        // ── 6. The send log is filled in afterwards ──────────────────
+        clear();
+        const lg = call('SS-900');
+        q(`select staff_reset_sent('${lg.log_id}'::uuid, false, 'sms', 'Twilio said no')`);
+        if (q(`select sent_ok::text from staff_otp_sends where id='${lg.log_id}'`) !== 'false')
+          throw new Error('staff_reset_sent did not record the failure, so the log '
+            + 'says a message was allowed and never whether it went');
+
+        // ── 7. WHO MAY CALL IT ───────────────────────────────────────
+        // revoke-from-public takes EXECUTE off service_role as well, and
+        // SECURITY DEFINER does not cover it: it decides whose privileges
+        // the body runs WITH, not who may call it. This pattern took the
+        // parent sign-in down once.
+        mayCall('staff_reset_check(text)');
+        mayCall('staff_reset_sent(uuid,boolean,text,text)');
+        mayCall('staff_reset_attempt(text,boolean,text)');
+        for (const sig of ['staff_reset_check(text)',
+                           'staff_reset_attempt(text,boolean,text)'])
+          if (q(`select has_function_privilege('anon', 'public.${sig}', 'execute')`) === 't')
+            throw new Error('anon can call ' + sig + ', so the page we serve can '
+              + 'spray codes at any staff ID');
+
+        // ── 8. Row security on both new tables ───────────────────────
+        for (const t of ['staff_otp_settings', 'staff_otp_sends']) {
+          if (q(`select relrowsecurity from pg_class c join pg_namespace n
+                   on n.oid=c.relnamespace
+                  where n.nspname='public' and c.relname='${t}'`) !== 't')
+            throw new Error(t + ' has no row security, and it holds staff mobile '
+              + 'numbers and sign-in history');
+          if (q(`select count(*) from pg_policies
+                  where schemaname='public' and tablename='${t}'`) === '0')
+            throw new Error(t + ' is locked with no policy');
+        }
+
+        // ── 9. It survives a second run ──────────────────────────────
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+                       + path.join(WORK, 'supabase_staff_password_reset.sql'));
+        if (r.status !== 0)
+          throw new Error('the file does not survive a second run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      } finally {
+        q(`delete from staff_otp_sends;
+           update staff_otp_settings set cooldown_sec=${before.cool},
+                  max_per_hour=${before.hour}, max_per_day=${before.day},
+                  max_bad_codes=${before.bad};
+           delete from admin_employees where id in ('${CREW}', '${CRW2}')`);
+      }
     } }
 ];
 

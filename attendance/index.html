@@ -532,6 +532,12 @@
   th,td{text-align:left; padding:9px 6px; border-bottom:1px solid var(--border)}
   th{color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em}
   td.num{text-align:right; font-variant-numeric:tabular-nums}
+  /* The two links under Sign in. Small, but not so small that somebody
+     reading an error message above them misses the way out of it. */
+  .signin-aside{margin:14px 0 0; text-align:center; font-size:13.5px; line-height:1.9}
+  .signin-aside a{color:var(--brand,#0EA5E9); font-weight:700; text-decoration:none}
+  .signin-aside a:hover{text-decoration:underline}
+  .signin-dot{color:var(--muted); margin:0 7px}
 </style>
 </head>
 <body>
@@ -564,6 +570,63 @@
       <div id="loginError" class="note err hidden"></div>
       <button class="btn" id="loginBtn" type="submit">Sign in</button>
     </form>
+    <!-- Inside the screen, under the button, where somebody who has just
+         been told their password is wrong is already looking. A link in a
+         menu behind a sign-in they cannot complete is a link nobody finds. -->
+    <p class="signin-aside">
+      <a href="#" id="forgotLink">Forgotten your password?</a>
+      <span class="signin-dot">·</span>
+      <a href="https://www.mystarswim.com/coach-guide.html" target="_blank"
+         rel="noopener" id="guideLink">How the app works</a>
+    </p>
+  </main>
+</section>
+
+<!-- ── Forgotten password: a code to the mobile on your crew record ───── -->
+<!-- TWO STEPS IN ONE SECTION, because they are one errand and a worker
+     who is already locked out should not be moved between screens while
+     holding a six-digit number in their head. -->
+<section id="resetScreen" class="hidden">
+  <main>
+    <h1>Forgotten password</h1>
+
+    <!-- Step 1 -->
+    <form id="resetAskForm" method="post" autocomplete="on">
+      <p class="sub">We will text a code to the mobile number on your crew
+         record. It is not a way to sign in — it lets you choose a new
+         password, and you sign in with that.</p>
+      <label for="resetId">Staff ID</label>
+      <input id="resetId" name="username" type="text" inputmode="text" autocapitalize="none"
+             autocorrect="off" spellcheck="false"
+             autocomplete="username" placeholder="SS-012" required />
+      <div id="resetAskError" class="note err hidden"></div>
+      <button class="btn" id="resetAskBtn" type="submit">Text me a code</button>
+      <button class="btn ghost" id="resetBack" type="button" style="margin-top:10px">Back to sign in</button>
+    </form>
+
+    <!-- Step 2 -->
+    <form id="resetDoForm" class="hidden" method="post" autocomplete="on">
+      <input id="resetUser" name="username" type="text" autocomplete="username" hidden />
+      <p class="sub" id="resetSentNote"></p>
+      <label for="resetCode">The 6-digit code</label>
+      <!-- one-time-code: iOS and Android offer the code straight from the
+           message, which is the difference between this and retyping it
+           with wet hands. -->
+      <input id="resetCode" name="one-time-code" type="text" inputmode="numeric"
+             autocomplete="one-time-code" maxlength="8" placeholder="123456" required />
+      <label for="resetPw">New password</label>
+      <input id="resetPw" name="new-password" type="password" autocomplete="new-password" required />
+      <label for="resetPw2">New password again</label>
+      <input id="resetPw2" name="new-password-confirm" type="password" autocomplete="new-password" required />
+      <div class="note info" style="font-size:13px">
+        At least 8 characters. Write it down somewhere safe — nobody can look
+        it up for you, but you can always do this again.
+      </div>
+      <div id="resetDoError" class="note err hidden"></div>
+      <button class="btn" id="resetDoBtn" type="submit">Set it and sign in</button>
+      <button class="btn ghost" id="resetAgain" type="button" style="margin-top:10px">Send another code</button>
+      <button class="btn ghost" id="resetBack2" type="button" style="margin-top:10px">Back to sign in</button>
+    </form>
   </main>
 </section>
 
@@ -589,7 +652,8 @@
 <section id="passwordScreen" class="hidden">
   <main>
     <h1>Set your own password</h1>
-    <p class="sub">You can do this once. After that, ask your admin for a new one.</p>
+    <p class="sub">You can do this once. After that, use <b>Forgotten
+       password</b> on the sign-in screen and we will text you a code.</p>
     <!-- Left open to the password manager on purpose: a worker who lets the
          browser save the password their admin issued must have it updated
          here, or autofill keeps handing back the one that no longer works.
@@ -604,7 +668,8 @@
       <input id="newPw2" name="new-password-confirm" type="password" autocomplete="new-password" required />
       <div id="pwHint" class="note info" style="font-size:13px">
         At least 8 characters. Write it down somewhere safe — nobody can look
-        it up for you.
+        it up for you, but you can always text yourself a code from the
+        sign-in screen.
       </div>
       <div id="pwError" class="note err hidden"></div>
       <button class="btn" id="pwBtn" type="submit">Save password</button>

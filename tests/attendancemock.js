@@ -302,6 +302,13 @@ function filterShifts(params) {
   return rows;
 }
 
+// Every body the app posted to staff-reset, and a way to make the next
+// call of one action refuse. Module-level so a test can set it up,
+// drive the screen and then read back what was actually sent.
+const RESET = [];
+const RESET_REFUSE = {};
+let RESET_COOLDOWN = 2;
+
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://127.0.0.1');
   const p = u.pathname;
@@ -328,6 +335,46 @@ http.createServer((req, res) => {
   }
   if (p === '/__dates') return send(res, 200, JSON.stringify(
     { today: TODAY, thisMon: THIS_MON, nextMon: NEXT_MON, afterMon: AFTER_MON }));
+
+  // ── The staff-reset Edge Function ──────────────────────────────────────
+  // Stands in for the whole chain: the gate in the database, Supabase's
+  // own code, and Twilio. The one thing a test can usefully hold it to is
+  // that the app sends the right request and does the right thing with
+  // each answer -- including the refusals, which are the half somebody
+  // locked out actually meets.
+  if (p === '/functions/v1/staff-reset') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    return req.on('end', () => {
+      let d = {};
+      try { d = JSON.parse(body || '{}'); } catch (_e) { d = {}; }
+      RESET.push(d);
+      const refusal = RESET_REFUSE[d.action];
+      if (refusal) {
+        RESET_REFUSE[d.action] = null;
+        return send(res, refusal.status || 400, JSON.stringify({ error: refusal.error }));
+      }
+      if (d.action === 'request')
+        return send(res, 200, JSON.stringify(
+          { ok: true, masked: '•••• 477', cooldown_sec: RESET_COOLDOWN }));
+      if (d.action === 'confirm') {
+        if (String(d.code) !== '123456')
+          return send(res, 401, JSON.stringify(
+            { error: 'That code is not right, or it has expired. Ask for a new one.' }));
+        return send(res, 200, JSON.stringify({ ok: true }));
+      }
+      return send(res, 400, JSON.stringify({ error: 'Unknown action.' }));
+    });
+  }
+  if (p === '/__reset') {
+    if (u.searchParams.get('clear')) RESET.length = 0;
+    const refuse = u.searchParams.get('refuse');
+    if (refuse) RESET_REFUSE[refuse] = {
+      status: Number(u.searchParams.get('status') || 400),
+      error: u.searchParams.get('error') || 'No.' };
+    if (u.searchParams.get('cooldown')) RESET_COOLDOWN = Number(u.searchParams.get('cooldown'));
+    return send(res, 200, JSON.stringify(RESET));
+  }
 
   if (p === '/attendance/config.js' || p === '/config.js') {
     return send(res, 200,
