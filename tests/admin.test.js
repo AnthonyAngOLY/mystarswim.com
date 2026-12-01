@@ -1599,6 +1599,148 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'member, so every name typed there starts unlinked');
   });
 
+  // ── A short list the office owns, not the code ────────────────────────
+  // "Regular" and "Part-time" have always been rows in shift_categories.
+  // What was missing was any way to reach them, so adding "External-MSN"
+  // meant asking for a migration. A list that lives in a table and can
+  // only be edited by somebody with the repository open is hard-coded in
+  // every way that matters to the person who needs it changed.
+  const rosterHost = async () => page.evaluate(() => {
+    let host = document.getElementById('rs-host');
+    if (host) host.remove();
+    host = document.createElement('div'); host.id = 'rs-host';
+    document.body.appendChild(host);
+    ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+      shifts: [],
+      locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+      // One hidden already, so the dropdown's own filter is exercised.
+      categories: [
+        { id: 'cat1', name: 'Regular',   color: '#0ea5e9', is_active: true,  sort_order: 1 },
+        { id: 'cat2', name: 'Part-time', color: '#f59e0b', is_active: true,  sort_order: 2 },
+        { id: 'cat3', name: 'Casual',    color: '#94a3b8', is_active: false, sort_order: 3 }
+      ],
+      employees: [{ id: 'e1', full_name: 'Sally Lim Sze Nee' }],
+      weekStart: '2026-11-30', setWeekStart: () => {},
+      saveShift: async () => {}, voidShift: async () => {},
+      copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+      onRefresh: async () => {}
+    }));
+  });
+
+  await step('the roster offers a way to manage its own category list', async () => {
+    await rosterHost();
+    await page.waitForTimeout(400);
+    await page.locator('#rs-host button').filter({ hasText: /Add session/ }).first().click();
+    await page.waitForTimeout(400);
+    const links = await page.locator('#rs-host .manage-link').allInnerTexts();
+    if (links.length < 2)
+      throw new Error('the Add session dialog offers ' + links.length + ' Manage link(s); '
+        + 'Category and Location are both lists the office owns');
+    // A HIDDEN category stays in the dropdown while it is the one
+    // selected. Without that, opening an old session silently changes
+    // what it was worked under the moment somebody presses Save.
+    //
+    // Found by its LABEL, not by index: the dialog has five selects and
+    // counting to the right one is a test that breaks when a field is
+    // added above it.
+    const opts = await page.evaluate(() => {
+      const lbl = [...document.querySelectorAll('#rs-host label')]
+        .find(l => /^Category/.test(l.textContent || ''));
+      const sel = lbl && lbl.parentElement.querySelector('select');
+      return sel ? [...sel.options].map(o => o.textContent) : null;
+    });
+    if (!opts) throw new Error('no Category select in the Add session dialog');
+    if (opts.includes('Casual'))
+      throw new Error('a hidden category is still offered on a new session: '
+        + JSON.stringify(opts));
+    if (!opts.includes('Regular') || !opts.includes('Part-time'))
+      throw new Error('the live categories are missing: ' + JSON.stringify(opts));
+  });
+
+  await step('adding a category writes it to the table, not to the code', async () => {
+    await page.evaluate(() => fetch('/__patches').then(r => r.json()));
+    await page.locator('#rs-host .manage-link').nth(1).click();
+    await page.waitForTimeout(400);
+    const dlg = page.locator('.mlist-modal');
+    if (!await dlg.count()) throw new Error('no manage dialog opened');
+    await dlg.locator('.mlist-add input.input').fill('External-MSN');
+    await dlg.locator('.mlist-add button').click();
+    await page.waitForTimeout(600);
+    const sent = await page.evaluate(() => fetch('/__inserts').then(r => r.json()));
+    const row = (sent['/rest/v1/shift_categories'] || {}).body;
+    if (!row) throw new Error('nothing was written to shift_categories: '
+      + JSON.stringify(Object.keys(sent)));
+    if (row.name !== 'External-MSN')
+      throw new Error('the name typed in is not the name written: ' + JSON.stringify(row));
+    if (row.is_active !== true)
+      throw new Error('a new category arrives hidden');
+    // After the ones already there, or it lands at the top of a list
+    // somebody has ordered.
+    if (!(Number(row.sort_order) > 3))
+      throw new Error('a new category is not put after the existing ones: '
+        + JSON.stringify(row.sort_order));
+  });
+
+  await step('and a name already on the list is refused in words', async () => {
+    const dlg = page.locator('.mlist-modal');
+    await dlg.locator('.mlist-add input.input').fill('regular');
+    await dlg.locator('.mlist-add button').click();
+    await page.waitForTimeout(300);
+    const err = await dlg.locator('.mlist-err').innerText().catch(() => '');
+    if (!/already on the list/i.test(err))
+      throw new Error('a duplicate was sent to the database to be refused by a '
+        + 'constraint name instead of by a sentence: ' + JSON.stringify(err));
+  });
+
+  // HIDE IS THE NORMAL WAY OUT. Last year's sessions are stamped with
+  // the category they were worked under; deleting it takes the meaning
+  // off those rows, and a timesheet that used to say Part-time then says
+  // nothing at all.
+  await step('deleting a category in use is refused, and offers hiding instead', async () => {
+    await page.evaluate(() => fetch('/__usedreset').then(r => r.json()).catch(() => null));
+    const dlg = page.locator('.mlist-modal');
+    await dlg.locator('.mlist-row').first().locator('button').filter({ hasText: 'Delete' }).click();
+    await page.waitForTimeout(700);
+    const err = await dlg.locator('.mlist-err').innerText().catch(() => '');
+    if (!/hide it instead/i.test(err))
+      throw new Error('it did not offer hiding: ' + JSON.stringify(err));
+    if (!/\d+ record/i.test(err))
+      throw new Error('it does not say how many records would lose their meaning: '
+        + JSON.stringify(err));
+  });
+
+  await step('hiding one takes it out of the dropdown and keeps the row', async () => {
+    const dlg = page.locator('.mlist-modal');
+    await dlg.locator('.mlist-row').first().locator('button').filter({ hasText: 'Hide' }).click();
+    await page.waitForTimeout(600);
+    const sent = await page.evaluate(() => fetch('/__patches').then(r => r.json()));
+    const p = sent['/rest/v1/shift_categories'];
+    if (!p) throw new Error('nothing was patched');
+    if (p.body.is_active !== false)
+      throw new Error('Hide did something other than take it out of the list: '
+        + JSON.stringify(p.body));
+    if ('deleted' in p.body || p.body.name === undefined)
+      throw new Error('Hide rewrote more than it should: ' + JSON.stringify(p.body));
+  });
+
+  // Torn down, or the Add-session dialog and the manage dialog stay
+  // mounted for the rest of the file. A .modal-backdrop is fixed and
+  // covers the viewport, so every later step resolves its element and
+  // then waits thirty seconds for it to become "stable" -- which
+  // reports twelve unrelated features as broken and says nothing about
+  // the one test that left the door open.
+  await step('the roster screen is put away after itself', async () => {
+    await page.evaluate(() => {
+      const h = document.getElementById('rs-host');
+      if (h) h.remove();
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+    });
+    await page.waitForTimeout(200);
+    if (await page.locator('.modal-backdrop').count())
+      throw new Error('a dialog is still over the page, and everything after this '
+        + 'will time out waiting for it to move');
+  });
+
   // ── Telling a dropdown from a text box ────────────────────────────────
   // The lesson-type form has six dropdowns among a dozen inputs and they
   // were drawn identically, so finding which offered a choice meant

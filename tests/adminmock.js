@@ -60,6 +60,10 @@ const json = (res, code, obj) => send(res, code, JSON.stringify(obj));
 
 // table path -> the last PATCH body seen for it.
 const PATCHES = {};
+// and the last POST. A list the office manages is only managed if the
+// row actually reaches the table; a dialog that closes cleanly looks
+// identical whether it wrote the right columns, the wrong ones, or none.
+const INSERTS = {};
 
 // Every delete_grading_program call, in order, with what was sent. The
 // point of a two-stage delete is the word, and the only way to know the
@@ -117,12 +121,35 @@ http.createServer((req, res) => {
   // screen that closes its panel looks identical whether it sent the
   // right columns, the wrong ones, or none.
   if (p === '/__patches') return json(res, 200, PATCHES);
+  if (p === '/__inserts') return json(res, 200, INSERTS);
+  if (p === '/__usedreset') return json(res, 200, {});
   if (p === '/__deletes') return json(res, 200, DELETES);
   if (p === '/__marks') return json(res, 200, MARKS);
   if (p === '/__claims/reset') { CLAIMS.length = 0; return json(res, 200, []); }
   if (p === '/__claims') return json(res, 200, CLAIMS);
   if (p === '/__certs/reset') { DRAFTS.length = ISSUES.length = EDITS.length = VOIDS.length = REGISTER_Q.length = 0; return json(res, 200, []); }
   if (p === '/__certs') return json(res, 200, { drafts: DRAFTS, issues: ISSUES, edits: EDITS, voids: VOIDS, queries: REGISTER_Q });
+  // A category that is in use. Two rows back from shifts, so the
+  // manage dialog's "would lose their meaning" count is a real number
+  // from a real query rather than something the screen assumed.
+  if (p === '/rest/v1/shifts' && url.searchParams.get('category_id')) {
+    return json(res, 200, [{ id: 'sh1' }, { id: 'sh2' }]);
+  }
+  // Only the two tables the manage dialog writes to. A catch-all on
+  // every POST under /rest/v1/ was tried and it swallowed six other
+  // handlers further down, which failed as six unrelated features
+  // rather than as one over-wide route.
+  if (req.method === 'POST'
+      && ['/rest/v1/shift_categories', '/rest/v1/locations'].includes(p)) {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = null; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = raw; }
+      // insertRows sends an ARRAY even for one row.
+      INSERTS[p] = { query: url.search, body: Array.isArray(b) ? b[0] : b };
+      return json(res, 200, [{ id: 'new1' }]);
+    });
+  }
   if (req.method === 'PATCH') {
     let raw = '';
     req.on('data', (c) => { raw += c; });

@@ -6395,6 +6395,155 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
 // every week — and because a list that reloads whenever somebody renames
 // a task is a list nobody keeps open.
 // ============================================================================
+// ManagedListDialog — a short list the office owns, not the code
+//
+// "Regular" and "Part-time" are rows in shift_categories and always
+// have been; what was missing was any way to reach them, so adding
+// "External-MSN" meant asking for a migration. A list that lives in a
+// table and can only be edited by someone with the repository open is
+// hard-coded in every way that matters to the person who needs it
+// changed.
+//
+// Deliberately plain: add, rename, recolour, hide, and delete only when
+// nothing is using it. No reordering, no bulk import — this is for a
+// list of four things that changes twice a year, and every control that
+// is not needed is one more thing to be sure of.
+//
+// HIDE IS THE NORMAL WAY OUT, not delete. Last year's sessions are
+// stamped with the category they were worked under, and a category that
+// is deleted takes its meaning off those rows: a timesheet that used to
+// say Part-time now says nothing, and nobody who reads it later can
+// tell which it was. Hiding takes it out of the dropdown and leaves
+// every record it has ever explained intact.
+//
+// So Delete is offered only once `usedBy` has counted zero, and the
+// refusal says how many and offers Hide. The count is a real query, not
+// a guess from what happens to be loaded: the screen holds one week of
+// shifts and the category may have been used for three years.
+// ============================================================================
+function ManagedListDialog({ title, table, rows, onClose, onReload,
+                             usedBy, colour, note }){
+  const [list, setList] = useState(() => (rows || []).map(r => ({ ...r })));
+  const [adding, setAdding] = useState('');
+  const [addColour, setAddColour] = useState('#64748B');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const isDirty = useDirtySnapshot({ list });
+  const esc = useEscapeClose(onClose, { isDirty });
+
+  const dirty = (id) => {
+    const was = (rows || []).find(r => r.id === id);
+    const now = list.find(r => r.id === id);
+    if(!was || !now) return false;
+    return was.name !== now.name || was.is_active !== now.is_active
+        || (colour && (was.color || '') !== (now.color || ''));
+  };
+
+  async function add(){
+    const v = adding.trim();
+    if(!v) return;
+    // Caught here as well as by the table's unique index, because the
+    // index's error is a constraint name and this is a sentence.
+    if((rows || []).some(r => normPerson(r.name) === normPerson(v))){
+      setErr(`“${v}” is already on the list.`); return;
+    }
+    setBusy(true); setErr('');
+    try{
+      const next = Math.max(0, ...(rows || []).map(r => Number(r.sort_order) || 0)) + 1;
+      const body = { name: v, is_active: true, sort_order: next };
+      if(colour) body.color = addColour;
+      await insertRows(table, body);
+      setAdding('');
+      await onReload();
+    }catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  }
+
+  async function saveRow(r){
+    setBusy(true); setErr('');
+    try{
+      const patch = { name: (r.name || '').trim(), is_active: r.is_active !== false };
+      if(colour) patch.color = r.color || null;
+      if(!patch.name){ setErr('A name cannot be empty.'); return; }
+      await patchRows(table, { id: r.id }, patch);
+      await onReload();
+    }catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  }
+
+  async function remove(r){
+    setBusy(true); setErr('');
+    try{
+      const n = usedBy ? await usedBy(r) : 0;
+      if(n > 0){
+        setErr(`“${r.name}” is on ${n} record${n===1?'':'s'}, so deleting it would `
+          + `take the meaning off ${n===1?'that one':'those'}. Hide it instead — it `
+          + `leaves the dropdown and every record it explains stays readable.`);
+        return;
+      }
+      if(!confirm(`Delete “${r.name}”?\n\nNothing is using it, so nothing is lost.`)) return;
+      await deleteRows(table, { id: r.id });
+      await onReload();
+    }catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  }
+
+  const upd = (id, patch) =>
+    setList(l => l.map(x => x.id === id ? { ...x, ...patch } : x));
+
+  useEffect(()=>{ setList((rows || []).map(r => ({ ...r }))); }, [rows]);
+
+  return <div className="modal-backdrop"
+    onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
+    <div className="modal-card mlist-modal" onMouseDown={(e)=>e.stopPropagation()}>
+      {esc.escWarn && <EscWarnBar
+        what="A row has been changed and not saved."
+        onDiscard={()=>{ esc.setEscWarn(false); onClose(); }}
+        onKeep={()=>esc.setEscWarn(false)} />}
+      <div className="modal-head">
+        <div style={{fontSize:14,fontWeight:800}}>{title}</div>
+        <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
+      </div>
+      <div className="modal-body">
+        {note && <div className="small subtle" style={{marginBottom:10}}>{note}</div>}
+        {err && <div className="mlist-err">{err}</div>}
+        <div className="mlist-rows">
+          {list.length === 0 && <div className="small subtle">Nothing on the list yet.</div>}
+          {list.map(r => <div key={r.id} className={`mlist-row${r.is_active===false?' is-off':''}`}>
+            {colour && <input type="color" className="swatch" value={r.color || '#64748B'}
+              onChange={e=>upd(r.id,{ color: e.target.value })} title="Colour" />}
+            <input className="input" value={r.name || ''}
+                   onChange={e=>upd(r.id,{ name: e.target.value })} />
+            <button className="btn btn-ghost small" disabled={busy}
+                    title={r.is_active===false ? 'Put it back in the dropdown'
+                                               : 'Take it out of the dropdown, keep every record'}
+                    onClick={()=>{ const v = { is_active: r.is_active===false };
+                                   upd(r.id, v); saveRow({ ...r, ...v }); }}>
+              {r.is_active===false ? 'Show' : 'Hide'}</button>
+            <button className="btn btn-primary small" disabled={busy || !dirty(r.id)}
+                    onClick={()=>saveRow(r)}>Save</button>
+            <button className="btn btn-danger small" disabled={busy}
+                    onClick={()=>remove(r)}>Delete</button>
+          </div>)}
+        </div>
+        <div className="mlist-add">
+          {colour && <input type="color" className="swatch" value={addColour}
+            onChange={e=>setAddColour(e.target.value)} title="Colour" />}
+          <input className="input" value={adding} placeholder="Add to the list…"
+                 onChange={e=>setAdding(e.target.value)}
+                 onKeyDown={e=>{ if(e.key==='Enter') add(); }} />
+          <button className="btn btn-primary" disabled={busy || !adding.trim()}
+                  onClick={add}>Add</button>
+        </div>
+      </div>
+      <div className="modal-foot">
+        <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Close</button>
+      </div>
+    </div>
+  </div>;
+}
+
+// ============================================================================
 // The certificate printer
 //
 // ONE FUNCTION DRAWS BOTH. The preview in the dialog and the sheet that
@@ -18654,6 +18803,21 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
   const DAY_NAMES=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const days = useMemo(()=>Array.from({length:7},(_,i)=>addDays(weekStart,i)), [weekStart]);
   const activeLocations = (locations||[]).filter(l=>l.is_active!==false);
+  // Which short list the office has opened to edit, or null.
+  const [manage, setManage] = useState(null);
+
+  // How many records would lose their meaning if this row went. A real
+  // query, not a count of what the screen happens to hold: this view
+  // holds one week and a category may have been in use for three years.
+  const countingWith = (table, col) => async (r) => {
+    let n = 0;
+    for(const t of table){
+      const rows = await rest(`${t}?select=id&${col}=eq.${encodeURIComponent(r.id)}&limit=1000`)
+        .catch(()=>[]);
+      n += (rows||[]).length;
+    }
+    return n;
+  };
 
   // Only show workers who are rostered this week, plus a picker to add anyone
   // else — a full staff list with mostly empty rows is harder to read.
@@ -18873,15 +19037,41 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
             <input className="input" type="time" value={modal.end_time}
               onChange={e=>setModal({...modal,end_time:e.target.value})} /></div>
         </div>
-        <div className="field"><label>Location</label>
+        <div className="field">
+          <label className="lbl-manage">Location
+            <button type="button" className="manage-link"
+                    onClick={()=>setManage('locations')}>Manage</button></label>
           <select className="input" value={modal.location_id} onChange={e=>setModal({...modal,location_id:e.target.value})}>
             <option value="">Choose…</option>
             {activeLocations.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
           </select></div>
-        <div className="field"><label>Category</label>
+        <div className="field">
+          {/* The list these come from has always been a table. What was
+              missing was any way to reach it, so adding a category
+              meant asking for a migration. */}
+          <label className="lbl-manage">Category
+            <button type="button" className="manage-link"
+                    onClick={()=>setManage('categories')}>Manage</button></label>
           <select className="input" value={modal.category_id} onChange={e=>setModal({...modal,category_id:e.target.value})}>
-            {(categories||[]).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            {(categories||[]).filter(c=>c.is_active!==false || c.id===modal.category_id)
+              .map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
           </select></div>
+        {manage && <ManagedListDialog
+          title={manage==='categories' ? 'Manage categories' : 'Manage locations'}
+          table={manage==='categories' ? 'shift_categories' : 'locations'}
+          rows={manage==='categories' ? (categories||[]) : (locations||[])}
+          colour={manage==='categories'}
+          note={manage==='categories'
+            ? 'What a session is worked under — Regular, Part-time, and anything '
+              + 'else the centre needs. Hiding one takes it out of this dropdown '
+              + 'and leaves every session already stamped with it readable.'
+            : 'Where a session is worked. Hiding one keeps every session that was '
+              + 'worked there.'}
+          usedBy={manage==='categories'
+            ? countingWith(['shifts','shift_patterns'], 'category_id')
+            : countingWith(['shifts','shift_patterns'], 'location_id')}
+          onClose={()=>setManage(null)}
+          onReload={async ()=>{ if(onRefresh) await onRefresh(); }} />}
         {!modal.id && <div className="field"><label>Repeat weekly</label>
           <select className="input" value={repeatWeeks} onChange={e=>setRepeatWeeks(Number(e.target.value))}>
             <option value={1}>Just this date</option>
