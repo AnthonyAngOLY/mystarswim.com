@@ -621,6 +621,11 @@ function App({ currentUser, onLogout }){
   const [adminPayees,setAdminPayees] = useState([]);
   const [adminVouchers,setAdminVouchers] = useState([]);
   const [adminEmployees,setAdminEmployees] = useState([]);
+  // What a crew member is employed as. A table since
+  // supabase_employment_types.sql; the six names the bundle used to
+  // offer are the fallback for before it has been run, so the form
+  // still works and nothing looks broken in the meantime.
+  const [employmentTypes,setEmploymentTypes] = useState([]);
   const [adminCrewLoadFailed,setAdminCrewLoadFailed] = useState(false);
   // ── Leave ──
   const [leaveTypes,setLeaveTypes] = useState([]);
@@ -1646,6 +1651,9 @@ function App({ currentUser, onLogout }){
         selectRows('admin_employees','*','&order=full_name.asc').catch(()=>{ empLoadFailed=true; return []; }),
         selectRows('promos','*','&order=starts_at.desc').catch(()=>[]),
       ]);
+      // Separately, and tolerant of the table not being there yet.
+      setEmploymentTypes(await selectRows('employment_types','*',
+        '&order=sort_order.asc,name.asc').catch(()=>[]));
       setAdminCategories(cats||[]); setAdminCompanies(cos||[]); setAdminContacts(cts||[]);
       setAdminPayees(pys||[]); setAdminVouchers(vs||[]); setAdminEmployees(eps||[]);
       setPromos(prs||[]);
@@ -5123,6 +5131,7 @@ function App({ currentUser, onLogout }){
         onRefresh={loadAdminAll}
       />}
       {!loading && side==='system' && view==='adminCrew' && canSystem && <AdminCrewView loadFailed={adminCrewLoadFailed} importEmployees={adminImportEmployees}
+        employmentTypes={employmentTypes} onReloadTypes={loadAdminAll}
         employees={adminEmployees}
         canManageLogins={canSystem}
         provisionLogin={crewProvisionLogin}
@@ -6420,10 +6429,24 @@ function PackageEditor({ row, onSave, onCancel, training, gradingPrograms }){
 // refusal says how many and offers Hide. The count is a real query, not
 // a guess from what happens to be loaded: the screen holds one week of
 // shifts and the category may have been used for three years.
+//
+// SOME ROWS ARE NOT LABELS. `is_system` marks a value a function writes
+// by name -- 'Full-time (probation)', which set_probation() puts on a
+// crew row and the HR screen compares against. Rename it here and
+// everyone on probation stops appearing on the probation list, which
+// reads as nobody being on probation. Those rows are shown, locked, and
+// said to be locked; the database refuses them too, because a screen is
+// skippable and a trigger is not.
 // ============================================================================
 function ManagedListDialog({ title, table, rows, onClose, onReload,
-                             usedBy, colour, note }){
-  const [list, setList] = useState(() => (rows || []).map(r => ({ ...r })));
+                             usedBy, colour, note, lockNote, nameKey }){
+  // payment_methods calls the column `label`; shift_categories calls it
+  // `name`. Normalised on the way in and written back under whichever
+  // the table uses, so the dialog is about a list rather than about a
+  // schema.
+  const K = nameKey || 'name';
+  const norm = (rs) => (rs || []).map(r => ({ ...r, name: r[K] }));
+  const [list, setList] = useState(() => norm(rows));
   const [adding, setAdding] = useState('');
   const [addColour, setAddColour] = useState('#64748B');
   const [busy, setBusy] = useState(false);
@@ -6431,11 +6454,15 @@ function ManagedListDialog({ title, table, rows, onClose, onReload,
   const isDirty = useDirtySnapshot({ list });
   const esc = useEscapeClose(onClose, { isDirty });
 
+  // Shown and explained rather than hidden: somebody looking for why
+  // they cannot rename it should find the row, not an absence.
+  const locked = (r) => !!r.is_system;
+
   const dirty = (id) => {
     const was = (rows || []).find(r => r.id === id);
     const now = list.find(r => r.id === id);
     if(!was || !now) return false;
-    return was.name !== now.name || was.is_active !== now.is_active
+    return was[K] !== now.name || was.is_active !== now.is_active
         || (colour && (was.color || '') !== (now.color || ''));
   };
 
@@ -6444,13 +6471,13 @@ function ManagedListDialog({ title, table, rows, onClose, onReload,
     if(!v) return;
     // Caught here as well as by the table's unique index, because the
     // index's error is a constraint name and this is a sentence.
-    if((rows || []).some(r => normPerson(r.name) === normPerson(v))){
+    if((rows || []).some(r => normPerson(r[K]) === normPerson(v))){
       setErr(`“${v}” is already on the list.`); return;
     }
     setBusy(true); setErr('');
     try{
       const next = Math.max(0, ...(rows || []).map(r => Number(r.sort_order) || 0)) + 1;
-      const body = { name: v, is_active: true, sort_order: next };
+      const body = { [K]: v, is_active: true, sort_order: next };
       if(colour) body.color = addColour;
       await insertRows(table, body);
       setAdding('');
@@ -6462,7 +6489,7 @@ function ManagedListDialog({ title, table, rows, onClose, onReload,
   async function saveRow(r){
     setBusy(true); setErr('');
     try{
-      const patch = { name: (r.name || '').trim(), is_active: r.is_active !== false };
+      const patch = { [K]: (r.name || '').trim(), is_active: r.is_active !== false };
       if(colour) patch.color = r.color || null;
       if(!patch.name){ setErr('A name cannot be empty.'); return; }
       await patchRows(table, { id: r.id }, patch);
@@ -6491,7 +6518,7 @@ function ManagedListDialog({ title, table, rows, onClose, onReload,
   const upd = (id, patch) =>
     setList(l => l.map(x => x.id === id ? { ...x, ...patch } : x));
 
-  useEffect(()=>{ setList((rows || []).map(r => ({ ...r }))); }, [rows]);
+  useEffect(()=>{ setList(norm(rows)); }, [rows]); // eslint-disable-line
 
   return <div className="modal-backdrop"
     onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
@@ -6509,21 +6536,30 @@ function ManagedListDialog({ title, table, rows, onClose, onReload,
         {err && <div className="mlist-err">{err}</div>}
         <div className="mlist-rows">
           {list.length === 0 && <div className="small subtle">Nothing on the list yet.</div>}
-          {list.map(r => <div key={r.id} className={`mlist-row${r.is_active===false?' is-off':''}`}>
+          {list.map(r => <div key={r.id}
+            className={`mlist-row${r.is_active===false?' is-off':''}${locked(r)?' is-locked':''}`}>
             {colour && <input type="color" className="swatch" value={r.color || '#64748B'}
+              disabled={locked(r)}
               onChange={e=>upd(r.id,{ color: e.target.value })} title="Colour" />}
-            <input className="input" value={r.name || ''}
+            <input className="input" value={r.name || ''} readOnly={locked(r)}
+                   title={locked(r) ? 'The system writes this one by name' : undefined}
                    onChange={e=>upd(r.id,{ name: e.target.value })} />
-            <button className="btn btn-ghost small" disabled={busy}
-                    title={r.is_active===false ? 'Put it back in the dropdown'
-                                               : 'Take it out of the dropdown, keep every record'}
-                    onClick={()=>{ const v = { is_active: r.is_active===false };
-                                   upd(r.id, v); saveRow({ ...r, ...v }); }}>
-              {r.is_active===false ? 'Show' : 'Hide'}</button>
-            <button className="btn btn-primary small" disabled={busy || !dirty(r.id)}
-                    onClick={()=>saveRow(r)}>Save</button>
-            <button className="btn btn-danger small" disabled={busy}
-                    onClick={()=>remove(r)}>Delete</button>
+            {locked(r)
+              ? <span className="mlist-lock" title={lockNote
+                  || 'A function writes this value by name, so renaming or removing it '
+                   + 'would break what reads it.'}>🔒 built in</span>
+              : <React.Fragment>
+                  <button className="btn btn-ghost small" disabled={busy}
+                          title={r.is_active===false ? 'Put it back in the dropdown'
+                                                     : 'Take it out of the dropdown, keep every record'}
+                          onClick={()=>{ const v = { is_active: r.is_active===false };
+                                         upd(r.id, v); saveRow({ ...r, ...v }); }}>
+                    {r.is_active===false ? 'Show' : 'Hide'}</button>
+                  <button className="btn btn-primary small" disabled={busy || !dirty(r.id)}
+                          onClick={()=>saveRow(r)}>Save</button>
+                  <button className="btn btn-danger small" disabled={busy}
+                          onClick={()=>remove(r)}>Delete</button>
+                </React.Fragment>}
           </div>)}
         </div>
         <div className="mlist-add">
@@ -17065,7 +17101,27 @@ function AdminVoucherModal({ existing, payees, savePayee, onSave, onClose }){
         <div style={{textAlign:'right',fontWeight:800,marginTop:8,fontSize:16}}>Total: {adminFmtRM(total)}</div>
       </div>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
-        <div className="field" style={{margin:0}}><label>Payment method</label><select className="select" value={method} onChange={e=>setMethod(e.target.value)}><option>Cash</option><option>Bank Transfer</option><option>Cheque</option><option>DuitNow</option><option>Card</option><option>Other</option></select></div>
+        {/* payment_methods has been a table since its own migration,
+            with a management panel in Settings — and this form ignored
+            both, so a method added there never appeared here. It reads
+            activeMethods() now, which is the same list every other
+            payment screen uses.
+
+            It still stores the LABEL, because that is what the vouchers
+            already written hold. Changing it to the code would be a
+            data migration dressed as a dropdown fix. */}
+        <div className="field" style={{margin:0}}>
+          <label>Payment method</label>
+          <select className="select" value={method} onChange={e=>setMethod(e.target.value)}>
+            {(() => {
+              const opts = activeMethods().map(m=>m.label);
+              // A voucher written under a method since retired keeps
+              // showing it, or opening an old one to fix a typo would
+              // silently change how it was paid.
+              if(method && !opts.includes(method)) opts.push(method);
+              return opts.map(l=><option key={l}>{l}</option>);
+            })()}
+          </select></div>
         <div className="field" style={{margin:0}}><label>Reference</label><input className="input" value={ref} onChange={e=>setRef(e.target.value)} placeholder="Cheque #, ref, etc." /></div>
         <div className="field" style={{margin:0}}><label>Prepared by</label><input className="input" value={prepared} onChange={e=>setPrepared(e.target.value)} /></div>
         <div className="field" style={{margin:0}}><label>Approved by</label><input className="input" value={approved} onChange={e=>setApproved(e.target.value)} /></div>
@@ -19977,7 +20033,7 @@ function DeleteCrewModal({ employee, tryDelete, onArchive, canArchive, onClose }
 
 function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loadFailed, importEmployees, canManageLogins, provisionLogin, resetLogin, unlinkLogin, leaveTypes, leaveBalances, leaveYear, setLeaveYear, saveEntitlement, applications, onboardReady, getOnboardLink, decideApplication,
   loadCrewDocs, uploadCrewDoc, crewDocUrl, deleteCrewDoc,
-  setProbation, confirmProbation }){
+  setProbation, confirmProbation, employmentTypes, onReloadTypes }){
   const [q,setQ]=useState('');
   const [statusFilter,setStatusFilter]=useState('all');
   const [modal,setModal]=useState(null); // {kind:'edit', data?} | {kind:'importPreview', rows, fileName}
@@ -20273,6 +20329,7 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
       <CrewApplicationsPanel applications={applications} decide={decideApplication} />}
 
     {modal?.kind==='edit' && <AdminEmployeeModal existing={modal.data} canGrantAccess={canManageLogins}
+      employmentTypes={employmentTypes} onReloadTypes={onReloadTypes}
       onSave={async d=>{ await saveEmployee(d, modal.data?.id); setModal(null); }} onClose={()=>setModal(null)} />}
     {modal?.kind==='leave' && <CrewLeaveModal employee={modal.data}
       year={leaveYear} setYear={setLeaveYear} types={leaveTypes} balances={leaveBalances}
@@ -20626,7 +20683,27 @@ function AdminPromoPreviewModal({ promo, onClose }){
     </div>
   </div></div>;
 }
-function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess }){
+// The six the bundle used to hard-code. Still here, as the fallback for
+// a database where supabase_employment_types.sql has not been run yet:
+// an empty dropdown on the crew form would look like a broken screen
+// rather than like a migration that is pending.
+const EMPLOYMENT_TYPE_FALLBACK = ['Full-time', PROBATION_TYPE, 'Part-time',
+                                  'Contract', 'Intern', 'Other'];
+// What the crew form should offer: the table where there is one, the old
+// list where there is not, and ALWAYS whatever this person is already
+// on -- a value retired last month must not silently change on the next
+// save of somebody who still holds it.
+function employmentTypeOptions(types, current){
+  const live = (types || []).filter(t => t.is_active !== false)
+    .map(t => t.name).filter(Boolean);
+  const base = live.length ? live : EMPLOYMENT_TYPE_FALLBACK.slice();
+  if(current && !base.includes(current)) base.push(current);
+  return base;
+}
+
+function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess,
+                              employmentTypes, onReloadTypes }){
+  const [manageTypes, setManageTypes] = useState(false);
   const [d,setD]=useState({
     full_name: existing?.full_name||'',
     emp_no: existing?.emp_no||'',
@@ -20654,6 +20731,7 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess }){
       payload[k] = (v===''?null:v);
     });
     payload.full_name = d.full_name.trim();
+
     // Never written from here. Access is a property of the person's role, and
     // a crew record that could also grant it would be a second answer to the
     // same question — which is how two sources of truth start.
@@ -20675,7 +20753,32 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess }){
         <div className="field" style={{margin:0}}><label>Start date</label><input className="input" type="date" value={d.start_date} onChange={e=>up('start_date',e.target.value)} /></div>
         <div className="field" style={{margin:0}}><label>Position</label><input className="input" value={d.position} onChange={e=>up('position',e.target.value)} /></div>
         <div className="field" style={{margin:0}}><label>Department</label><input className="input" value={d.department} onChange={e=>up('department',e.target.value)} /></div>
-        <div className="field" style={{margin:0}}><label>Employment type</label><select className="select" value={d.employment_type} onChange={e=>up('employment_type',e.target.value)}><option>Full-time</option><option>{PROBATION_TYPE}</option><option>Part-time</option><option>Contract</option><option>Intern</option><option>Other</option></select></div>
+        <div className="field" style={{margin:0}}>
+          <label className="lbl-manage">Employment type
+            {onReloadTypes && <button type="button" className="manage-link"
+              onClick={()=>setManageTypes(true)}>Manage</button>}</label>
+          <select className="select" value={d.employment_type}
+                  onChange={e=>up('employment_type',e.target.value)}>
+            {employmentTypeOptions(employmentTypes, d.employment_type)
+              .map(t=><option key={t}>{t}</option>)}
+          </select></div>
+        {manageTypes && <ManagedListDialog
+          title="Manage employment types"
+          table="employment_types"
+          rows={employmentTypes || []}
+          note="What a crew member is employed as. Two of these are written by the
+                system when somebody is put on or taken off probation, so they are
+                locked; the rest are yours."
+          lockNote="set_probation() and confirm_probation() write this exact string
+                    onto the crew row, and the probation list finds people by
+                    comparing to it."
+          usedBy={async (r) => {
+            const rows = await rest('admin_employees?select=id&employment_type=eq.'
+              + encodeURIComponent(r.name) + '&limit=1000').catch(()=>[]);
+            return (rows||[]).length;
+          }}
+          onClose={()=>setManageTypes(false)}
+          onReload={async ()=>{ if(onReloadTypes) await onReloadTypes(); }} />}
         <div className="field" style={{margin:0}}><label>Status</label><select className="select" value={d.status} onChange={e=>up('status',e.target.value)}><option>Active</option><option>Inactive</option></select></div>
         <div className="field" style={{margin:0}}><label>Phone</label><input className="input" value={d.phone} onChange={e=>up('phone',e.target.value)} /></div>
         <div className="field" style={{margin:0}}><label>Email</label><input className="input" value={d.email} onChange={e=>up('email',e.target.value)} /></div>

@@ -1741,6 +1741,62 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'will time out waiting for it to move');
   });
 
+  // ── Employment type, and the two rows that are not labels ─────────────
+  await step('the crew form offers the table, and falls back to the old six', async () => {
+    const r = await page.evaluate(() => ({
+      // Before the migration has been run the table is empty, and an
+      // empty dropdown on the crew form would read as a broken screen
+      // rather than as a migration that is pending.
+      empty:   employmentTypeOptions([], ''),
+      table:   employmentTypeOptions([
+                 { name: 'Full-time',  is_active: true,  sort_order: 1 },
+                 { name: 'Locum',      is_active: true,  sort_order: 2 },
+                 { name: 'Retired',    is_active: false, sort_order: 3 }], ''),
+      // A value retired last month, still on somebody's record. It has
+      // to stay offered or opening their form to fix a phone number
+      // silently changes what they are employed as.
+      holder:  employmentTypeOptions([
+                 { name: 'Full-time', is_active: true, sort_order: 1 }], 'Retired'),
+      noDupe:  employmentTypeOptions([
+                 { name: 'Full-time', is_active: true, sort_order: 1 }], 'Full-time')
+    }));
+    if (!r.empty.includes('Full-time (probation)') || r.empty.length !== 6)
+      throw new Error('the fallback is not the six the bundle used to offer: '
+        + JSON.stringify(r.empty));
+    if (r.table.includes('Retired'))
+      throw new Error('a hidden type is offered on a new record: ' + JSON.stringify(r.table));
+    if (!r.table.includes('Locum'))
+      throw new Error('a type added to the table does not reach the form');
+    if (!r.holder.includes('Retired'))
+      throw new Error('a person already on a retired type would have it changed the '
+        + 'next time their form is saved: ' + JSON.stringify(r.holder));
+    if (r.noDupe.filter(x => x === 'Full-time').length !== 1)
+      throw new Error('the current value is listed twice: ' + JSON.stringify(r.noDupe));
+  });
+
+  // The voucher form had its own hard-coded six beside a payment_methods
+  // table that has existed, with a management panel, since its own
+  // migration — so a method added in Settings never appeared here.
+  await step('the voucher form reads the payment methods table, not a copy', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const i = src.indexOf('function AdminVoucherModal(');
+    if (i < 0) throw new Error('AdminVoucherModal is gone — this check needs rewriting');
+    const body = src.slice(i, src.indexOf('\nfunction ', i + 10));
+    if (/<option>Cash<\/option>/.test(body))
+      throw new Error('the voucher form still carries its own copy of the payment '
+        + 'methods, so one added in Settings never reaches it');
+    if (!/activeMethods\(\)/.test(body))
+      throw new Error('it does not read the configured methods');
+    // And a voucher written under a method since retired keeps showing
+    // it, or opening an old one to fix a typo changes how it was paid.
+    const r = await page.evaluate(() => {
+      const opts = activeMethods().map(m => m.label);
+      return { opts, hasCash: opts.includes('Cash') };
+    });
+    if (!r.hasCash)
+      throw new Error('activeMethods() returns nothing usable: ' + JSON.stringify(r.opts));
+  });
+
   // ── Telling a dropdown from a text box ────────────────────────────────
   // The lesson-type form has six dropdowns among a dozen inputs and they
   // were drawn identically, so finding which offered a choice meant

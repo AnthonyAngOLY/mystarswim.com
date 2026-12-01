@@ -1533,6 +1533,14 @@
       padding-top:12px;border-top:1px solid var(--border)}
     .mlist-add .input{flex:1}
     .mlist-add .swatch{flex:0 0 34px;height:34px;padding:2px}
+    /* A row the system writes by name. Shown and explained rather than
+       hidden: somebody looking for why they cannot rename it should find
+       the row, not an absence. */
+    .mlist-row.is-locked .input{background:var(--surface-2);color:var(--text-2)}
+    .mlist-lock{flex:0 0 auto;font-size:10px;font-weight:800;letter-spacing:.3px;
+      padding:3px 9px;border-radius:999px;white-space:nowrap;
+      background:#E2E8F0;color:#475569;cursor:help}
+
     .mlist-err{margin-bottom:10px;padding:9px 11px;border-radius:9px;
       background:#FEF3C7;border:1px solid #FCD34D;color:#78350F;
       font-size:12px;line-height:1.5}

@@ -2175,6 +2175,87 @@ const FILES = [
         clear();
       }
     } },
+  { file: 'supabase_employment_types.sql',
+    probe: () => {
+      try {
+        // ── 1. The list the crew form will offer ─────────────────────
+        const names = q(`select string_agg(name, '|' order by sort_order, name)
+                           from employment_types where is_active`);
+        for (const want of ['Full-time', 'Full-time (probation)', 'Part-time',
+                            'Contract', 'Intern', 'Other'])
+          if (!names.split('|').includes(want))
+            throw new Error('the bundle used to offer "' + want + '" and the table '
+              + 'does not: ' + names);
+
+        // ── 2. THE TWO THE SYSTEM WRITES BY NAME ─────────────────────
+        // set_probation() writes 'Full-time (probation)' onto the crew
+        // row and confirm_probation() writes 'Full-time' back; the HR
+        // screen lists who is on probation by comparing to that exact
+        // string. Rename either and everyone on probation stops
+        // appearing on the probation list -- which reads as nobody
+        // being on probation, a sentence this system is entitled to say.
+        if (q(`select count(*) from employment_types where is_system`) !== '2')
+          throw new Error('expected exactly two protected types, got '
+            + q(`select string_agg(name,'|') from employment_types where is_system`));
+
+        // ── 3. And the DATABASE refuses it, not only the screen ──────
+        // A screen can be skipped: a stray PATCH, an import, next
+        // year's screen.
+        const refuses = (sql, what) => {
+          let threw = false;
+          try { q(sql); } catch (e) { threw = true; }
+          if (!threw) throw new Error('the database allowed ' + what);
+        };
+        refuses(`update employment_types set name = 'Probation'
+                  where name = 'Full-time (probation)'`,
+                'a protected type to be renamed');
+        refuses(`delete from employment_types where name = 'Full-time'`,
+                'a protected type to be deleted');
+        refuses(`update employment_types set is_active = false where name = 'Full-time'`,
+                'a protected type to be hidden');
+        refuses(`update employment_types set is_system = false where name = 'Full-time'`,
+                'the protection itself to be switched off, which is a way round all of it');
+        // It is still a LIST, not a fixture: the ordinary rows move freely.
+        q(`update employment_types set name = 'Casual' where name = 'Intern'`);
+        if (q(`select count(*) from employment_types where name='Casual'`) !== '1')
+          throw new Error('an ordinary type could not be renamed, so this is not a '
+            + 'list the office owns');
+        q(`update employment_types set name = 'Intern' where name = 'Casual'`);
+        q(`delete from employment_types where name = 'Other'`);
+        q(`insert into employment_types (name, sort_order) values ('Other', 6)`);
+
+        // ── 4. Nothing already on a crew row falls off the list ──────
+        q(`insert into admin_employees (full_name, employment_type)
+             values ('Imported Person', 'Locum')`);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+                       + path.join(WORK, 'supabase_employment_types.sql'));
+        if (r.status !== 0)
+          throw new Error('the file does not survive a second run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        if (q(`select count(*) from employment_types where name='Locum'`) !== '1')
+          throw new Error('a value already on a crew row was not seeded, so that '
+            + 'person\'s record changes the next time their form is saved');
+        // The confirm block's row 4 is the same question; it must be 0.
+        if (q(`select count(*) from admin_employees e
+                where nullif(btrim(coalesce(e.employment_type,'')),'') is not null
+                  and not exists (select 1 from employment_types t
+                                   where t.name = btrim(e.employment_type))`) !== '0')
+          throw new Error('a crew member holds a type that is not on the list');
+
+        // ── 5. Row security ──────────────────────────────────────────
+        if (q(`select relrowsecurity from pg_class c
+                 join pg_namespace n on n.oid=c.relnamespace
+                where n.nspname='public' and c.relname='employment_types'`) !== 't')
+          throw new Error('employment_types has no row security');
+        if (q(`select count(*) from pg_policies
+                where schemaname='public' and tablename='employment_types'`) === '0')
+          throw new Error('locked with no policy: the crew form reads this table '
+            + 'directly, so nobody but the service role would see a single type');
+      } finally {
+        q(`delete from admin_employees where full_name = 'Imported Person';
+           delete from employment_types where name = 'Locum'`);
+      }
+    } },
   { file: 'supabase_syllabus_multi_track.sql',
     probe: () => {
       const LT2 = 'aaaaaaaa-0000-0000-0000-000000000002';

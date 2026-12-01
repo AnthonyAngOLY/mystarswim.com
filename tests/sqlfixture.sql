@@ -160,6 +160,11 @@ create table if not exists packages (
   sort_order integer, is_active boolean not null default true);
 create table if not exists admin_employees (
   id uuid primary key default gen_random_uuid(), full_name text);
+-- What a crew member is employed as. Free text on the row, which is why
+-- supabase_employment_types.sql has to seed the list from it as well as
+-- from its own defaults: a value somebody typed or imported must not
+-- drop off the list and change their record on the next save.
+alter table admin_employees add column if not exists employment_type text;
 
 -- The two tables acting_person_name() falls back to when there is no
 -- crew id -- an instructor signed in at a desk, then any other website

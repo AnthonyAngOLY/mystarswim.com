@@ -1005,6 +1005,11 @@ function App({
   const [adminPayees, setAdminPayees] = useState([]);
   const [adminVouchers, setAdminVouchers] = useState([]);
   const [adminEmployees, setAdminEmployees] = useState([]);
+  // What a crew member is employed as. A table since
+  // supabase_employment_types.sql; the six names the bundle used to
+  // offer are the fallback for before it has been run, so the form
+  // still works and nothing looks broken in the meantime.
+  const [employmentTypes, setEmploymentTypes] = useState([]);
   const [adminCrewLoadFailed, setAdminCrewLoadFailed] = useState(false);
   // ── Leave ──
   const [leaveTypes, setLeaveTypes] = useState([]);
@@ -2451,6 +2456,8 @@ function App({
         empLoadFailed = true;
         return [];
       }), selectRows('promos', '*', '&order=starts_at.desc').catch(() => [])]);
+      // Separately, and tolerant of the table not being there yet.
+      setEmploymentTypes(await selectRows('employment_types', '*', '&order=sort_order.asc,name.asc').catch(() => []));
       setAdminCategories(cats || []);
       setAdminCompanies(cos || []);
       setAdminContacts(cts || []);
@@ -7543,6 +7550,8 @@ function App({
   }), !loading && side === 'system' && view === 'adminCrew' && canSystem && /*#__PURE__*/React.createElement(AdminCrewView, {
     loadFailed: adminCrewLoadFailed,
     importEmployees: adminImportEmployees,
+    employmentTypes: employmentTypes,
+    onReloadTypes: loadAdminAll,
     employees: adminEmployees,
     canManageLogins: canSystem,
     provisionLogin: crewProvisionLogin,
@@ -9956,6 +9965,14 @@ function PackageEditor({
 // refusal says how many and offers Hide. The count is a real query, not
 // a guess from what happens to be loaded: the screen holds one week of
 // shifts and the category may have been used for three years.
+//
+// SOME ROWS ARE NOT LABELS. `is_system` marks a value a function writes
+// by name -- 'Full-time (probation)', which set_probation() puts on a
+// crew row and the HR screen compares against. Rename it here and
+// everyone on probation stops appearing on the probation list, which
+// reads as nobody being on probation. Those rows are shown, locked, and
+// said to be locked; the database refuses them too, because a screen is
+// skippable and a trigger is not.
 // ============================================================================
 function ManagedListDialog({
   title,
@@ -9965,11 +9982,20 @@ function ManagedListDialog({
   onReload,
   usedBy,
   colour,
-  note
+  note,
+  lockNote,
+  nameKey
 }) {
-  const [list, setList] = useState(() => (rows || []).map(r => ({
-    ...r
-  })));
+  // payment_methods calls the column `label`; shift_categories calls it
+  // `name`. Normalised on the way in and written back under whichever
+  // the table uses, so the dialog is about a list rather than about a
+  // schema.
+  const K = nameKey || 'name';
+  const norm = rs => (rs || []).map(r => ({
+    ...r,
+    name: r[K]
+  }));
+  const [list, setList] = useState(() => norm(rows));
   const [adding, setAdding] = useState('');
   const [addColour, setAddColour] = useState('#64748B');
   const [busy, setBusy] = useState(false);
@@ -9980,18 +10006,22 @@ function ManagedListDialog({
   const esc = useEscapeClose(onClose, {
     isDirty
   });
+
+  // Shown and explained rather than hidden: somebody looking for why
+  // they cannot rename it should find the row, not an absence.
+  const locked = r => !!r.is_system;
   const dirty = id => {
     const was = (rows || []).find(r => r.id === id);
     const now = list.find(r => r.id === id);
     if (!was || !now) return false;
-    return was.name !== now.name || was.is_active !== now.is_active || colour && (was.color || '') !== (now.color || '');
+    return was[K] !== now.name || was.is_active !== now.is_active || colour && (was.color || '') !== (now.color || '');
   };
   async function add() {
     const v = adding.trim();
     if (!v) return;
     // Caught here as well as by the table's unique index, because the
     // index's error is a constraint name and this is a sentence.
-    if ((rows || []).some(r => normPerson(r.name) === normPerson(v))) {
+    if ((rows || []).some(r => normPerson(r[K]) === normPerson(v))) {
       setErr(`“${v}” is already on the list.`);
       return;
     }
@@ -10000,7 +10030,7 @@ function ManagedListDialog({
     try {
       const next = Math.max(0, ...(rows || []).map(r => Number(r.sort_order) || 0)) + 1;
       const body = {
-        name: v,
+        [K]: v,
         is_active: true,
         sort_order: next
       };
@@ -10019,7 +10049,7 @@ function ManagedListDialog({
     setErr('');
     try {
       const patch = {
-        name: (r.name || '').trim(),
+        [K]: (r.name || '').trim(),
         is_active: r.is_active !== false
       };
       if (colour) patch.color = r.color || null;
@@ -10062,10 +10092,9 @@ function ManagedListDialog({
     ...patch
   } : x));
   useEffect(() => {
-    setList((rows || []).map(r => ({
-      ...r
-    })));
-  }, [rows]);
+    setList(norm(rows));
+  }, [rows]); // eslint-disable-line
+
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
     onMouseDown: e => {
@@ -10106,11 +10135,12 @@ function ManagedListDialog({
     className: "small subtle"
   }, "Nothing on the list yet."), list.map(r => /*#__PURE__*/React.createElement("div", {
     key: r.id,
-    className: `mlist-row${r.is_active === false ? ' is-off' : ''}`
+    className: `mlist-row${r.is_active === false ? ' is-off' : ''}${locked(r) ? ' is-locked' : ''}`
   }, colour && /*#__PURE__*/React.createElement("input", {
     type: "color",
     className: "swatch",
     value: r.color || '#64748B',
+    disabled: locked(r),
     onChange: e => upd(r.id, {
       color: e.target.value
     }),
@@ -10118,10 +10148,15 @@ function ManagedListDialog({
   }), /*#__PURE__*/React.createElement("input", {
     className: "input",
     value: r.name || '',
+    readOnly: locked(r),
+    title: locked(r) ? 'The system writes this one by name' : undefined,
     onChange: e => upd(r.id, {
       name: e.target.value
     })
-  }), /*#__PURE__*/React.createElement("button", {
+  }), locked(r) ? /*#__PURE__*/React.createElement("span", {
+    className: "mlist-lock",
+    title: lockNote || 'A function writes this value by name, so renaming or removing it ' + 'would break what reads it.'
+  }, "🔒 built in") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     disabled: busy,
     title: r.is_active === false ? 'Put it back in the dropdown' : 'Take it out of the dropdown, keep every record',
@@ -10143,7 +10178,7 @@ function ManagedListDialog({
     className: "btn btn-danger small",
     disabled: busy,
     onClick: () => remove(r)
-  }, "Delete")))), /*#__PURE__*/React.createElement("div", {
+  }, "Delete"))))), /*#__PURE__*/React.createElement("div", {
     className: "mlist-add"
   }, colour && /*#__PURE__*/React.createElement("input", {
     type: "color",
@@ -29885,7 +29920,16 @@ function AdminVoucherModal({
     className: "select",
     value: method,
     onChange: e => setMethod(e.target.value)
-  }, /*#__PURE__*/React.createElement("option", null, "Cash"), /*#__PURE__*/React.createElement("option", null, "Bank Transfer"), /*#__PURE__*/React.createElement("option", null, "Cheque"), /*#__PURE__*/React.createElement("option", null, "DuitNow"), /*#__PURE__*/React.createElement("option", null, "Card"), /*#__PURE__*/React.createElement("option", null, "Other"))), /*#__PURE__*/React.createElement("div", {
+  }, (() => {
+    const opts = activeMethods().map(m => m.label);
+    // A voucher written under a method since retired keeps
+    // showing it, or opening an old one to fix a typo would
+    // silently change how it was paid.
+    if (method && !opts.includes(method)) opts.push(method);
+    return opts.map(l => /*#__PURE__*/React.createElement("option", {
+      key: l
+    }, l));
+  })())), /*#__PURE__*/React.createElement("div", {
     className: "field",
     style: {
       margin: 0
@@ -35352,7 +35396,9 @@ function AdminCrewView({
   crewDocUrl,
   deleteCrewDoc,
   setProbation,
-  confirmProbation
+  confirmProbation,
+  employmentTypes,
+  onReloadTypes
 }) {
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -36002,6 +36048,8 @@ function AdminCrewView({
   }), modal?.kind === 'edit' && /*#__PURE__*/React.createElement(AdminEmployeeModal, {
     existing: modal.data,
     canGrantAccess: canManageLogins,
+    employmentTypes: employmentTypes,
+    onReloadTypes: onReloadTypes,
     onSave: async d => {
       await saveEmployee(d, modal.data?.id);
       setModal(null);
@@ -36925,12 +36973,30 @@ function AdminPromoPreviewModal({
     }
   }, "This is exactly how the promo will render on the website. Timing depends on the schedule you set."))));
 }
+// The six the bundle used to hard-code. Still here, as the fallback for
+// a database where supabase_employment_types.sql has not been run yet:
+// an empty dropdown on the crew form would look like a broken screen
+// rather than like a migration that is pending.
+const EMPLOYMENT_TYPE_FALLBACK = ['Full-time', PROBATION_TYPE, 'Part-time', 'Contract', 'Intern', 'Other'];
+// What the crew form should offer: the table where there is one, the old
+// list where there is not, and ALWAYS whatever this person is already
+// on -- a value retired last month must not silently change on the next
+// save of somebody who still holds it.
+function employmentTypeOptions(types, current) {
+  const live = (types || []).filter(t => t.is_active !== false).map(t => t.name).filter(Boolean);
+  const base = live.length ? live : EMPLOYMENT_TYPE_FALLBACK.slice();
+  if (current && !base.includes(current)) base.push(current);
+  return base;
+}
 function AdminEmployeeModal({
   existing,
   onSave,
   onClose,
-  canGrantAccess
+  canGrantAccess,
+  employmentTypes,
+  onReloadTypes
 }) {
+  const [manageTypes, setManageTypes] = useState(false);
   const [d, setD] = useState({
     full_name: existing?.full_name || '',
     emp_no: existing?.emp_no || '',
@@ -36961,6 +37027,7 @@ function AdminEmployeeModal({
       payload[k] = v === '' ? null : v;
     });
     payload.full_name = d.full_name.trim();
+
     // Never written from here. Access is a property of the person's role, and
     // a crew record that could also grant it would be a second answer to the
     // same question — which is how two sources of truth start.
@@ -37077,11 +37144,33 @@ function AdminEmployeeModal({
     style: {
       margin: 0
     }
-  }, /*#__PURE__*/React.createElement("label", null, "Employment type"), /*#__PURE__*/React.createElement("select", {
+  }, /*#__PURE__*/React.createElement("label", {
+    className: "lbl-manage"
+  }, "Employment type", onReloadTypes && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: "manage-link",
+    onClick: () => setManageTypes(true)
+  }, "Manage")), /*#__PURE__*/React.createElement("select", {
     className: "select",
     value: d.employment_type,
     onChange: e => up('employment_type', e.target.value)
-  }, /*#__PURE__*/React.createElement("option", null, "Full-time"), /*#__PURE__*/React.createElement("option", null, PROBATION_TYPE), /*#__PURE__*/React.createElement("option", null, "Part-time"), /*#__PURE__*/React.createElement("option", null, "Contract"), /*#__PURE__*/React.createElement("option", null, "Intern"), /*#__PURE__*/React.createElement("option", null, "Other"))), /*#__PURE__*/React.createElement("div", {
+  }, employmentTypeOptions(employmentTypes, d.employment_type).map(t => /*#__PURE__*/React.createElement("option", {
+    key: t
+  }, t)))), manageTypes && /*#__PURE__*/React.createElement(ManagedListDialog, {
+    title: "Manage employment types",
+    table: "employment_types",
+    rows: employmentTypes || [],
+    note: "What a crew member is employed as. Two of these are written by the system when somebody is put on or taken off probation, so they are locked; the rest are yours.",
+    lockNote: "set_probation() and confirm_probation() write this exact string onto the crew row, and the probation list finds people by comparing to it.",
+    usedBy: async r => {
+      const rows = await rest('admin_employees?select=id&employment_type=eq.' + encodeURIComponent(r.name) + '&limit=1000').catch(() => []);
+      return (rows || []).length;
+    },
+    onClose: () => setManageTypes(false),
+    onReload: async () => {
+      if (onReloadTypes) await onReloadTypes();
+    }
+  }), /*#__PURE__*/React.createElement("div", {
     className: "field",
     style: {
       margin: 0
