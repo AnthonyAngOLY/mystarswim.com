@@ -387,6 +387,56 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
     });
   }
 
+  // ── THE FLYER IS ONE PAGE OF A4, OR IT IS NOT A FLYER ─────────────────
+  // Two things made it silently spill onto a second sheet while it was
+  // being written, and neither is visible on screen:
+  //
+  //   A responsive breakpoint that was not scoped to `screen`. A4 at
+  //   96dpi is 703px wide, under the 820px phone breakpoint, so every
+  //   grid stacked during print and the flyer became two pages of one
+  //   column.
+  //
+  //   min-height:273mm, which gives the sheet its shape on screen and
+  //   then adds a floor to content that already fills the page.
+  //
+  // The failure is a second sheet that is nearly empty, found by whoever
+  // is standing at the printer with a ream of paper.
+  await step('the parent flyer prints on exactly one A4 page', async () => {
+    const p = await browser.newPage();
+    await p.goto(BASE + '/parent-flyer.html', { waitUntil: 'networkidle' });
+    const pdf = await p.pdf({ format: 'A4', printBackground: true });
+    await p.close();
+    // Counting /Type /Page without matching /Type /Pages, which is the
+    // one page-tree node and would always add one.
+    const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page(?![s])/g) || []).length;
+    eq(pages, 1, 'the flyer prints on ' + pages + ' A4 pages');
+  });
+
+  await step('and it carries the QR, the address and the company name', async () => {
+    const f = read('parent-flyer.html');
+    ok(f.includes('qr-app.png'),
+       'the flyer has no QR, so a parent has to type the address from a poster');
+    ok(f.includes('mystarswim.com/get'),
+       'the printed address is missing, so the QR is the only way in');
+    // The LEGAL name, with the full stops, because this is a customer
+    // document. And the OPERATING address, not the registered one: a
+    // parent reading this is being told where to come and swim.
+    ok(f.includes('STAR SWIM SDN. BHD.'),
+       'the flyer does not carry the legal name with its full stops');
+    ok(f.includes('Jalan Sultan Abdul Jalil'),
+       'the flyer gives the registered address or none at all; a customer '
+       + 'document takes the operating address, which is where they come to swim');
+    ok(!/Intan Business Centre/i.test(f),
+       'the flyer prints the REGISTERED address. That one is for registries, '
+       + 'LHDN and banks — nobody swims there.');
+    // join-character.png has Nike swooshes on the shoes, plainly visible
+    // at print size. Fine on a screen nobody studies; not fine on a
+    // commercial printed flyer. See BRAND.md.
+    ok(!f.includes('join-character.png'),
+       'the flyer uses join-character.png, which has a third-party logo on '
+       + 'the shoes and must not go to a printer');
+  });
+
   await step('/get reaches the landing page, not a 404', async () => {
     const p = await browser.newPage();
     const res = await p.goto(BASE + '/get', { waitUntil: 'networkidle' });
