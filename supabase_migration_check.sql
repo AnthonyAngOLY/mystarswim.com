@@ -289,18 +289,34 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.roster_weeks') is not null
            then 'IN' else 'NOT IN' end),
   (50, 'supabase_class_credit_policy.sql', 'replacement policy, emergencies, negative credits',
+      -- The table AND credit_move(), which is where the no-credit path
+      -- lives: it writes the ledger row as 'attendance_unpaid' when a
+      -- swimmer is marked with nothing left to spend. Entry 51 used to
+      -- look for that string inside mark_attendance, which is the wrong
+      -- function in the wrong file -- see the note there.
       case when to_regclass('public.class_policy_settings') is not null
+             and exists (select 1 from fn where n='credit_move'
+                                            and src like '%attendance_unpaid%')
            then 'IN' else 'NOT IN' end),
   (51, 'supabase_coach_roster.sql', 'the coach''s class list — run AFTER the file above',
       -- Three markers, because this file has been re-run twice and an old
       -- copy still leaves the functions behind. All three or it is not the
       -- version that is in the repo: the weekday fix, the draft gate, and
       -- the no-credit confirm.
+      -- THE THIRD CONDITION USED TO BE `mark_attendance src like
+      -- '%attendance_unpaid%'`, and it reported NOT IN on a database
+      -- where this file was fully installed. That string is not in this
+      -- file at all: the no-credit path moved into credit_move(), which
+      -- supabase_class_credit_policy.sql owns and entry 50 now checks.
+      --
+      -- A marker has to test the file it is standing next to. This one
+      -- was testing a neighbour's work, so it went false the day that
+      -- neighbour refactored -- and what it then told somebody to do was
+      -- re-create mark_attendance, a function every phone in the centre
+      -- calls by name.
       case when exists (select 1 from fn where n='get_my_session_roster'
                                            and src like '%weekday - 1%'
                                            and src like '%roster_week_is_live%')
-             and exists (select 1 from fn where n='mark_attendance'
-                                            and src like '%attendance_unpaid%')
            then 'IN' else 'NOT IN' end),
   (52, 'supabase_refund_documents.sql', 'credit notes, refund references, proof of transfer',
       case when to_regclass('public.credit_notes') is not null

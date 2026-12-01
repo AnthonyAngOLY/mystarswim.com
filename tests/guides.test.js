@@ -412,8 +412,78 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
     eq(pages, 1, 'the flyer prints on ' + pages + ' A4 pages');
   });
 
+  // ── FULL BLEED IS A PROMISE ABOUT WHERE THE WORDS ARE ────────────────
+  // The hero runs off the top and both sides on purpose, so there is no
+  // white border. That only works because colour is the only thing out
+  // there: an office laser cannot print the outer 4-5mm of a sheet and
+  // silently clips it, and a commercial printer trims to the line.
+  //
+  // So the rule is: background may touch the edge, A WORD MAY NOT. The
+  // moment somebody moves the footer or the brand row outward, the flyer
+  // starts coming out of the office machine with a line missing — and
+  // nothing on screen shows it, because on screen there is no trim.
+  await step('no text on the flyer sits in the bleed', async () => {
+    const p = await browser.newPage();
+    await p.setViewportSize({ width: 794, height: 1400 });
+    await p.goto(BASE + '/parent-flyer.html', { waitUntil: 'networkidle' });
+    await p.emulateMedia({ media: 'print' });
+    await p.waitForTimeout(300);
+    const r = await p.evaluate(() => {
+      const mm = x => x / 96 * 25.4;
+      const sh = document.querySelector('.sheet').getBoundingClientRect();
+      let worst = { d: 999, what: '(nothing measured)' }, seen = 0;
+      // EVERY TEXT NODE, measured with a Range.
+      //
+      // This walked leaf ELEMENTS first and had a hole big enough to
+      // drive the footer through: the company block is a <b> and three
+      // bare text nodes, so the <b> was measured and the three lines
+      // under it -- the address and the phone number, the lowest text on
+      // the sheet -- were not, because their parent has a child element
+      // and was skipped. Pushing the foot into the bleed did not fail
+      // this. A Range has no such blind spot: it measures the text.
+      const w = document.createTreeWalker(document.querySelector('.sheet'),
+                                          NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        if (!(t.nodeValue || '').trim()) continue;
+        const rg = document.createRange();
+        rg.selectNodeContents(t);
+        const b = rg.getBoundingClientRect();
+        if (!b.width || !b.height) continue;
+        seen++;
+        const d = mm(Math.min(b.left - sh.left, sh.right - b.right,
+                              b.top - sh.top, sh.bottom - b.bottom));
+        if (d < worst.d) worst = { d: +d.toFixed(1), what: t.nodeValue.trim().slice(0, 44) };
+      }
+      return { worst, seen, height: +mm(sh.height).toFixed(1) };
+    });
+    await p.close();
+    // A pass means nothing if the walk found nothing.
+    // The flyer holds 29 runs of text. A floor of 20 says the walk
+    // found the page rather than an empty selector, without pinning the
+    // number so that adding a line breaks the test.
+    ok(r.seen >= 20, 'only ' + r.seen + ' pieces of text were measured, so this is '
+       + 'not looking at the flyer and a pass here means nothing');
+    // 10mm, not 14: the design uses 14 and this is the line past which
+    // an office laser would actually start eating words.
+    ok(r.worst.d >= 10,
+       'text sits ' + r.worst.d + 'mm from the trim edge, inside the bleed, so a '
+       + 'printer that cannot reach the edge will clip it: "' + r.worst.what + '"');
+    // And it still has to fit, with room for another machine's fonts to
+    // measure a millimetre wider.
+    ok(r.height <= 293,
+       'the sheet is ' + r.height + 'mm tall against A4\'s 297mm — too close to '
+       + 'the edge to survive different font metrics without spilling');
+  });
+
   await step('and it carries the QR, the address and the company name', async () => {
     const f = read('parent-flyer.html');
+    // FULL BLEED IS DECLARED, not implied. Put a page margin back and
+    // the hero stops reaching the paper edge — which is the whole look,
+    // and is invisible to a test that measures text against the sheet
+    // rather than against the paper.
+    ok(/@page\s*\{[^}]*margin\s*:\s*0\b/.test(f),
+       'the print rules no longer set @page margin:0, so the flyer prints '
+       + 'inside a white border instead of bleeding off the edge');
     ok(f.includes('qr-app.png'),
        'the flyer has no QR, so a parent has to type the address from a poster');
     ok(f.includes('mystarswim.com/get'),

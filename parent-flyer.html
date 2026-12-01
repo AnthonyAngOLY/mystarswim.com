@@ -40,39 +40,60 @@
                    "Helvetica Neue",Arial,sans-serif;
        -webkit-font-smoothing:antialiased; padding:22px 14px 60px}
 
-  /* ── The sheet. A4 at 96dpi is 794 × 1123; this is the printable
-        area inside a 12mm margin. On screen it is the same box, so
-        what you check is what comes out. ─────────────────────────── */
-  .sheet{width:188mm; min-height:273mm; margin:0 auto; background:var(--surface);
-         border:1px solid var(--border); border-radius:14px;
-         padding:13mm 13mm 10mm; position:relative; overflow:hidden}
+  /* ── The sheet IS the paper. FULL BLEED. ────────────────────────
+        210 x 297mm with no page margin, so the hero runs off every
+        edge instead of floating in a white border.
 
-  /* The wave band behind the header, in the logo's own two blues. */
-  .wash{position:absolute; left:0; right:0; top:0; height:52mm;
-        background:linear-gradient(170deg,#E0F2FE 0%, #F4FBFF 72%, #fff 100%)}
-  .wash svg{position:absolute; left:0; bottom:-1px; width:100%; height:16mm; display:block}
-  /* :not(.wash), because this has the same specificity as the .wash rule
-     above and comes after it — so a bare `.sheet > *` turned the wave
-     band from absolute back into relative, put it in the flow, and left
-     62mm of empty blue above the logo on every print. */
-  .sheet > *:not(.wash){position:relative}
+        THE SAFETY MARGIN IS THE WHOLE TRICK. Colour may run to the
+        trim; TEXT MAY NOT. --safe is 14mm, and every word on this
+        sheet sits inside it. A commercial printer trims to the edge
+        and gets the hero edge to edge. An office laser cannot print
+        the outer 4-5mm of any sheet, so it quietly clips that much
+        background — and because nothing but background is out there,
+        the flyer still reads correctly off the machine in the office.
+        That is the difference between designing for bleed and simply
+        deleting the margin. ───────────────────────────────────────── */
+  .sheet{--safe:14mm;
+         width:210mm; min-height:297mm; margin:0 auto; background:var(--surface);
+         padding:0 var(--safe) var(--safe); position:relative; overflow:hidden;
+         border-radius:14px; border:1px solid var(--border)}
 
-  .brandrow{display:flex; align-items:center; gap:4mm; margin-bottom:6mm}
-  .brandrow img{width:17mm; height:17mm; object-fit:contain}
-  .bname{font-size:15pt; font-weight:800; letter-spacing:-.2px; line-height:1.15}
-  .bsub{font-size:9.5pt; color:var(--muted)}
-  .newpill{margin-left:auto; background:var(--primary); color:#fff;
+  /* ── The hero, off the top and both sides ──────────────────────── */
+  /* Pulled out of the sheet's side padding with a negative margin so it
+     reaches the paper edge, and given that padding back inside, so the
+     words stay in the safe area while the colour does not. */
+  .hero{margin:0 calc(var(--safe) * -1) 5mm;
+        padding:9mm var(--safe) 0;
+        background:linear-gradient(168deg,#0EA5E9 0%, #0C7FC4 55%, #0A6AAE 100%);
+        color:#fff; position:relative}
+  /* The wave is the hero's bottom edge, in the page colour, so the band
+     ends in water rather than in a ruled line. */
+  .hero .wave{display:block; width:100%; height:9mm; margin-top:4mm}
+  .hero h1{color:#fff}
+  .hero h1 .hl{color:#BAE6FD}
+  .hero .lede{color:#D8EFFB; margin-bottom:0}
+  .brandrow{display:flex; align-items:center; gap:4mm; margin-bottom:5mm}
+  /* The logo is a two-blue circle and the hero is blue. On a white chip
+     it stays the mark; straight on the band its top half disappears. */
+  .brandrow .chip{width:18mm; height:18mm; border-radius:50%; background:#fff;
+                  display:flex; align-items:center; justify-content:center;
+                  flex:0 0 auto}
+  .brandrow .chip img{width:15mm; height:15mm; object-fit:contain}
+  .bname{font-size:15pt; font-weight:800; letter-spacing:-.2px; line-height:1.15;
+         color:#fff}
+  .bsub{font-size:9.5pt; color:#BAE6FD}
+  .newpill{margin-left:auto; background:#fff; color:#0A6AAE;
            font-size:8.5pt; font-weight:800; letter-spacing:.09em;
            text-transform:uppercase; padding:2mm 4mm; border-radius:999px;
            white-space:nowrap}
 
-  h1{font-size:23pt; line-height:1.12; font-weight:800; letter-spacing:-.5px;
-     margin-bottom:3.5mm; max-width:150mm}
+  h1{font-size:22pt; line-height:1.12; font-weight:800; letter-spacing:-.5px;
+     margin-bottom:3mm; max-width:160mm}
   h1 .hl{color:var(--primary-press)}
-  .lede{font-size:11pt; color:#33485C; max-width:150mm; margin-bottom:5mm}
+  .lede{font-size:11pt; color:#33485C; max-width:160mm; margin-bottom:5mm}
 
   /* ── The three reasons ──────────────────────────────────────────── */
-  .reasons{display:grid; grid-template-columns:repeat(3,1fr); gap:4mm; margin-bottom:5mm}
+  .reasons{display:grid; grid-template-columns:repeat(3,1fr); gap:4mm; margin-bottom:4mm}
   .r{background:var(--surface); border:1px solid var(--border); border-radius:11px;
      padding:4mm 4mm 4.5mm}
   .r .ic{width:12mm; height:12mm; object-fit:contain; display:block; margin-bottom:2.5mm}
@@ -82,7 +103,7 @@
   /* ── Scan panel ─────────────────────────────────────────────────── */
   .scan{display:flex; gap:7mm; align-items:center;
         background:var(--primary-soft); border:1px solid #BAE6FD;
-        border-radius:13px; padding:5mm 6mm; margin-bottom:5mm}
+        border-radius:13px; padding:5mm 6mm; margin-bottom:4mm}
   .scan img.qr{width:35mm; height:35mm; display:block; background:#fff;
                border-radius:8px; padding:2mm; flex:0 0 auto}
   .scan h2{font-size:14pt; font-weight:800; margin-bottom:2mm; color:var(--primary-on-soft)}
@@ -91,7 +112,7 @@
        font-size:11.5pt; font-weight:700; color:var(--primary-on-soft)}
 
   /* ── Signing in, in three ──────────────────────────────────────── */
-  .how{border:1px solid var(--border); border-radius:11px; padding:4mm 5mm; margin-bottom:4mm}
+  .how{border:1px solid var(--border); border-radius:11px; padding:4mm 5mm; margin-bottom:2mm}
   .how h3{font-size:10.5pt; font-weight:800; margin-bottom:3mm}
   .steps{display:grid; grid-template-columns:repeat(3,1fr); gap:5mm}
   .st{display:flex; gap:2.5mm; align-items:flex-start}
@@ -103,8 +124,8 @@
 
   /* ── Stage strip ────────────────────────────────────────────────── */
   .strip{display:flex; align-items:center; justify-content:space-between;
-         gap:2mm; margin-bottom:4mm; padding:0 1mm}
-  .strip img{width:16mm; height:16mm; object-fit:contain}
+         gap:2mm; margin-bottom:3mm; padding:0 1mm}
+  .strip img{width:14mm; height:14mm; object-fit:contain}
   .strip .cap{font-size:8.5pt; color:var(--muted); text-align:right;
               max-width:38mm; line-height:1.4}
 
@@ -131,13 +152,17 @@
   .hint{width:188mm; margin:0 auto 7mm; font-size:10pt; color:var(--muted)}
 
   @media print{
-    @page{size:A4; margin:12mm}
+    /* FULL BLEED: no page margin at all. The sheet IS the paper and the
+       hero runs off the top and both sides. Every word sits inside the
+       14mm safety margin, so a printer that cannot reach the edge clips
+       background and nothing else. */
+    @page{size:A4; margin:0}
     body{background:#fff; padding:0}
-    /* min-height:auto, or the 273mm floor from the screen view adds
+    /* min-height:auto, or the 297mm floor from the screen view adds
        itself to content that already fills the page and spills a nearly
        empty second sheet. */
-    .sheet{width:auto; min-height:auto; border:0; border-radius:0; padding:0;
-           box-shadow:none}
+    .sheet{width:210mm; min-height:auto; border:0; border-radius:0;
+           padding:0 var(--safe) var(--safe); box-shadow:none}
     .wa,.hint{display:none !important}
     /* Backgrounds are the design, not decoration: without this the wave
        band, the scan panel and the blue pill all print as white boxes
@@ -162,28 +187,28 @@
    dialog, or the blue panels come out white.</p>
 
 <div class="sheet">
-  <div class="wash">
-    <svg viewBox="0 0 1200 90" preserveAspectRatio="none" aria-hidden="true">
+  <div class="hero">
+    <div class="brandrow">
+      <span class="chip"><img src="./logo.png" alt="Star Swim" /></span>
+      <div>
+        <div class="bname">Star Swim</div>
+        <div class="bsub">Ipoh, Perak</div>
+      </div>
+      <div class="newpill">New · the parent app</div>
+    </div>
+
+    <h1>You have been watching through <span class="hl">a glass window</span>.
+        Now you can see the scoreboard.</h1>
+
+    <p class="lede">Every skill your swimmer ticks off, every stage they
+       finish and every certificate waiting to be collected — on your phone,
+       the moment the coach marks it at the poolside.</p>
+
+    <svg class="wave" viewBox="0 0 1200 90" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0,54 C150,14 310,88 470,54 C630,20 790,84 950,54 C1070,31 1140,48 1200,58 L1200,90 L0,90 Z"
             fill="#ffffff"/>
     </svg>
   </div>
-
-  <div class="brandrow">
-    <img src="./logo.png" alt="Star Swim" />
-    <div>
-      <div class="bname">Star Swim</div>
-      <div class="bsub">Ipoh, Perak</div>
-    </div>
-    <div class="newpill">New · the parent app</div>
-  </div>
-
-  <h1>You have been watching through <span class="hl">a glass window</span>.
-      Now you can see the scoreboard.</h1>
-
-  <p class="lede">Every skill your swimmer ticks off, every stage they
-     finish and every certificate waiting to be collected — on your phone,
-     the moment the coach marks it at the poolside.</p>
 
   <div class="reasons">
     <div class="r">
