@@ -20333,12 +20333,23 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
 
     {/* Somebody waiting to join is work, so it goes above the roster — but
         only while there is someone. An empty panel pushing the roster down
-        every single visit is how a useful thing becomes an irritation. The
-        link itself is a tool you reach for on purpose, so it lives below.
-        Both are hidden until the migration has run, rather than offering a
-        link that cannot be generated. */}
+        every single visit is how a useful thing becomes an irritation.
+        Hidden until the migration has run, rather than offering a link
+        that cannot be generated. */}
     {onboardReady && canManageLogins && pendingApplications > 0 &&
       <CrewApplicationsPanel applications={applications} decide={decideApplication} />}
+
+    {/* TAKING SOMEBODY ON, IN ORDER, ABOVE THE ROSTER. Send them the
+        link, approve what comes back, hand them the app. Anthony asked
+        for it here: these two were below the crew table, which put the
+        three steps of one job on either side of a list that has nothing
+        to do with any of them.
+
+        It costs two cards of scroll before the roster on every visit,
+        which is the reason they were at the bottom. That trade is his to
+        make and he has made it. */}
+    {onboardReady && canManageLogins && <OnboardLinkPanel getOnboardLink={getOnboardLink} />}
+    <StaffAppView employees={employees} />
 
     {filtered.length===0 ? <div className="empty" style={{padding:30}}>{showingArchive ? 'Nobody is archived. Mark a leaver Inactive, then archive them from their row.' : ((employees||[]).length===0 ? 'No employees yet. Click "+ Add employee" to add your first record.' : 'No employees match. Try a different search.')}</div>
       : <div className="card" style={{padding:0,overflow:'hidden'}}>
@@ -20433,14 +20444,9 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
         </div>}
 
 
-    {/* The link is a tool you reach for on purpose, so it sits below the
-        roster rather than in front of it every visit. */}
-    {onboardReady && canManageLogins && <OnboardLinkPanel getOnboardLink={getOnboardLink} />}
-
-    {/* Giving somebody the app is the last step of taking them on, so it
-        sits under the onboarding link rather than on the Attendance
-        screen, which is for watching today. */}
-    <StaffAppView employees={employees} />
+    {/* Settled applications only — the history of who was taken on. The
+        ones still waiting on a decision are above the roster, where work
+        belongs. */}
     {onboardReady && canManageLogins && pendingApplications === 0 && (applications||[]).length > 0 &&
       <CrewApplicationsPanel applications={applications} decide={decideApplication} />}
 

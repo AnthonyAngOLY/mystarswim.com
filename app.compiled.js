@@ -35872,6 +35872,10 @@ function AdminCrewView({
   }, "Archived crew keep every record — attendance history, dates worked, banking details — but are out of the crew roster and cannot be picked for a session. Restore puts them back as ", /*#__PURE__*/React.createElement("b", null, "Inactive"), ".")), onboardReady && canManageLogins && pendingApplications > 0 && /*#__PURE__*/React.createElement(CrewApplicationsPanel, {
     applications: applications,
     decide: decideApplication
+  }), onboardReady && canManageLogins && /*#__PURE__*/React.createElement(OnboardLinkPanel, {
+    getOnboardLink: getOnboardLink
+  }), /*#__PURE__*/React.createElement(StaffAppView, {
+    employees: employees
   }), filtered.length === 0 ? /*#__PURE__*/React.createElement("div", {
     className: "empty",
     style: {
@@ -36115,11 +36119,7 @@ function AdminCrewView({
         data: e
       })
     }, "×"))));
-  }))))), onboardReady && canManageLogins && /*#__PURE__*/React.createElement(OnboardLinkPanel, {
-    getOnboardLink: getOnboardLink
-  }), /*#__PURE__*/React.createElement(StaffAppView, {
-    employees: employees
-  }), onboardReady && canManageLogins && pendingApplications === 0 && (applications || []).length > 0 && /*#__PURE__*/React.createElement(CrewApplicationsPanel, {
+  }))))), onboardReady && canManageLogins && pendingApplications === 0 && (applications || []).length > 0 && /*#__PURE__*/React.createElement(CrewApplicationsPanel, {
     applications: applications,
     decide: decideApplication
   }), modal?.kind === 'edit' && /*#__PURE__*/React.createElement(AdminEmployeeModal, {

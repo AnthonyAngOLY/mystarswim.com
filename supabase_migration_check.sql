@@ -16,8 +16,9 @@
 --    NOT IN       it is not — run the file
 --    SUPERSEDED   a later file replaced everything this one did, so
 --                 there is nothing left to look for. Not a problem.
---    CHECK BY EYE  the file only moves data, so there is no object to
---                 find. The note says what to look at instead.
+--    CHECK BY EYE  there is no object to find, either because the file
+--                 only moves data or because what it changes does not
+--                 exist on this database. The note says what instead.
 --
 --  One query, one result. Run it and paste the whole thing back.
 -- ════════════════════════════════════════════════════════════════════════
@@ -57,7 +58,34 @@ cnt as (
            select 1 from information_schema.columns
             where table_schema='public' and table_name='pools'
               and column_name='location_id') then 'select 0 as c'
-         else 'select count(*) as c from pools where location_id is null' end)
+         else 'select count(*) as c from pools where location_id is null' end),
+
+      -- ── The syllabuses, which are DATA and not objects ──────────────
+      -- Four files install a ladder rather than a table, so there is no
+      -- function or column to find: the rows they insert ARE the thing.
+      -- Guarded like the rest, because grading_programs does not exist
+      -- on a database that never ran supabase_grading_programs.sql and
+      -- the query is parsed before any guard could stop it.
+      ('syl_mas', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_programs where name ilike ''%BADGES%''' end),
+      ('syl_passport', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_programs where name = ''Swim Passport''' end),
+      ('syl_starters', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_programs where name = ''Swim Starters''' end),
+      -- The passport's own wording, as the 30 November book prints it.
+      ('syl_wording', case when to_regclass('public.grading_tasks') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_tasks
+                where name = ''Back float assisted, head on shoulder''' end),
+      -- The wording the passport NO LONGER uses. This one is right when
+      -- it is ZERO, which is why it is counted rather than looked for.
+      ('syl_parent_left', case when to_regclass('public.grading_tasks') is null then 'select 0 as c'
+         else 'select count(*) as c from grading_tasks
+                where name ilike ''%with a parent%''
+                   or coalesce(description, '''') ilike ''%with a parent%''' end),
+      -- pg_cron lives in its own schema and is not installed everywhere.
+      ('cron_reminders', case when to_regclass('cron.job') is null then 'select 0 as c'
+         else 'select count(*) as c from cron.job
+                where jobname like ''star-swim-%reminders''' end)
     ) as n(what, q)
 ),
 chk (ord, file, adds, state) as (values
@@ -277,6 +305,216 @@ chk (ord, file, adds, state) as (values
       -- the settings columns that file adds.
       case when exists (select 1 from fn where n='parent_login_check')
              and exists (select 1 from fn where n='parent_login_record')
+           then 'IN' else 'NOT IN' end),
+
+  -- ── Talking to parents ──────────────────────────────────────────────
+  (56, 'supabase_parent_messages_v2.sql', 'class reminders, absences, payments, replacements',
+      case when exists (select 1 from fn where n='send_class_reminders')
+             and exists (select 1 from fn where n='send_replacement_reminders')
+           then 'IN' else 'NOT IN' end),
+  (57, 'supabase_parent_messages_schedule.sql', 'the reminders run on their own, hourly',
+      -- pg_cron, which lives in its own schema and is not installed
+      -- everywhere. NOT IN here means the functions above exist and
+      -- nothing is calling them, which looks exactly like a messaging
+      -- system that has quietly stopped.
+      case when coalesce((select v from cnt where what='cron_reminders'), 0) > 0
+           then 'IN' else 'NOT IN' end),
+  (58, 'supabase_attendance_correction.sql', 'a parent can say an absence is wrong',
+      case when exists (select 1 from fn where n='parent_mark_corrected')
+             and exists (select 1 from col where t='parent_messages' and c='flagged_at')
+           then 'IN' else 'NOT IN' end),
+  (59, 'supabase_parent_access_archived.sql', 'an archived family is signed out, not left holding the door',
+      case when exists (select 1 from fn where n='parent_account_is_live')
+           then 'IN' else 'NOT IN' end),
+  (60, 'supabase_account_numbers.sql', 'an account number a parent can say over the phone',
+      case when exists (select 1 from col where t='parent_accounts' and c='account_no')
+             and exists (select 1 from fn where n='find_account')
+           then 'IN' else 'NOT IN' end),
+
+  -- ── Invoicing, money and the books ──────────────────────────────────
+  (61, 'supabase_customer_ic_tin.sql', 'the IC and TIN an e-invoice is matched on',
+      case when exists (select 1 from col where t='invoices' and c='account_tin')
+             and exists (select 1 from col where t='students' and c='guardian_tin')
+           then 'IN' else 'NOT IN' end),
+  (62, 'supabase_money_audit_trail.sql', 'payments, invoices and lines under the audit trail',
+      case when exists (select 1 from pg_trigger where tgname = 'payments_audit')
+             and exists (select 1 from pg_trigger where tgname = 'invoices_audit')
+           then 'IN' else 'NOT IN' end),
+  (63, 'supabase_view_security_invoker.sql', 'a summary view shows YOUR hours, not everybody''s',
+      -- What this file changes is WHOSE privileges the views read with,
+      -- which is a reloption -- invisible in the rows they return, and
+      -- the reason the bug it fixes is invisible too.
+      --
+      -- Three answers, not two. The views come from entry 1, so on a
+      -- database that has not run that there is nothing here for this
+      -- file to have done, and NOT IN would be a lie: it would read as
+      -- work outstanding when the work does not apply.
+      case when to_regclass('public.v_attendance_monthly') is null
+           then 'CHECK BY EYE'
+           when exists (
+             select 1 from pg_class c join pg_namespace s on s.oid = c.relnamespace
+              where s.nspname = 'public' and c.relkind = 'v'
+                and c.relname = 'v_attendance_monthly'
+                and array_to_string(c.reloptions, ',') like '%security_invoker=true%')
+           then 'IN' else 'NOT IN' end),
+  (64, 'supabase_fix_refunded_labels.sql', 'an invoice that was refunded says so',
+      -- Data only: it rewrites a status on invoices that already exist.
+      -- There is nothing left behind to find, and re-running it is
+      -- harmless, so it is not worth guessing at.
+      'CHECK BY EYE'),
+
+  -- ── Programmes that are not lessons ─────────────────────────────────
+  (65, 'supabase_terms_module.sql', 'Terms & Conditions, per branch and per programme',
+      case when to_regclass('public.terms_defaults') is not null
+             and exists (select 1 from fn where n='terms_for')
+           then 'IN' else 'NOT IN' end),
+  (66, 'supabase_programme_terms.sql', 'a term, and how long one is',
+      case when to_regclass('public.programme_terms') is not null
+             and exists (select 1 from fn where n='current_term')
+           then 'IN' else 'NOT IN' end),
+  (67, 'supabase_training_programmes.sql', 'training programmes, which are not lessons',
+      case when exists (select 1 from col where t='scheduler_lesson_types' and c='programme_type')
+           then 'IN' else 'NOT IN' end),
+  (68, 'supabase_training_months.sql', 'for a training programme, a credit is a month',
+      case when exists (select 1 from fn where n='add_training_months')
+             and exists (select 1 from fn where n='training_standing')
+           then 'IN' else 'NOT IN' end),
+  (69, 'supabase_training_months_opening.sql', 'months already trained before this system',
+      -- Data only, and a legitimate zero: a centre with no training
+      -- swimmers has nothing to post. Counting rows would report NOT IN
+      -- forever on a database where it had in fact been run.
+      'CHECK BY EYE'),
+
+  -- ── Health, and the phones in the wild ──────────────────────────────
+  (70, 'supabase_health_declarations.sql', 'what the parent actually told us about the child',
+      case when to_regclass('public.student_health_declarations') is not null
+             and exists (select 1 from fn where n='health_for_student')
+           then 'IN' else 'NOT IN' end),
+  (71, 'supabase_client_gate.sql', 'a phone too old to be trusted with marking is told so',
+      case when to_regclass('public.app_clients') is not null
+             and exists (select 1 from fn where n='require_client_build')
+           then 'IN' else 'NOT IN' end),
+
+  -- ── The syllabus ────────────────────────────────────────────────────
+  -- Run in this order. Several of these re-create the same functions,
+  -- so a file out of order does not fail -- it silently reinstates an
+  -- older answer, which is the whole reason this list is ordered.
+  (72, 'supabase_grading_programs.sql', 'programmes, milestones, tasks, and what a child has done',
+      case when to_regclass('public.grading_programs') is not null
+             and to_regclass('public.student_task_marks') is not null
+           then 'IN' else 'NOT IN' end),
+  (73, 'supabase_grading_coach.sql', 'ticking a task, from the poolside',
+      case when exists (select 1 from fn where n='mark_grading_task')
+           then 'IN' else 'NOT IN' end),
+  (74, 'supabase_grading_colours.sql', 'a colour per programme, and per level',
+      case when exists (select 1 from col where t='grading_milestones' and c='colour')
+           then 'IN' else 'NOT IN' end),
+  (75, 'supabase_grading_stage_labels.sql', 'what the badge actually says: a label per level',
+      case when exists (select 1 from col where t='grading_milestones' and c='label')
+           then 'IN' else 'NOT IN' end),
+  (76, 'supabase_grading_friendly_names.sql', 'the name a child reads, and the name the syllabus uses',
+      case when exists (select 1 from col where t='grading_milestones' and c='formal_name')
+           then 'IN' else 'NOT IN' end),
+  (77, 'supabase_grading_bands.sql', 'one passport again, in three bands',
+      case when exists (select 1 from col where t='grading_milestones' and c='band')
+           then 'IN' else 'NOT IN' end),
+  (78, 'supabase_grading_syllabus.sql', 'which syllabus a programme follows',
+      case when exists (select 1 from col where t='grading_programs' and c='syllabus_name')
+           then 'IN' else 'NOT IN' end),
+  (79, 'supabase_grading_certificates.sql', 'who has a certificate waiting',
+      case when exists (select 1 from fn where n='certificates_pending')
+           then 'IN' else 'NOT IN' end),
+  (80, 'supabase_grading_awards.sql', 'Self Rescue, Novice Swimmer, Competent Swimmer',
+      case when exists (select 1 from col where t='grading_milestones' and c='award_name')
+             and exists (select 1 from col where t='student_milestones' and c='award_claimed_at')
+           then 'IN' else 'NOT IN' end),
+  (81, 'supabase_grading_marked_by.sql', 'a tick says who made it',
+      case when exists (select 1 from fn where n='acting_person_name')
+           then 'IN' else 'NOT IN' end),
+  (82, 'supabase_grading_roster_date.sql', 'the coaches'' class list had no badges',
+      -- Both this and the file below fixed my_roster_grading, and
+      -- supabase_syllabus_on_package.sql then re-wrote it to ask
+      -- get_my_session_roster() instead -- so the date rule and the
+      -- identity rule now live over there, and entry 51 is what checks
+      -- them. Entry 90 checks that the delegation itself is in.
+      'SUPERSEDED'),
+  (83, 'supabase_grading_roster_identity.sql', 'still no badges: the wrong question about who',
+      'SUPERSEDED'),
+
+  -- ── The ladders themselves, which are DATA ──────────────────────────
+  -- These install rows, not objects. The counts come from the cnt block
+  -- at the top, guarded, because grading_programs does not exist on a
+  -- database that has not run entry 72.
+  (84, 'supabase_grading_mas_badges.sql', 'MAS BADGES — the seven-level Learn to Swim ladder',
+      case when coalesce((select v from cnt where what='syl_mas'), 0) > 0
+           then 'IN' else 'NOT IN' end),
+  (85, 'supabase_swim_passport_syllabus.sql', 'Swim Passport — Star Swim''s own eight stages',
+      case when coalesce((select v from cnt where what='syl_passport'), 0) > 0
+           then 'IN' else 'NOT IN' end),
+  (86, 'supabase_swim_passport_split.sql', 'the first split: Swim Starters out of the Passport',
+      -- It made Swim Starters, and supabase_swim_starters_split.sql
+      -- below made it again, differently -- closing the gap so Learn to
+      -- Swim runs 1 to 6. Both leave a programme of the same name, so
+      -- there is nothing here that tells the two apart. Entry 88 is the
+      -- one to read.
+      'SUPERSEDED'),
+  (87, 'supabase_swim_passport_wording.sql', 'the platform says what the printed passport says',
+      case when coalesce((select v from cnt where what='syl_wording'), 0) > 0
+           then 'IN' else 'NOT IN' end),
+  (88, 'supabase_swim_starters_split.sql', 'Swim Starters is its own syllabus; A and B leave the Passport',
+      case when coalesce((select v from cnt where what='syl_starters'), 0) > 0
+           then 'IN' else 'NOT IN' end),
+  (89, 'supabase_syllabus_no_parent_wording.sql', 'wording the passport no longer uses',
+      -- RIGHT WHEN IT IS ZERO. This file REMOVES a form of words, so
+      -- there is nothing to find -- only something that should no longer
+      -- be there. The second half of the test is that a ladder exists at
+      -- all, or an empty database would read as done.
+      case when coalesce((select v from cnt where what='syl_starters'), 0) = 0 then 'NOT IN'
+           when coalesce((select v from cnt where what='syl_parent_left'), 0) = 0
+           then 'IN' else 'NOT IN' end),
+
+  -- ── What the syllabus grew into ─────────────────────────────────────
+  (90, 'supabase_syllabus_on_package.sql', 'the syllabus moves from the lesson type to the package',
+      -- Two markers. The column is what the office edits; the delegation
+      -- is what stops my_roster_grading answering a different question
+      -- from the class list it sits beside.
+      case when exists (select 1 from col where t='packages' and c='grading_program_id')
+             and exists (select 1 from fn where n='student_syllabus_id')
+             and exists (select 1 from fn where n='my_roster_grading'
+                                            and src like '%get_my_session_roster%')
+           then 'IN' else 'NOT IN' end),
+  (91, 'supabase_syllabus_package_none.sql', 'a package can say "no syllabus" and mean it',
+      case when exists (select 1 from col where t='packages' and c='no_syllabus')
+           then 'IN' else 'NOT IN' end),
+  (92, 'supabase_syllabus_switch.sql', 'a swimmer who changes syllabus keeps the one they were on',
+      case when exists (select 1 from fn where n='delete_grading_program')
+             and exists (select 1 from fn where n='grading_program_swimmers')
+           then 'IN' else 'NOT IN' end),
+  (93, 'supabase_syllabus_task_videos.sql', 'a video against a task: what "good" looks like',
+      case when exists (select 1 from col where t='grading_tasks' and c='video_url')
+           then 'IN' else 'NOT IN' end),
+  (94, 'supabase_syllabus_multi_track.sql', 'a swimmer can be on more than one syllabus at once',
+      case when exists (select 1 from fn where n='student_syllabus_ids')
+           then 'IN' else 'NOT IN' end),
+
+  -- ── Certificates ────────────────────────────────────────────────────
+  (95, 'supabase_certificates_to_issue.sql', 'every certificate that is owed, awards included',
+      case when exists (select 1 from fn where n='certificates_to_issue')
+           then 'IN' else 'NOT IN' end),
+  (96, 'supabase_certificate_register.sql', 'issued, serialised, and then locked',
+      case when to_regclass('public.certificates_issued') is not null
+             and to_regclass('public.certificate_serials') is not null
+             and exists (select 1 from fn where n='issue_certificate')
+           then 'IN' else 'NOT IN' end),
+
+  -- ── The crew, and getting back into the app ─────────────────────────
+  (97, 'supabase_employment_types.sql', 'employment type becomes a list the office owns',
+      case when to_regclass('public.employment_types') is not null
+             and exists (select 1 from fn where n='employment_types_protect')
+           then 'IN' else 'NOT IN' end),
+  (98, 'supabase_staff_password_reset.sql', 'a coach resets their own password by SMS',
+      case when to_regclass('public.staff_otp_sends') is not null
+             and exists (select 1 from fn where n='staff_reset_check')
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════
@@ -314,17 +552,50 @@ select part, action, state, name, detail
     union all
 
     -- ── What the purge would clear ──────────────────────────────────────
-    -- Three files leave nothing behind to find, by design, and so are not
-    -- in the list above:
+    -- Three zeros below mean either the purge has run or there was never
+    -- anything to clear.
     --
-    --   supabase_migration_check.sql        this file
-    --   supabase_parent_phone_worklist.sql  read-only; the list shrinking
-    --                                       is the point
-    --   supabase_go_live_purge.sql          clears the trial attendance.
+    -- WHICH FILES ARE NOT IN THE LIST ABOVE, AND WHY
+    -- Everything in the repository that installs something is in it. The
+    -- rest are tools, and a tool has no "did I run it" to answer: you run
+    -- it when you want the answer and the answer is the output. Listing
+    -- them would put a permanent NOT IN beside files that are working
+    -- exactly as intended.
     --
-    -- supabase_attendance_clear_test_data.sql is the purge's predecessor
-    -- and the same applies. Three zeros below mean either the purge has
-    -- run or there was never anything to clear.
+    --   this file, and the guard it is usually run with:
+    --     supabase_migration_check.sql
+    --     supabase_rls_guard.sql          run after ANY file that makes a
+    --                                     table; its last query is the check
+    --
+    --   reports -- they read and print, and change nothing:
+    --     supabase_accounts_audit.sql            the books, and what is wrong
+    --     supabase_revenue_by_month.sql          billed / collected / owed
+    --     supabase_revenue_reconcile.sql         where the Revenue figure comes from
+    --     supabase_outstanding_truth.sql         does nobody owe us, or does the field only say so
+    --     supabase_invoice_party_details.sql     what an invoice knows about who it bills
+    --     supabase_invoice_receipt_pairing.sql   one receipt per invoice?
+    --     supabase_attendance_gaps.sql           classes only one person can mark
+    --     supabase_attendance_readiness.sql      can the coaches use the app this week
+    --     supabase_parent_launch_readiness.sql   how many parents can actually get in
+    --     supabase_parent_phone_worklist.sql     the list shrinking is the point
+    --     supabase_syllabus_icons_check.sql      which roundels will load
+    --     supabase_login_check.sql               why a Scheduler login is refused
+    --     supabase_signin_diagnose.sql           why "we could not check that just now"
+    --
+    --   one-off operations, run deliberately and not part of the schema:
+    --     supabase_go_live_purge.sql             clears the trial attendance
+    --     supabase_attendance_clear_test_data.sql  its predecessor
+    --     supabase_signin_reset_attempts.sql     clears one number, for a demo
+    --     supabase_signin_test_account.sql       a number the sign-in will answer
+    --
+    --   a repair whose fix now lives in the file it repaired:
+    --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql
+    --                                            (entry 54) grants correctly now
+    --
+    -- ADDING A FILE HERE OR ABOVE IS PART OF WRITING IT. This list fell
+    -- sixty files behind once, which is worse than having no list: it
+    -- reported a short, confident answer rather than an obviously
+    -- incomplete one.
     select 2,
            0,
            (case what when 'shifts' then 1 when 'punches' then 2 else 3 end),

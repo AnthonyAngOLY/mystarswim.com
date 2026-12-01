@@ -2861,6 +2861,25 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/<StaffAppView/.test(crew.slice(0, 40000)))
       throw new Error('AdminCrewView does not render StaffAppView, so moving it off '
         + 'Attendance left it nowhere at all');
+
+    // ── AND ABOVE THE ROSTER, NOT UNDER IT ───────────────────────────
+    // Send them the link, approve what comes back, hand them the app:
+    // three steps of one job. Below the table they sat on the far side
+    // of a list that has nothing to do with any of them, and nobody
+    // scrolled past the roster to find them.
+    const iLink  = crew.indexOf('<OnboardLinkPanel');
+    const iApp   = crew.indexOf('<StaffAppView');
+    const iTable = crew.indexOf('filtered.length===0');
+    if (iTable < 0) throw new Error('cannot find the crew table to measure against');
+    if (!(iApp > 0 && iApp < iTable))
+      throw new Error('the Staff app card is rendered after the crew table, so it is '
+        + 'back at the bottom of the page');
+    if (!(iLink > 0 && iLink < iTable))
+      throw new Error('the Onboarding link is below the crew table, split from the '
+        + 'Staff app card it belongs beside');
+    if (!(iLink < iApp))
+      throw new Error('the app is offered before the link that invites them, which '
+        + 'is the two steps the wrong way round');
   });
 
   // THE WHATSAPP MESSAGE IS THE WHOLE HAND-OFF, not a bare link.

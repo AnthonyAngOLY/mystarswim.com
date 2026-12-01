@@ -2565,6 +2565,84 @@ const FILES = [
                   max_bad_codes=${before.bad};
            delete from admin_employees where id in ('${CREW}', '${CRW2}')`);
       }
+    } },
+
+  // ── LAST, because it reads every file above ───────────────────────────
+  // "Which migrations has this database actually had?" There is no
+  // migrations table, so the answer is assembled by hand: each file gets
+  // a marker somebody chose -- a table, a column, a function, or a string
+  // inside a function body.
+  //
+  // A marker can be wrong in one direction that matters, and it is the
+  // quiet one: NOT IN for a file that HAS been run, so the file is run
+  // again. Most are idempotent and nothing happens. Some re-create a
+  // function a later file replaced, and running one again silently
+  // reinstates the older answer -- which is the exact shape of the
+  // my_roster_grading bug that took a week to find.
+  //
+  // This suite is the only place that can catch a wrong marker, because
+  // it is the only place where what was run is known for certain.
+  { file: 'supabase_migration_check.sql',
+    probe: () => {
+      // Read-only, so running it again costs nothing. The install step
+      // above has already proved it parses; this reads what it says.
+      const out = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F'|' -f `
+                       + path.join(WORK, 'supabase_migration_check.sql'));
+      if (out.status !== 0)
+        throw new Error('it does not run: '
+          + (out.stderr || '').trim().split('\n').slice(-3).join(' | '));
+
+      const rows = (out.stdout || '').split('\n')
+        .map(l => l.split('|'))
+        .filter(c => c[0] === 'migration')
+        .map(c => ({ state: c[2], file: c[3] }));
+
+      // ── 1. It answered at all ────────────────────────────────────
+      // A values list this long, with a scalar subquery in most
+      // branches, is one typo away from returning nothing -- and an
+      // empty answer reads as a clean database rather than a broken
+      // query.
+      if (rows.length < 90)
+        throw new Error('only ' + rows.length + ' files were reported; the list holds '
+          + 'nearly a hundred, so something swallowed most of them');
+
+      // ── 2. No file is in the list twice ──────────────────────────
+      const seen = {};
+      for (const r of rows) {
+        if (seen[r.file]) throw new Error(r.file + ' is listed twice');
+        seen[r.file] = true;
+      }
+
+      // ── 3. EVERY FILE THIS SUITE INSTALLED READS AS DONE ─────────
+      // The cross-check that makes the rest of it worth having.
+      // SUPERSEDED and CHECK BY EYE are legitimate answers. NOT IN,
+      // for a file installed on this database minutes ago, is a marker
+      // that is wrong -- and what it tells you to do is run it again.
+      const wrong = [];
+      for (const f of FILES.map(x => x.file)) {
+        const row = rows.find(r => r.file === f);
+        if (!row) continue;               // a tool; named in the note instead
+        if (row.state === 'NOT IN') wrong.push(f);
+      }
+      if (wrong.length)
+        throw new Error(wrong.length + ' file(s) were installed on this database and '
+          + 'the check still reports NOT IN, so the marker is wrong and running them '
+          + 'again is what it will tell you to do: ' + wrong.join(', '));
+
+      // ── 4. AND EVERY FILE IN THE REPO IS ACCOUNTED FOR ───────────
+      // Either listed with a marker, or named in the note that says
+      // which files are tools and why they have none. This list fell
+      // sixty files behind once, which is worse than having no list: it
+      // gave a short, confident answer instead of an obviously
+      // incomplete one.
+      const src = fs.readFileSync(path.join(ROOT, 'supabase_migration_check.sql'), 'utf8');
+      const missing = fs.readdirSync(ROOT)
+        .filter(f => /^supabase_.*\.sql$/.test(f))
+        .filter(f => !src.includes(f));
+      if (missing.length)
+        throw new Error(missing.length + ' migration file(s) are in the repo and '
+          + 'nowhere in the check -- neither listed nor named as a tool: '
+          + missing.join(', '));
     } }
 ];
 
@@ -3070,10 +3148,25 @@ function q(sql) {
     // supabase_swim_starters_split.sql and never run again. Its header
     // says so. Kept for the history, not for running.
     const SUPERSEDED = ['supabase_swim_passport_split.sql'];
+    // Files that name the wording in order to ACT ON IT rather than to
+    // put it anywhere: one replaces it with "assisted", the other counts
+    // how much is left and passes on zero. Both have to quote it to do
+    // their job.
+    //
+    // Named one at a time, with the reason, and that is deliberately the
+    // whole mechanism. Telling a seed from a search automatically does
+    // not work: the removal file matches it in a WHERE and hands it to
+    // replace() as the needle, and both of those read exactly like
+    // writing it. What this guard is for is the NEXT file somebody
+    // writes, and that one will not be on this list.
+    const QUOTES_IT = {
+      'supabase_syllabus_no_parent_wording.sql': 'it replaces it with "assisted"',
+      'supabase_migration_check.sql': 'it counts what is left, and zero is the pass'
+    };
     const offenders = [];
     for (const f of fs.readdirSync(ROOT).filter(n => /^supabase_.*\.sql$/.test(n))) {
       if (SUPERSEDED.includes(f)) continue;
-      if (f === 'supabase_syllabus_no_parent_wording.sql') continue;  // it removes it
+      if (QUOTES_IT[f]) continue;
       const text = fs.readFileSync(path.join(ROOT, f), 'utf8')
         .split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
       if (/parent & child together|with a parent|parent in the water/i.test(text))

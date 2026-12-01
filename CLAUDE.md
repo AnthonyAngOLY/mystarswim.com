@@ -374,7 +374,7 @@ From Twilio's own Malaysia guidelines:
   an **international** long code — a plain US local number is correct
   and needs no regulatory bundle.
 
-So the sign-in template is:
+So the template is:
 
 ```
 RM 0.00 Star Swim: your sign-in code is {{ .Code }}. Valid 5 minutes. Do not share it.
@@ -383,3 +383,18 @@ RM 0.00 Star Swim: your sign-in code is {{ .Code }}. Valid 5 minutes. Do not sha
 Set the OTP expiry to **300** seconds, not the 60 Supabase defaults to.
 Sixty seconds is not enough time for a parent to find a message and type
 six digits.
+
+**There is one template and two audiences.** Supabase Auth holds a
+single SMS message per project, so the same words go to a parent
+signing in and to a coach resetting a password through `staff-reset`.
+A coach never sees it when they are taken on — onboarding is a staff ID
+and `star1234` handed over in WhatsApp, with no message sent — so the
+only time a coach reads it is a reset, where "sign-in code" describes
+something they are not doing.
+
+Neither audience is confused enough for it to matter much, and the
+template above is the one that is live. If it is ever reworded, `your
+code is` covers both at 73 characters, still one segment, still RM 0.00
+and the brand, still no URL. Change it in Supabase first, then here —
+a template recorded here that is not the one being sent is worse than
+no record, because it reads with this repository's authority.
