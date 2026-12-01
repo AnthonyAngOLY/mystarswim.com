@@ -9953,39 +9953,87 @@ function PackageEditor({
 // ============================================================================
 const CERT_LIFT = 0.9; // how far above the rule the text sits, in % of page height
 const CERT_FONT = "'Century Gothic','URW Gothic','Avant Garde','Trebuchet MS',system-ui,sans-serif";
-function certificateFields(layout, values) {
+// The examiner line is a SIGNATURE line. It is the one field a person
+// would have written by hand, so it is set larger and in a script face.
+//
+// CAVEAT IS SHIPPED WITH THE SITE rather than named and hoped for.
+// `cursive` on a machine with no script face is whatever fontconfig
+// decides, which on one Linux box here was a serif; on Windows it is
+// Comic Sans. A certificate that comes out in Comic Sans on the office
+// machine and in Snell Roundhand on a laptop is not a template.
+//
+// It is inlined into the print window as a data: URL, for the same
+// reason the artwork is -- a popup written with document.write cannot
+// reliably fetch a subresource, and a font fetched at the moment
+// somebody presses print is a font that is sometimes not there.
+//
+// SIL Open Font License 1.1; the licence travels with it in
+// fonts/Caveat-OFL.txt. The system faces stay behind it as a floor if
+// the file ever fails to load.
+//
+// The DATE is deliberately NOT in it. A date in script is a date
+// somebody has to decipher.
+const CERT_SIGN_FONT = "'Caveat','Segoe Script','Bradley Hand','Snell Roundhand'," + "'Brush Script MT','Lucida Handwriting','Apple Chancery',cursive";
+const CERT_SIGN_FILE = '/fonts/caveat-600-latin.woff2';
+
+// `plain` means printing onto PRE-PRINTED certificate stock: the
+// artwork is already on the paper, so only the writing is drawn.
+//
+// It is not just "hide the image". The serial is set white because it
+// sits inside the coloured footer band; with nothing behind it, white
+// on white is a serial that is not there. Any field whose ink is white
+// takes the default ink instead -- a rule rather than a special case,
+// so a field added later with white ink is handled too.
+function certificateFields(layout, values, plain) {
   if (!layout) return [];
   const f = [];
-  const put = (key, text, size, weight, ink) => {
+  const put = (key, text, size, weight, ink, font) => {
     const L = layout[key];
     if (!L || !text) return;
     f.push({
       key,
       text: String(text),
+      font: font || CERT_FONT,
       // cx is where it is CENTRED, not where it starts. The rules sit a
       // few pixels apart from page to page and centring absorbs that,
       // where left-aligning would show it.
       left: (L.cx != null ? L.cx : 0.5) * 100,
-      top: (L.y != null ? L.y : 0.5) * 100 - (key === 'serial' ? 0 : CERT_LIFT),
+      top: (L.y != null ? L.y : 0.5) * 100 - (key === 'serial' ? 0 : CERT_LIFT)
+      // A script face hangs below its baseline, so it needs a
+      // little more clearance or the descenders cross the rule.
+      - (key === 'examiner' ? 0.5 : 0),
       size,
       weight,
-      ink: L.ink || ink || '#102A43',
+      ink: function () {
+        const c = L.ink || ink || '#102A43';
+        return plain && /^#?(fff(fff)?)$/i.test(String(c).replace('#', '')) ? '#102A43' : c;
+      }(),
       // The serial sits INSIDE the footer band, so it is anchored on its
       // middle rather than lifted off a rule it does not have.
       anchor: key === 'serial' ? 'middle' : 'baseline'
     });
   };
   put('name', values.printed_name, 3.8, 700);
-  put('examiner', values.examiner_name, 2.0, 500);
+  // Larger than the date beside it, and lifted a little further off the
+  // rule: a script face sits low on its line and would otherwise touch.
+  put('examiner', values.examiner_name, 4.0, 600, null, CERT_SIGN_FONT);
   put('date', values.issued_on_text, 2.0, 500);
-  put('serial', values.serial, 1.25, 700, '#FFFFFF');
+  // Under the Date, not in the footer band. A laser printer has no
+  // white toner, so a serial set white was a serial that did not exist
+  // on pre-printed stock -- and the band is the one place on these
+  // pages where white was the only legible colour. Moving it onto the
+  // paper removes the problem rather than working around it.
+  put('serial', values.serial, 1.15, 700, '#5B7488');
   return f;
 }
 
-// The artwork as a data: URL, so the print window carries its own copy
-// and never has to go back to the network for it. Returns null on any
-// failure, which makes certificateHtml fall back to the plain URL --
-// a sheet that might print is better than one that certainly will not.
+// A file the print window must carry its own copy of -- the artwork,
+// and the signature font. A popup written with document.write cannot
+// reliably fetch a subresource over the network, and even where it can,
+// a blink at the moment somebody presses print should not cost them a
+// certificate. Returns null on any failure, which makes the caller fall
+// back to naming the file: a sheet that might print is better than one
+// that certainly will not.
 async function certificateImageData(path) {
   if (!path) return null;
   try {
@@ -10025,13 +10073,19 @@ function certDateText(iso) {
 // it can, a network blink at the moment somebody hits print should not
 // cost them a certificate. It falls back to the URL so the function
 // still draws something on its own.
-function certificateHtml(layout, values, src) {
-  const fields = certificateFields(layout, values);
+function certificateHtml(layout, values, src, plain, signFont) {
+  const fields = certificateFields(layout, values, plain);
   const img = src || window.location.origin + (layout && layout.img ? layout.img : '');
-  const spans = fields.map(f => `<span style="left:${f.left}%;top:${f.top}%;` + `transform:translate(-50%, ${f.anchor === 'middle' ? '-50%' : '-100%'});` + `font-size:${f.size}%;font-weight:${f.weight};color:${f.ink};` + (f.key === 'serial' ? 'letter-spacing:.14em;' : '') + `">${adminEsc(f.text)}</span>`).join('');
-  return `<!doctype html><html><head><meta charset="utf-8">` + `<title>${adminEsc(values.printed_name || 'Certificate')}</title><style>` + `@page{size:A4 landscape;margin:0}` + `*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}`
+  const face = signFont ? `@font-face{font-family:'Caveat';font-style:normal;font-weight:600;` + `src:url(${signFont}) format('woff2')}` : '';
+  const spans = fields.map(f => `<span style="left:${f.left}%;top:${f.top}%;` + `transform:translate(-50%, ${f.anchor === 'middle' ? '-50%' : '-100%'});` + `font-family:${f.font};` + `font-size:${f.size}%;font-weight:${f.weight};color:${f.ink};` + (f.key === 'serial' ? 'letter-spacing:.14em;' : '') + `">${adminEsc(f.text)}</span>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8">` + `<title>${adminEsc(values.printed_name || 'Certificate')}</title><style>` + face + `@page{size:A4 landscape;margin:0}` + `*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}`
   /* The sheet is sized in millimetres so the print engine maps it to the
-     page one to one, and every field inside it is a percentage of that. */ + `.sheet{position:relative;width:297mm;height:210mm;overflow:hidden;` + `font-family:${CERT_FONT};font-size:210mm;line-height:1}` + `.sheet img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}` + `.sheet span{position:absolute;white-space:nowrap;display:block}` + `@media screen{body{background:#334b5e;padding:12px}` + `.sheet{margin:0 auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}}` + `</style></head><body><div class="sheet">` + `<img src="${adminEsc(img)}" alt="">${spans}</div><script>`
+     page one to one, and every field inside it is a percentage of that. */
+  /* White of its own. On pre-printed stock there is no artwork to cover
+     the sheet, and the screen rule below paints the page dark so a sheet
+     stands out on it -- which left dark ink on a dark panel in the print
+     window's own preview. It prints white either way; this is so it
+     LOOKS like paper before somebody presses print. */ + `.sheet{position:relative;width:297mm;height:210mm;overflow:hidden;background:#fff;` + `font-family:${CERT_FONT};font-size:210mm;line-height:1}` + `.sheet img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}` + `.sheet span{position:absolute;white-space:nowrap;display:block}` + `@media screen{body{background:#334b5e;padding:12px}` + `.sheet{margin:0 auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}}` + `</style></head><body><div class="sheet">` + (plain ? '' : `<img src="${adminEsc(img)}" alt="">`) + `${spans}</div><script>`
   // Printed only once the artwork has decoded. print() on a page whose
   // background is still loading gives names on blank paper, which reads
   // as a template that does not work rather than as a race.
@@ -10055,6 +10109,26 @@ function CertificatePrinter({
   const [on, setOn] = useState(String((issued ? issued.issued_on : draft && draft.issued_on) || '').slice(0, 10));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // Which paper is in the tray. Remembered, because an office loads
+  // the pre-printed stock once and then prints forty, and picking it
+  // again on each one is forty chances to forget.
+  //
+  // localStorage, not the database: it is a property of the printer in
+  // that room, not of the certificate or the school. A second machine
+  // in the back office may have plain paper in it.
+  const [plain, setPlain] = useState(() => {
+    try {
+      return localStorage.getItem('ss.cert.plain') === '1';
+    } catch (_e) {
+      return false;
+    }
+  });
+  const setPaper = v => {
+    setPlain(v);
+    try {
+      localStorage.setItem('ss.cert.plain', v ? '1' : '0');
+    } catch (_e) {/* private window */}
+  };
   const isDirty = useDirtySnapshot({
     name,
     exam,
@@ -10069,7 +10143,7 @@ function CertificatePrinter({
     issued_on_text: certDateText(on),
     serial: issued ? issued.serial : ''
   };
-  const fields = certificateFields(layout, values);
+  const fields = certificateFields(layout, values, plain);
   const canGo = !!(name.trim() && exam.trim() && on && layout && layout.img);
   async function doPrint(cert) {
     // Opened BEFORE anything is awaited. A popup asked for after an
@@ -10081,14 +10155,17 @@ function CertificatePrinter({
       return false;
     }
     w.document.write('<!doctype html><title>Preparing…</title>' + '<body style="font:14px system-ui;padding:24px;color:#475569">Preparing the certificate…');
-    const src = await certificateImageData(layout && layout.img);
+    // No artwork to fetch when it is already on the paper. The
+    // signature font is fetched either way -- it is the one thing the
+    // sheet carries that the stock does not.
+    const [src, font] = await Promise.all([plain ? Promise.resolve(null) : certificateImageData(layout && layout.img), certificateImageData(CERT_SIGN_FILE)]);
     w.document.open();
     w.document.write(certificateHtml(layout, {
       printed_name: cert.printed_name,
       examiner_name: cert.examiner_name,
       issued_on_text: certDateText(cert.issued_on),
       serial: cert.serial
-    }, src));
+    }, src, plain, font));
     w.document.close();
     // Counted so the register can say a sheet has been run off four
     // times. A failure here does not undo the print -- the paper is out.
@@ -10176,7 +10253,7 @@ function CertificatePrinter({
   }, !layout || !layout.img ? /*#__PURE__*/React.createElement("div", {
     className: "cert-nolayout"
   }, /*#__PURE__*/React.createElement("b", null, "No certificate artwork for this level."), " The passport carries pages for Learn to Swim 1–6, stages A and B, and the three named awards. A level outside those has nothing to print on — mark it issued from the list if a certificate was handed over on paper of its own.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    className: "cert-preview"
+    className: `cert-preview${plain ? ' is-plain' : ''}`
   }, /*#__PURE__*/React.createElement("img", {
     src: layout.img,
     alt: ""
@@ -10192,11 +10269,34 @@ function CertificatePrinter({
       fontSize: `${f.size}%`,
       fontWeight: f.weight,
       color: f.ink,
-      letterSpacing: f.key === 'serial' ? '.14em' : undefined
+      letterSpacing: f.key === 'serial' ? '.14em' : undefined,
+      fontFamily: f.font
     }
   }, f.text)), !issued && /*#__PURE__*/React.createElement("span", {
     className: "cert-serial-hint"
   }, "serial allocated on issue")), /*#__PURE__*/React.createElement("div", {
+    className: "cert-paper"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "cert-paper-l"
+  }, "Paper in the tray"), /*#__PURE__*/React.createElement("div", {
+    className: "gender-toggle gender-toggle-sm",
+    role: "radiogroup",
+    "aria-label": "Paper"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: `gender-opt ${!plain ? 'active' : ''}`,
+    onClick: () => setPaper(false)
+  }, "🖼 Blank — print the whole thing"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: `gender-opt ${plain ? 'active' : ''}`,
+    onClick: () => setPaper(true)
+  }, "📄 Pre-printed — writing only")), /*#__PURE__*/React.createElement("div", {
+    className: "hint",
+    style: {
+      width: '100%',
+      marginTop: 4
+    }
+  }, plain ? 'Only the name, examiner, date and serial are printed, in ink, ' + 'positioned for the Star Swim certificate stock. The artwork ' + 'above is shown here to check the alignment and is not printed.' : 'The artwork is printed too. Use this on plain paper, and when you ' + 'have run out of pre-printed certificates.')), /*#__PURE__*/React.createElement("div", {
     className: "cert-form"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field"

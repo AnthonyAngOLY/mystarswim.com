@@ -1464,6 +1464,26 @@
     .cert-serial-hint{position:absolute;left:50%;top:97.2%;
       transform:translate(-50%,-50%);font-size:1.2%;letter-spacing:.14em;
       color:rgba(255,255,255,.72);white-space:nowrap}
+    /* The examiner's signature face, shipped with the site rather than
+       named and hoped for: `cursive` on a machine with no script font
+       is whatever that machine decides, which is Comic Sans on Windows.
+       SIL Open Font License 1.1 — fonts/Caveat-OFL.txt travels with it.
+       The print window inlines the same file as a data: URL, because a
+       popup cannot reliably fetch one. */
+    @font-face{font-family:'Caveat';font-style:normal;font-weight:600;
+      font-display:swap;src:url('/fonts/caveat-600-latin.woff2') format('woff2')}
+
+    /* Which paper is in the tray. On pre-printed stock the preview
+       keeps the artwork at a whisper so somebody can see the writing is
+       landing on the rules; the sheet itself carries none. */
+    .cert-preview.is-plain img{opacity:.16;filter:grayscale(1)}
+    .cert-preview.is-plain .cert-wash{background:rgba(255,255,255,.35)}
+    .cert-paper{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+      margin-top:12px;padding:10px 12px;border-radius:10px;
+      background:var(--surface-2);border:1px solid var(--border)}
+    .cert-paper-l{font-size:10px;font-weight:800;letter-spacing:.5px;
+      text-transform:uppercase;color:var(--text-3)}
+
     .cert-form{display:grid;gap:12px;margin-top:12px;
       grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
     .cert-form .field{margin:0}

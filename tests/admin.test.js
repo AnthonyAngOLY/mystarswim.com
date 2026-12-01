@@ -1218,7 +1218,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         name:     { cx: 0.5006, y: 0.5222 },
         examiner: { cx: 0.4242, y: 0.6728 },
         date:     { cx: 0.6155, y: 0.6728 },
-        serial:   { cx: 0.5,    y: 0.9720, ink: '#FFFFFF' }
+        serial:   { cx: 0.6155, y: 0.7450 }
       };
       const values = { printed_name: 'Mira Kwan', examiner_name: 'Coach Sally',
                        issued_on_text: '4 Mar 2026', serial: '2603-KWA3182-SSP0001' };
@@ -1263,6 +1263,81 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         throw new Error('a preview field is placed in something other than a percentage '
           + 'of the page, so it will land somewhere else on paper: ' + JSON.stringify(f));
     }
+  });
+
+  // PRE-PRINTED STOCK. The school buys the certificates printed in
+  // colour once and runs the writing onto them, so "print the artwork
+  // too" is the exception rather than the rule.
+  await step('printing onto pre-printed stock draws the writing and nothing else', async () => {
+    const r = await page.evaluate(() => {
+      const layout = {
+        img: '/certs/lts-1-starfish.png',
+        name:     { cx: 0.5006, y: 0.5222 },
+        examiner: { cx: 0.4242, y: 0.6728 },
+        date:     { cx: 0.6155, y: 0.6728 },
+        serial:   { cx: 0.6155, y: 0.7450 }
+      };
+      const values = { printed_name: 'Mira Kwan', examiner_name: 'Coach Sally',
+                       issued_on_text: '4 Mar 2026', serial: '2603-KWA3182-SSP0001' };
+      const read = (html) => {
+        const d = new DOMParser().parseFromString(html, 'text/html');
+        return {
+          imgs: d.querySelectorAll('.sheet img').length,
+          spans: Array.from(d.querySelectorAll('.sheet span')).map(el => ({
+            left: el.style.left, top: el.style.top,
+            colour: el.style.color, text: el.textContent }))
+        };
+      };
+      return { full: read(certificateHtml(layout, values, null, false)),
+               plain: read(certificateHtml(layout, values, null, true)) };
+    });
+    if (r.plain.imgs !== 0)
+      throw new Error('the artwork is still printed onto stock that already has it');
+    if (r.full.imgs !== 1)
+      throw new Error('the full sheet lost its artwork');
+    // Same fields, same places. The paper changes; the geometry cannot,
+    // or the writing lands somewhere else on the stock it was measured
+    // against.
+    if (r.plain.spans.length !== r.full.spans.length)
+      throw new Error('the two papers draw different numbers of fields');
+    r.full.spans.forEach((f, i) => {
+      const p = r.plain.spans[i];
+      if (p.left !== f.left || p.top !== f.top || p.text !== f.text)
+        throw new Error('a field moved between the two papers: '
+          + JSON.stringify([f, p]));
+    });
+    // NOTHING IS PRINTED IN WHITE, on either paper. A monochrome laser
+    // has no white toner, so a white field is a field that is simply
+    // not there — and nobody checks a certificate for a number they
+    // expect to be faint. The serial used to sit in the coloured footer
+    // band, where white was the only legible colour; it sits under the
+    // Date now, on the paper.
+    for (const [paper, read] of [['full', r.full], ['pre-printed', r.plain]])
+      for (const sp of read.spans)
+        if (/255,\s*255,\s*255|#fff/i.test(sp.colour))
+          throw new Error('a field prints white on the ' + paper + ' sheet, and a '
+            + 'monochrome laser has no white toner: ' + JSON.stringify(sp));
+  });
+
+  // The rule that catches the next one. A layout may still carry a white
+  // field — the data is editable and the footer band is still there —
+  // and on stock it has to come out as ink rather than as nothing.
+  await step('a white field from the layout is turned to ink on pre-printed stock', async () => {
+    const r = await page.evaluate(() => {
+      const layout = { img: '/certs/lts-1-starfish.png',
+                       name: { cx: 0.5, y: 0.5 },
+                       serial: { cx: 0.5, y: 0.97, ink: '#FFFFFF' } };
+      const v = { printed_name: 'Mira', serial: 'X1' };
+      const ink = (plain) => certificateFields(layout, v, plain)
+        .find(f => f.key === 'serial').ink;
+      return { onPaper: ink(false), onStock: ink(true) };
+    });
+    if (!/#fff/i.test(r.onPaper))
+      throw new Error('a layout that asks for white no longer gets it where the '
+        + 'background is dark: ' + r.onPaper);
+    if (/#fff/i.test(r.onStock))
+      throw new Error('a white field is printed white onto pre-printed stock, where '
+        + 'there is nothing behind it: ' + r.onStock);
   });
 
   await step('the date reads as a date, not as a part number', async () => {

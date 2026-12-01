@@ -234,7 +234,7 @@ http.createServer((req, res) => {
     name:     { cx: 0.5006, y: 0.5222 },
     examiner: { cx: 0.4242, y: 0.6728 },
     date:     { cx: 0.6155, y: 0.6728 },
-    serial:   { cx: 0.5,    y: 0.9720, ink: '#FFFFFF' }
+    serial:   { cx: 0.6155, y: 0.7450 }
   };
   if (p === '/rest/v1/rpc/certificate_draft') {
     let raw = '';

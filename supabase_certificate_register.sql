@@ -140,6 +140,13 @@ end $$;
 --   cx    where the text is centred, not where it starts: the rules are
 --         a few pixels apart from page to page and centring absorbs that
 --         where left-aligning would show it.
+--
+-- THE SERIAL SITS UNDER THE DATE, on the paper, not in the coloured
+-- footer band. It began in the band, set white, which is the only
+-- legible colour there -- and a monochrome laser has no white toner, so
+-- on pre-printed stock the serial simply was not printed. Moving it
+-- removes the problem instead of working around it, and it reads as
+-- part of the record rather than as decoration on the border.
 alter table grading_milestones add column if not exists certificate_layout jsonb;
 alter table grading_milestones add column if not exists award_certificate_layout jsonb;
 
@@ -154,13 +161,13 @@ declare
   v_stage jsonb := '{"name":{"cx":0.5006,"y":0.5222},
                      "examiner":{"cx":0.4242,"y":0.6728},
                      "date":{"cx":0.6155,"y":0.6728},
-                     "serial":{"cx":0.5,"y":0.9720,"ink":"#FFFFFF"}}';
+                     "serial":{"cx":0.6155,"y":0.7450}}';
   -- Pages 9-11: ONE long rule carries both Examiner and Date, with the
   -- labels under it at different places along it.
   v_award jsonb := '{"name":{"cx":0.5134,"y":0.5318},
                      "examiner":{"cx":0.4316,"y":0.6938},
                      "date":{"cx":0.6300,"y":0.6938},
-                     "serial":{"cx":0.5,"y":0.9720,"ink":"#FFFFFF"}}';
+                     "serial":{"cx":0.6300,"y":0.7620}}';
   v_sp uuid;
 begin
   select id into v_sp from grading_programs
