@@ -1218,10 +1218,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         name:     { cx: 0.5006, y: 0.5222 },
         examiner: { cx: 0.4242, y: 0.6728 },
         date:     { cx: 0.6155, y: 0.6728 },
-        serial:   { cx: 0.6155, y: 0.7450 }
+        serial:   { cx: 0.6155, y: 0.6728 }
       };
       const values = { printed_name: 'Mira Kwan', examiner_name: 'Coach Sally',
-                       issued_on_text: '4 Mar 2026', serial: '2603-KWA3182-SSP0001' };
+                       issued_on_text: '4 Mar 2026', serial: '2603-SSP0001' };
       const fields = certificateFields(layout, values);
       // What the print window would be handed, parsed back out of it.
       const html = certificateHtml(layout, values);
@@ -1275,10 +1275,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         name:     { cx: 0.5006, y: 0.5222 },
         examiner: { cx: 0.4242, y: 0.6728 },
         date:     { cx: 0.6155, y: 0.6728 },
-        serial:   { cx: 0.6155, y: 0.7450 }
+        serial:   { cx: 0.6155, y: 0.6728 }
       };
       const values = { printed_name: 'Mira Kwan', examiner_name: 'Coach Sally',
-                       issued_on_text: '4 Mar 2026', serial: '2603-KWA3182-SSP0001' };
+                       issued_on_text: '4 Mar 2026', serial: '2603-SSP0001' };
       const read = (html) => {
         const d = new DOMParser().parseFromString(html, 'text/html');
         return {
@@ -1340,6 +1340,47 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'there is nothing behind it: ' + r.onStock);
   });
 
+  // The serial shares the Date's rule: under the date VALUE, above the
+  // line, not under the word "Date" and not floating in the middle of
+  // the certificate. The date is lifted to make room, so the two move
+  // together — widen the gap without raising the date and they collide.
+  await step('the serial tucks under the date, above the rule', async () => {
+    const r = await page.evaluate(() => {
+      const RULE = 0.6728;
+      const layout = { img: '/certs/lts-1-starfish.png',
+                       name:     { cx: 0.5006, y: 0.5222 },
+                       examiner: { cx: 0.4242, y: RULE },
+                       date:     { cx: 0.6155, y: RULE },
+                       serial:   { cx: 0.6155, y: RULE } };
+      const f = certificateFields(layout, { printed_name: 'Mira', examiner_name: 'Sally',
+        issued_on_text: '4 Mar 2026', serial: '2611-SSP0001' });
+      const by = {}; f.forEach(x => { by[x.key] = x; });
+      return { rule: RULE * 100, date: by.date, serial: by.serial, exam: by.examiner };
+    });
+    // Both above the rule.
+    if (!(r.serial.top < r.rule) || !(r.date.top < r.rule))
+      throw new Error('the date or the serial sits ON or below its rule: '
+        + JSON.stringify([r.date.top, r.serial.top, r.rule]));
+    // Serial BELOW the date, and close to the line.
+    if (!(r.serial.top > r.date.top))
+      throw new Error('the serial is above the date rather than under it');
+    if (r.rule - r.serial.top > 1.0)
+      throw new Error('the serial floats off the line instead of sitting on it: '
+        + (r.rule - r.serial.top).toFixed(2) + '% of the page above it');
+    // Same column as the date, not the examiner's and not the middle.
+    if (r.serial.left !== r.date.left)
+      throw new Error('the serial is not in the date\'s column: '
+        + JSON.stringify([r.serial.left, r.date.left]));
+    // Room between them, or they overlap at print size.
+    if (r.serial.top - r.date.top < 1.0)
+      throw new Error('the date was not lifted to make room, so the serial prints '
+        + 'into it: ' + (r.serial.top - r.date.top).toFixed(2) + '%');
+    // Small, and smaller than everything else on the sheet.
+    if (!(r.serial.size < r.exam.size) || r.serial.size > 1.2)
+      throw new Error('the serial is big enough to read as part of the certificate: '
+        + r.serial.size);
+  });
+
   await step('the date reads as a date, not as a part number', async () => {
     const t = await page.evaluate(() => certDateText('2026-03-04'));
     if (t !== '4 Mar 2026')
@@ -1387,7 +1428,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!(sheet.img > 0))
       throw new Error('the sheet printed with no artwork behind the names: '
         + JSON.stringify(sheet));
-    if (!/Mira K/.test(sheet.text) || !/2603-KWA3182-SSP0001/.test(sheet.text))
+    if (!/Mira K/.test(sheet.text) || !/2603-SSP0001/.test(sheet.text))
       throw new Error('the sheet is missing the name or the serial: ' + JSON.stringify(sheet.text));
     await w.close();
   });
@@ -1398,7 +1439,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     await page.locator('#ct-host button').filter({ hasText: /^Register$/ }).click();
     await page.waitForTimeout(700);
     const t = await page.locator('#ct-host').innerText();
-    if (!/2603-KWA3182-SSP0001/.test(t))
+    if (!/2603-SSP0001/.test(t))
       throw new Error('the register does not show the serial: ' + t.slice(0, 300));
     if (!/Coach Yong/.test(t)) throw new Error('it does not say who examined');
     // What was PRINTED leads, and where the record since disagrees it

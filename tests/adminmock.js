@@ -234,7 +234,7 @@ http.createServer((req, res) => {
     name:     { cx: 0.5006, y: 0.5222 },
     examiner: { cx: 0.4242, y: 0.6728 },
     date:     { cx: 0.6155, y: 0.6728 },
-    serial:   { cx: 0.6155, y: 0.7450 }
+    serial:   { cx: 0.6155, y: 0.6728 }
   };
   if (p === '/rest/v1/rpc/certificate_draft') {
     let raw = '';
@@ -260,7 +260,7 @@ http.createServer((req, res) => {
       let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
       ISSUES.push(b);
       return json(res, 200, { ok: true, certificate: {
-        id: 'ci1', serial: '2603-KWA3182-SSP0001',
+        id: 'ci1', serial: '2603-SSP0001',
         student_id: b.p_student, milestone_id: b.p_milestone,
         kind: b.p_kind || 'certificate',
         printed_name: b.p_printed_name, examiner_name: b.p_examiner,
@@ -272,7 +272,7 @@ http.createServer((req, res) => {
   if (p === '/rest/v1/rpc/certificate_for_print') {
     return json(res, 200, { ok: true, student_name: 'Mira Kwan', account_no: 'KWA-3182',
       layout: CERT_LAYOUT,
-      certificate: { id: 'ci1', serial: '2603-KWA3182-SSP0001', kind: 'certificate',
+      certificate: { id: 'ci1', serial: '2603-SSP0001', kind: 'certificate',
         printed_name: 'Mira K', examiner_name: 'Coach Yong', issued_on: '2026-03-04',
         title: 'Tortoise', program_name: 'Swim Passport', level_label: '2' } });
   }
@@ -283,7 +283,7 @@ http.createServer((req, res) => {
       let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
       REGISTER_Q.push(b);
       const all = [
-        { id: 'ci1', serial: '2603-KWA3182-SSP0001', student_id: 's1',
+        { id: 'ci1', serial: '2603-SSP0001', student_id: 's1',
           student_name: 'Mira Kwan', printed_name: 'Mira K',
           account_name: 'Kwan Suk Lee', account_no: 'KWA-3182',
           title: 'Tortoise', kind: 'certificate', program_name: 'Swim Passport',
@@ -291,7 +291,7 @@ http.createServer((req, res) => {
           issued_at: '2026-03-05T02:00:00Z', issued_by: 'Lee Mei Ling',
           edited_at: '2026-03-06T02:00:00Z', edited_by: 'Lee Mei Ling',
           reprints: 2, last_printed_at: null, void_at: null },
-        { id: 'ci2', serial: '2603-KWA3182-SSP0002', student_id: 's2',
+        { id: 'ci2', serial: '2603-SSP0002', student_id: 's2',
           student_name: 'Kobe Kwan', printed_name: 'Kobe Kwan',
           account_name: 'Kwan Suk Lee', account_no: 'KWA-3182',
           title: 'Self Rescue', kind: 'award', program_name: 'Swim Passport',
@@ -323,7 +323,7 @@ http.createServer((req, res) => {
       let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
       EDITS.push(b);
       return json(res, 200, { ok: true, certificate: {
-        id: b.p_id, serial: '2603-KWA3182-SSP0001', kind: 'certificate',
+        id: b.p_id, serial: '2603-SSP0001', kind: 'certificate',
         printed_name: b.p_printed_name, examiner_name: b.p_examiner,
         issued_on: b.p_issued_on || '2026-03-04', title: 'Tortoise' } });
     });

@@ -9952,6 +9952,16 @@ function PackageEditor({
 // field placed in millimetres would be right in exactly one of them.
 // ============================================================================
 const CERT_LIFT = 0.9; // how far above the rule the text sits, in % of page height
+// The serial goes under the DATE and above the Date rule -- not under
+// the word "Date", which is a label, and not out in the middle of the
+// certificate, which looked like something had been stamped on it.
+//
+// So the date is lifted to make room and the serial tucks into the gap,
+// almost touching the rule. Two numbers rather than one position in the
+// data, because they move together: widen the gap and the date has to
+// rise by the same amount or the two collide.
+const CERT_DATE_LIFT = 1.5;
+const CERT_SERIAL_LIFT = 0.35;
 const CERT_FONT = "'Century Gothic','URW Gothic','Avant Garde','Trebuchet MS',system-ui,sans-serif";
 // The examiner line is a SIGNATURE line. It is the one field a person
 // would have written by hand, so it is set larger and in a script face.
@@ -9998,19 +10008,20 @@ function certificateFields(layout, values, plain) {
       // few pixels apart from page to page and centring absorbs that,
       // where left-aligning would show it.
       left: (L.cx != null ? L.cx : 0.5) * 100,
-      top: (L.y != null ? L.y : 0.5) * 100 - (key === 'serial' ? 0 : CERT_LIFT)
-      // A script face hangs below its baseline, so it needs a
-      // little more clearance or the descenders cross the rule.
-      - (key === 'examiner' ? 0.5 : 0),
+      // Everything sits just ABOVE its rule, which is what `y` is.
+      //
+      //   examiner  a script face hangs below its baseline, so it needs
+      //             a little more clearance or the descenders cross
+      //   date      lifted further to leave room for the serial beneath
+      //   serial    tucked between the date and the rule, almost on it
+      top: (L.y != null ? L.y : 0.5) * 100 - (key === 'serial' ? CERT_SERIAL_LIFT : CERT_LIFT) - (key === 'examiner' ? 0.5 : 0) - (key === 'date' ? CERT_DATE_LIFT : 0),
       size,
       weight,
       ink: function () {
         const c = L.ink || ink || '#102A43';
         return plain && /^#?(fff(fff)?)$/i.test(String(c).replace('#', '')) ? '#102A43' : c;
       }(),
-      // The serial sits INSIDE the footer band, so it is anchored on its
-      // middle rather than lifted off a rule it does not have.
-      anchor: key === 'serial' ? 'middle' : 'baseline'
+      anchor: 'baseline'
     });
   };
   put('name', values.printed_name, 3.8, 700);
@@ -10018,12 +10029,16 @@ function certificateFields(layout, values, plain) {
   // rule: a script face sits low on its line and would otherwise touch.
   put('examiner', values.examiner_name, 4.0, 600, null, CERT_SIGN_FONT);
   put('date', values.issued_on_text, 2.0, 500);
-  // Under the Date, not in the footer band. A laser printer has no
-  // white toner, so a serial set white was a serial that did not exist
-  // on pre-printed stock -- and the band is the one place on these
-  // pages where white was the only legible colour. Moving it onto the
-  // paper removes the problem rather than working around it.
-  put('serial', values.serial, 1.15, 700, '#5B7488');
+  // Dead centre, below the two labels, inside the pale roundel. Small
+  // and grey: it is a reference number on the document, not part of it,
+  // and anything larger crowds a certificate that is mostly white space
+  // on purpose.
+  //
+  // Not in the footer band, where it started. A laser has no white
+  // toner, and the band is the one place on these pages where white was
+  // the only legible colour -- so on pre-printed stock the serial was
+  // simply not printed.
+  put('serial', values.serial, 0.95, 700, '#64748B');
   return f;
 }
 

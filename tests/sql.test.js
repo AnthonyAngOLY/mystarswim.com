@@ -1972,9 +1972,24 @@ const FILES = [
                                 null, 'Coach Sally', null)`));
         if (r.ok !== true) throw new Error('it would not issue: ' + JSON.stringify(r));
         const ser = r.certificate.serial;
-        const acct = q(`select account_no from parent_accounts limit 1`).replace(/-/g, '');
-        if (!new RegExp('^[0-9]{4}-' + acct + '-[A-Z0-9]{2,6}[0-9]{4}$').test(ser))
-          throw new Error('the serial is not YYMM-ACCOUNT-CODEnnnn: ' + JSON.stringify(ser));
+        // YYMM-CODEnnnn and nothing else. Short enough to read off a
+        // sheet and say over a phone, which is the whole job of it: the
+        // name is on the face of the certificate and the register
+        // resolves a serial to a child in one lookup. The running
+        // number is per SYLLABUS and never reset, so the month in front
+        // is when that sheet went out rather than a counter that
+        // restarts.
+        if (!/^[0-9]{4}-[A-Z0-9]{2,6}[0-9]{4}$/.test(ser))
+          throw new Error('the serial is not YYMM-CODEnnnn: ' + JSON.stringify(ser));
+        if (ser.split('-').length !== 2)
+          throw new Error('the serial still carries a part it was meant to drop: '
+            + JSON.stringify(ser));
+        const code = q(`select g.code from grading_programs g
+                          join grading_milestones m on m.program_id = g.id
+                         where m.id = '${ms}'`);
+        if (!new RegExp('-' + code + '[0-9]{4}$').test(ser))
+          throw new Error('the serial does not carry this syllabus\'s code (' + code
+            + '): ' + JSON.stringify(ser));
         if (r.certificate.examiner_name !== 'Coach Sally')
           throw new Error('the examiner typed in was not the one recorded');
 

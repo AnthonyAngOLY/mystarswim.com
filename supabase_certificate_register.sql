@@ -21,19 +21,21 @@
 --  serial makes a particular sheet of paper referable over a phone.
 --
 --  THE SERIAL
---      2611-TAN7391-SSP0035
---      ││││ │││││││  │││ └── running number for that syllabus, never reset
---      ││││ │││││││  └────── the syllabus's short code
---      ││││ └─────────────── the family's account number, dots removed
---      └──────────────────── year and month it was issued
+--      2611-SSP0035
+--      ││││ │││ └── running number for that syllabus, never reset
+--      ││││ └────── the syllabus's short code
+--      └─────────── year and month it was issued
 --
---  Every part is a fact somebody at the counter can check against
---  something else, which is the point: a serial nobody can sanity-check
---  is just a long number. It deliberately does NOT carry the child's
---  name -- siblings share an account, and the name is printed on the
---  face of the certificate anyway -- and it does NOT carry the swimmer's
---  position in the family, because that is derived from list order and
---  would change under a serial that cannot.
+--  Short enough to read off a sheet and say over a phone, which is the
+--  whole job of it. It carries no name and no account number: the name
+--  is printed on the face of the certificate, siblings share an
+--  account, and the register resolves a serial to a child in one
+--  lookup. A serial is a reference, not a record.
+--
+--  The running number is per SYLLABUS and is never reset, so the month
+--  in front of it is when that particular sheet went out rather than a
+--  counter that restarts. 2611-SSP0035 and 2612-SSP0036 are
+--  consecutive.
 --
 --  ONCE ISSUED, THE LEVEL LOCKS
 --  A coach cannot un-tick a task on a level whose certificate has gone
@@ -141,12 +143,16 @@ end $$;
 --         a few pixels apart from page to page and centring absorbs that
 --         where left-aligning would show it.
 --
--- THE SERIAL SITS UNDER THE DATE, on the paper, not in the coloured
--- footer band. It began in the band, set white, which is the only
--- legible colour there -- and a monochrome laser has no white toner, so
--- on pre-printed stock the serial simply was not printed. Moving it
--- removes the problem instead of working around it, and it reads as
--- part of the record rather than as decoration on the border.
+-- THE SERIAL SHARES THE DATE'S RULE. Its cx and y are the date's, and
+-- the renderer lifts the date to make room and tucks the serial into
+-- the gap just above the line.
+--
+-- It is not in the coloured footer band, where it started. White is
+-- the only legible colour there and a monochrome laser has no white
+-- toner, so on pre-printed stock the serial was simply not printed.
+-- It is not out in the middle of the certificate either: that was
+-- tried, and a number floating in the white read as something stamped
+-- on the document rather than part of it.
 alter table grading_milestones add column if not exists certificate_layout jsonb;
 alter table grading_milestones add column if not exists award_certificate_layout jsonb;
 
@@ -161,13 +167,13 @@ declare
   v_stage jsonb := '{"name":{"cx":0.5006,"y":0.5222},
                      "examiner":{"cx":0.4242,"y":0.6728},
                      "date":{"cx":0.6155,"y":0.6728},
-                     "serial":{"cx":0.6155,"y":0.7450}}';
+                     "serial":{"cx":0.6155,"y":0.6728}}';
   -- Pages 9-11: ONE long rule carries both Examiner and Date, with the
   -- labels under it at different places along it.
   v_award jsonb := '{"name":{"cx":0.5134,"y":0.5318},
                      "examiner":{"cx":0.4316,"y":0.6938},
                      "date":{"cx":0.6300,"y":0.6938},
-                     "serial":{"cx":0.6300,"y":0.7620}}';
+                     "serial":{"cx":0.6300,"y":0.6938}}';
   v_sp uuid;
 begin
   select id into v_sp from grading_programs
@@ -291,16 +297,18 @@ create index if not exists certificates_issued_search_idx
 -- Atomic. Two coaches marking two certificates issued in the same second
 -- must not both get 0035: the unique index would refuse the second and
 -- the office would see a save fail for no reason they can act on.
-create or replace function next_certificate_serial(p_code text, p_account text)
+-- p_account IS NO LONGER USED and is kept all the same. Removing a
+-- parameter is the one change this repository does not make to a
+-- function that is granted to a client role: an old caller resolves to
+-- nothing and the error reads as "no such function" rather than as a
+-- signature that moved. It costs a comment to leave it.
+create or replace function next_certificate_serial(p_code text, p_account text default null)
 returns text
 language plpgsql security definer set search_path = public as $$
-declare v_no integer; v_code text; v_acct text;
+declare v_no integer; v_code text;
 begin
   v_code := upper(regexp_replace(coalesce(nullif(btrim(p_code), ''), 'SYL'), '[^A-Z0-9]', '', 'gi'));
   v_code := left(v_code, 6);
-  -- No account number on the family yet. 'NOACC' rather than a blank,
-  -- because a serial with a hole in it reads as a typo.
-  v_acct := upper(regexp_replace(coalesce(nullif(btrim(p_account), ''), 'NOACC'), '[^A-Z0-9]', '', 'gi'));
 
   insert into certificate_serials (code, next_no) values (v_code, 1)
     on conflict (code) do nothing;
@@ -308,7 +316,7 @@ begin
    where code = v_code
   returning next_no - 1 into v_no;
 
-  return to_char(current_date, 'YYMM') || '-' || v_acct || '-'
+  return to_char(current_date, 'YYMM') || '-'
       || v_code || lpad(v_no::text, 4, '0');
 end $$;
 

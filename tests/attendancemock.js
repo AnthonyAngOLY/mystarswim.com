@@ -197,7 +197,7 @@ const RPC = {
       return { ok: false, error: 'That level does not come with an award.' };
     if (!ms.activated) return { ok: false, error: 'This swimmer has not finished that level yet.' };
     SERIAL_N += 1;
-    const serial = '2603-KWA3182-SSP' + String(SERIAL_N).padStart(4, '0');
+    const serial = '2603-SSP' + String(SERIAL_N).padStart(4, '0');
     const stamp = new Date().toISOString();
     if (kind === 'certificate') {
       ms.certificate_claimed_at = stamp; ms.certificate_claimed_by = 'Lee Mei Ling';
