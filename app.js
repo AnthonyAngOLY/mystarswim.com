@@ -4673,6 +4673,18 @@ function App({ currentUser, onLogout }){
   // When account_id is populated (post-migration) each account is truly
   // isolated — two guardians sharing an email are separate accounts.
   // Pre-migration fallback: cluster on email → phone → name as before.
+  // The badge on the Accounts nav. Same rule as the screen itself, from
+  // the same function, so the number and the list can never disagree.
+  const dormantCount = useMemo(()=>{
+    try{
+      return accountActivityRows({
+        parentGroups, creditBalances, invoices, pmts,
+        lessonTypeById, todayMs: new Date(todayStr()).getTime()
+      }).filter(r => r.dormant).length;
+    }catch(_){ return 0; }
+    // eslint-disable-next-line
+  }, [parentGroups, creditBalances, invoices, pmts, lessonTypeById]);
+
   const parentGroups = useMemo(() => {
     const m = {};
     // Pre-filter by current branch (header selector) — shows only this branch's accounts.
@@ -5243,7 +5255,14 @@ function App({ currentUser, onLogout }){
       {/* ── Accounts: left-column nav + content ── */}
       {!loading && view==='accounts' && <div className="side-shell">
         <SectionNav ariaLabel="Accounts section" value={accountSection} onChange={setAccountSection}
-          items={[['accounts','Accounts'],['familyGroups','Groups'],['swimmers','Swimmers'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],
+          items={[['accounts','Accounts'],
+                 // Next to Accounts, not under Reports: the reason to open
+                 // it is to ARCHIVE something, and an action belongs beside
+                 // the thing it acts on. The badge is the count of accounts
+                 // that look finished, so it is only there when there is
+                 // something to do.
+                 ['activity','Active & dormant', dormantCount || null],
+                 ['familyGroups','Groups'],['swimmers','Swimmers'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],
                  // Its own item, with the number on it. It used to live
                  // inside Settings → Syllabus, which only the owner can
                  // open -- so the one person who could print a
@@ -5374,6 +5393,15 @@ function App({ currentUser, onLogout }){
       />}
       {!loading && view==='accounts' && accountSection==='replacements' && <ReplacementTrackerView/>}
       {!loading && view==='accounts' && accountSection==='signin' && <SigninCodesView/>}
+      {!loading && view==='accounts' && accountSection==='activity' && <AccountActivityView
+        parentGroups={parentGroups}
+        creditBalances={creditBalances}
+        invoices={invoices}
+        pmts={pmts}
+        lessonTypeById={lessonTypeById}
+        updateStudent={updateStudent}
+        onRefresh={async ()=>{ await Promise.all([loadStudents(), loadCreditBalances()]); }} />}
+
       {!loading && view==='accounts' && accountSection==='aging' && <AgingReportView invoices={invoices} pmts={pmts} branches={options.branches||[]} />}
       {!loading && view==='accounts' && accountSection==='reports' && canSystem && <ReportsView
         invoices={invoices} pmts={pmts} pendingCredits={pendingCredits}
@@ -10658,6 +10686,222 @@ function BranchFilterPills({ branches, value, onChange }){
       {b.code || b.name}
     </button>)}
   </div>;
+}
+
+
+// ─── Who is actually still swimming with us ──────────────────────────────
+// "Active" on the Accounts screen means a swimmer who has not been switched
+// off. Nothing ever switches one off: a family drifts away in March and
+// their four swimmers sit there as active until somebody notices, which
+// nobody does, because the only thing that would make them notice is this
+// screen. So the headline count climbs and never falls, and a number that
+// only goes up is not a measurement.
+//
+// This shows the three figures side by side -- how many accounts hold an
+// active swimmer, how many of those have nothing left to swim, and the
+// difference -- and then the list underneath, so the number can be acted
+// on in the same visit rather than written down and lost.
+//
+// DORMANT_DAYS is 50 on Anthony's instruction: "anything above 50 would be
+// considered closing to 2 months". A family who paid 35 days ago is mid
+// term. One who paid 55 days ago and has nothing left has stopped.
+const DORMANT_DAYS = 50;
+
+function daysSince(dateStr, todayMs){
+  if(!dateStr) return null;
+  const t = new Date(dateStr).getTime();
+  if(!isFinite(t)) return null;
+  return Math.max(0, Math.floor((todayMs - t) / 86400000));
+}
+
+// Everything the list needs about one account, worked out once. Exported
+// through the module scope so the test can call it with fixtures rather
+// than reading colours off a rendered table.
+function accountActivityRows({ parentGroups, creditBalances, invoices, pmts,
+                               lessonTypeById, todayMs }){
+  // Payment date by account. A payment points at an invoice and the
+  // invoice carries the account, so the join is through invoices --
+  // there is no account on a payment row.
+  const acctOfInvoice = {};
+  (invoices||[]).forEach(i => { if(i.id) acctOfInvoice[i.id] = i.account_id || null; });
+  const lastPaidByAcct = {}, lastInvByAcct = {};
+  (pmts||[]).forEach(p => {
+    const a = acctOfInvoice[p.invoice_id];
+    if(!a || !p.payment_date) return;
+    if(!lastPaidByAcct[a] || p.payment_date > lastPaidByAcct[a]) lastPaidByAcct[a] = p.payment_date;
+  });
+  (invoices||[]).forEach(i => {
+    if(!i.account_id || !i.issue_date) return;
+    if(!lastInvByAcct[i.account_id] || i.issue_date > lastInvByAcct[i.account_id])
+      lastInvByAcct[i.account_id] = i.issue_date;
+  });
+
+  const balByStudent = {};
+  (creditBalances||[]).forEach(b => {
+    const k = b.student_id;
+    if(!k) return;
+    balByStudent[k] = (balByStudent[k] || 0) + (Number(b.remaining_balance) || 0);
+  });
+
+  return (parentGroups||[])
+    .filter(pg => pg.key !== '__unassigned__')
+    .map(pg => {
+      const live = (pg.swimmers||[]).filter(s => s.isActive !== false);
+      const credits = live.reduce((t,s) => t + (balByStudent[s.id] || 0), 0);
+      // A TRAINING FAMILY NEVER HOLDS A CREDIT. Squad and school
+      // programmes are paid by the month and spend nothing per class, so
+      // every one of them reads zero for ever. Flagging on zero alone
+      // would put all 51 of them on this list every single day, and a
+      // list that is always wrong in the same way stops being read.
+      const isTraining = live.some(s => (s.lessonTypeIds||[]).some(id =>
+        ((lessonTypeById||{})[id]||{}).programme_type === 'training'));
+      const lastPaid = pg.accountId ? (lastPaidByAcct[pg.accountId] || null) : null;
+      const days = daysSince(lastPaid, todayMs);
+      // Never paid at all is not "0 days ago". It sorts as the longest
+      // gap there is, because it is.
+      const sortDays = days == null ? Infinity : days;
+      return {
+        key: pg.key, pg,
+        name: pg.name, phone: pg.phone || '',
+        swimmers: live.length,
+        isActive: pg.isActive,
+        credits, isTraining,
+        lastPaid, lastInvoice: pg.accountId ? (lastInvByAcct[pg.accountId] || null) : null,
+        days, sortDays,
+        // THE FLAG. Both conditions, and never a training family.
+        dormant: pg.isActive && !isTraining && credits === 0 && sortDays > DORMANT_DAYS
+      };
+    });
+}
+
+function AccountActivityView({ parentGroups, creditBalances, invoices, pmts,
+                               lessonTypeById, updateStudent, onRefresh }){
+  const [sort,setSort] = useState({ col:'days', dir:'desc' });
+  const [onlyDormant,setOnlyDormant] = useState(false);
+  const [q,setQ] = useState('');
+  const [busy,setBusy] = useState('');
+  const todayMs = useMemo(()=>new Date(todayStr()).getTime(), []);
+
+  const rows = useMemo(()=>accountActivityRows({
+    parentGroups, creditBalances, invoices, pmts, lessonTypeById, todayMs
+  }), [parentGroups, creditBalances, invoices, pmts, lessonTypeById, todayMs]);
+
+  const live      = rows.filter(r => r.isActive);
+  const noCredits = live.filter(r => !r.isTraining && r.credits === 0);
+  const dormant   = rows.filter(r => r.dormant);
+
+  const shown = useMemo(()=>{
+    const needle = q.trim().toLowerCase();
+    let out = rows.filter(r => r.isActive);
+    if(onlyDormant) out = out.filter(r => r.dormant);
+    if(needle) out = out.filter(r =>
+      r.name.toLowerCase().includes(needle) || r.phone.toLowerCase().includes(needle));
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    const val = r => sort.col === 'name'     ? r.name.toLowerCase()
+                   : sort.col === 'swimmers' ? r.swimmers
+                   : sort.col === 'credits'  ? r.credits
+                   : r.sortDays;
+    return out.slice().sort((a,b)=>{
+      const x = val(a), y = val(b);
+      if(x === y) return a.name.localeCompare(b.name);
+      // Infinity is "never paid", and it has to sort as the biggest gap
+      // rather than fall out of the comparison.
+      if(x === Infinity) return dir;
+      if(y === Infinity) return -dir;
+      return x > y ? dir : -dir;
+    });
+  }, [rows, sort, onlyDormant, q]);
+
+  function th(col, label, align){
+    const on = sort.col === col;
+    return <th style={{cursor:'pointer',whiteSpace:'nowrap',textAlign:align||'left'}}
+               title={'Sort by ' + label.toLowerCase()}
+               onClick={()=>setSort(s => ({ col, dir: s.col===col && s.dir==='desc' ? 'asc' : 'desc' }))}>
+      {label}{on ? (sort.dir==='desc' ? ' ▾' : ' ▴') : ''}</th>;
+  }
+
+  // The SAME archive as the Accounts screen: it switches every swimmer
+  // off, and it asks first, naming the family and the count. One archive
+  // in this system, not two that drift apart.
+  async function archive(r){
+    if(!confirm(`Archive parent "${r.pg.name}" and all ${r.pg.swimmers.length} of their swimmer${r.pg.swimmers.length===1?'':'s'}?`)) return;
+    setBusy(r.key);
+    try{
+      for(const s of r.pg.swimmers) await updateStudent(s.id, { isActive:false });
+      if(onRefresh) await onRefresh();
+    } finally { setBusy(''); }
+  }
+
+  const fig = (n, label, note, tone) =>
+    <div className="act-fig" style={tone?{borderColor:tone.bd,background:tone.bg}:undefined}>
+      <div className="act-n" style={tone?{color:tone.tx}:undefined}>{n}</div>
+      <div className="act-l">{label}</div>
+      <div className="act-note">{note}</div>
+    </div>;
+
+  return <>
+    <div className="card" style={{marginBottom:12}}>
+      <div style={{fontSize:18,fontWeight:800}}>Active &amp; dormant</div>
+      <div className="small subtle" style={{marginBottom:12,maxWidth:640}}>
+        An account is active while any of its swimmers is switched on — and
+        nothing switches one off on its own. These three numbers are how far
+        apart "active" and "still swimming" have drifted.
+      </div>
+      <div className="act-figs">
+        {fig(live.length, 'Accounts marked active', 'at least one swimmer switched on')}
+        {fig(noCredits.length, 'of those, nothing left to swim',
+             '0 credits — training families excluded, they never hold any')}
+        {fig(live.length - noCredits.length, 'still holding credits',
+             'the number to trust')}
+        {fig(dormant.length, 'Likely finished with us',
+             `0 credits and no payment for over ${DORMANT_DAYS} days`,
+             dormant.length ? { bg:'#FFFBEB', bd:'#FDE68A', tx:'#B45309' } : null)}
+      </div>
+    </div>
+
+    <div className="card" style={{padding:0,overflow:'hidden'}}>
+      <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',padding:'10px 12px'}}>
+        <input className="input" style={{maxWidth:260}} value={q} onChange={e=>setQ(e.target.value)}
+               placeholder="Search account or phone…" />
+        <label style={{display:'flex',gap:6,alignItems:'center',fontSize:13,cursor:'pointer'}}>
+          <input type="checkbox" checked={onlyDormant} onChange={e=>setOnlyDormant(e.target.checked)} />
+          Only the {dormant.length} likely finished
+        </label>
+        <span className="small subtle" style={{marginLeft:'auto'}}>{shown.length} shown</span>
+      </div>
+      <div className="table-wrap" style={{border:'none',borderRadius:0}}>
+        <table className="table">
+          <thead><tr>
+            {th('name','Account')}
+            {th('swimmers','Swimmers','right')}
+            {th('credits','Credits left','right')}
+            {th('days','Days since payment','right')}
+            <th style={{whiteSpace:'nowrap'}}>Last invoice</th>
+            <th style={{textAlign:'right'}}>Action</th>
+          </tr></thead>
+          <tbody>
+            {shown.map(r => <tr key={r.key} className={r.dormant ? 'act-dormant' : undefined}>
+              <td style={{fontWeight:600}}>{r.name}
+                {r.isTraining && <span className="act-tag" title="Pays by the month and never holds credits, so it is never flagged here">training</span>}
+                {r.phone && <div className="small subtle" style={{fontWeight:400}}>{r.phone}</div>}</td>
+              <td className="num">{r.swimmers}</td>
+              <td className="num">{r.credits}</td>
+              <td className="num" style={{fontWeight:r.dormant?700:400}}>
+                {r.days == null ? <span className="small subtle">never</span> : r.days}</td>
+              <td className="small subtle">{r.lastInvoice ? adminFmtDate(r.lastInvoice) : '—'}</td>
+              <td style={{textAlign:'right'}}>
+                <button className="btn btn-ghost small" disabled={busy===r.key}
+                        onClick={()=>archive(r)}>{busy===r.key?'Archiving…':'Archive'}</button>
+              </td>
+            </tr>)}
+            {!shown.length && <tr><td colSpan={6} className="small subtle" style={{padding:'18px 12px'}}>
+              {onlyDormant ? 'Nobody looks finished — every active account has credits or has paid recently.'
+                           : 'No accounts match.'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </>;
 }
 
 function ParentsView({ accountSection, setAccountSection, branches, parentGroups, lessonTypes, lessonTypeById, packages, packageById, gradingPrograms, products, familyGroups, groupById, membersByGroup, groupMemberships, creditByKey, subscriptions, addStudent, updateStudent, deleteStudent, deleteAccount, addGroup, updateGroup, deleteGroup, setStudentGroup, addStudentToGroup, removeStudentFromGroup, groupIdsByStudent, addSubscription, cancelSubscription, adjustBalanceTo, scheduleByStudent, sessions, poolById, selectedWeekStart, createInvoice, setAdminSection, onJumpToSession, setView, externalSearchQ }){

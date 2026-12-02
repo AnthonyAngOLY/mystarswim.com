@@ -2847,6 +2847,219 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
 
+  // ── "Active" that only ever goes up is not a measurement ──────────────
+  // An account is active while any swimmer under it is switched on, and
+  // nothing switches one off on its own. A family drifts away in March
+  // and their swimmers sit there as active for a year. So the headline
+  // count climbs and never falls.
+  //
+  // The rule, from Anthony: nothing left to swim AND no payment for over
+  // 50 days. Both, and never a training family.
+  await step('the dormant rule is both conditions, and never a training family', async () => {
+    const r = await page.evaluate(() => {
+      const DAY = 86400000;
+      const today = new Date('2026-12-02').getTime();
+      const ago = n => new Date(today - n * DAY).toISOString().slice(0, 10);
+      const pg = (key, name, swimmers) => ({ key, name, accountId: key, phone: '',
+                                             swimmers, isActive: swimmers.some(s => s.isActive !== false) });
+      const sw = (id, lessonTypeIds, isActive) => ({ id, lessonTypeIds, isActive });
+      const parentGroups = [
+        // 0 credits, paid 60 days ago → the thing we are looking for.
+        pg('a', 'Gone Quietly', [sw('s1', ['lt-swim'], true)]),
+        // 0 credits but paid 20 days ago → mid-term, not finished.
+        pg('b', 'Just Paid', [sw('s2', ['lt-swim'], true)]),
+        // Credits left, paid 60 days ago → the two-makeup-classes case.
+        // Visible, sorts to the top by days, NOT flagged.
+        pg('c', 'Two Left', [sw('s3', ['lt-swim'], true)]),
+        // TRAINING: pays monthly, never holds a credit, paid 60 days ago.
+        // Must never be flagged or all 51 of them are on this list daily.
+        pg('d', 'Squad Family', [sw('s4', ['lt-train'], true)]),
+        // Already archived → not counted as active at all.
+        pg('e', 'Long Gone', [sw('s5', ['lt-swim'], false)]),
+        // Never paid anything. The longest gap there is, not "0 days".
+        pg('f', 'Never Paid', [sw('s6', ['lt-swim'], true)])
+      ];
+      const creditBalances = [
+        { student_id: 's1', remaining_balance: 0 },
+        { student_id: 's2', remaining_balance: 0 },
+        { student_id: 's3', remaining_balance: 2 },
+        { student_id: 's4', remaining_balance: 0 },
+        { student_id: 's6', remaining_balance: 0 }
+      ];
+      const invoices = [
+        { id: 'i1', account_id: 'a', issue_date: ago(61) },
+        { id: 'i2', account_id: 'b', issue_date: ago(21) },
+        { id: 'i3', account_id: 'c', issue_date: ago(61) },
+        { id: 'i4', account_id: 'd', issue_date: ago(61) }
+      ];
+      const pmts = [
+        { invoice_id: 'i1', payment_date: ago(60) },
+        { invoice_id: 'i2', payment_date: ago(20) },
+        { invoice_id: 'i3', payment_date: ago(60) },
+        { invoice_id: 'i4', payment_date: ago(60) }
+      ];
+      const lessonTypeById = {
+        'lt-swim':  { id: 'lt-swim',  programme_type: 'lessons' },
+        'lt-train': { id: 'lt-train', programme_type: 'training' }
+      };
+      const rows = accountActivityRows({ parentGroups, creditBalances, invoices, pmts,
+                                         lessonTypeById, todayMs: today });
+      const by = {}; rows.forEach(x => { by[x.name] = x; });
+      return {
+        dormant: rows.filter(x => x.dormant).map(x => x.name).sort(),
+        days: { gone: by['Gone Quietly'].days, paid: by['Just Paid'].days },
+        neverSort: by['Never Paid'].sortDays,
+        neverDays: by['Never Paid'].days,
+        training: by['Squad Family'].isTraining,
+        twoLeftCredits: by['Two Left'].credits,
+        archivedActive: by['Long Gone'].isActive
+      };
+    });
+
+    // ONLY the one that meets both conditions.
+    if (r.dormant.join(',') !== 'Gone Quietly,Never Paid')
+      throw new Error('the flagged set is ' + JSON.stringify(r.dormant)
+        + ' — it should be exactly the 0-credit accounts with no payment for '
+        + 'over 50 days');
+    if (r.days.gone !== 60 || r.days.paid !== 20)
+      throw new Error('days since payment is wrong: ' + JSON.stringify(r.days));
+    // NEVER PAID IS NOT "0 DAYS AGO". It is the longest gap there is, and
+    // if it sorted as zero the worst cases would hide at the bottom.
+    if (r.neverDays !== null || r.neverSort !== Infinity)
+      throw new Error('an account that never paid does not sort as the longest gap: '
+        + r.neverDays + ' / ' + r.neverSort);
+    if (!r.training)
+      throw new Error('a swimmer on a training lesson type is not recognised as one, '
+        + 'so every squad family would be flagged every day');
+    if (r.twoLeftCredits !== 2)
+      throw new Error('credits are not summed across the account');
+    if (r.archivedActive !== false)
+      throw new Error('an account whose only swimmer is switched off still counts as active');
+  });
+
+  await step('the screen counts, sorts and offers the archive', async () => {
+    const r = await page.evaluate(() => {
+      const DAY = 86400000;
+      const today = new Date(new Date().toISOString().slice(0, 10)).getTime();
+      const ago = n => new Date(today - n * DAY).toISOString().slice(0, 10);
+      const archived = [];
+      let host = document.getElementById('act-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'act-host';
+      document.body.appendChild(host);
+      window.__archived = archived;
+      ReactDOM.createRoot(host).render(React.createElement(AccountActivityView, {
+        parentGroups: [
+          { key: 'a', accountId: 'a', name: 'Gone Quietly', phone: '', isActive: true,
+            swimmers: [{ id: 's1', lessonTypeIds: ['lt-swim'], isActive: true }] },
+          { key: 'b', accountId: 'b', name: 'Just Paid', phone: '', isActive: true,
+            swimmers: [{ id: 's2', lessonTypeIds: ['lt-swim'], isActive: true }] },
+          { key: 'd', accountId: 'd', name: 'Squad Family', phone: '', isActive: true,
+            swimmers: [{ id: 's4', lessonTypeIds: ['lt-train'], isActive: true }] }
+        ],
+        creditBalances: [
+          { student_id: 's1', remaining_balance: 0 },
+          { student_id: 's2', remaining_balance: 0 },
+          { student_id: 's4', remaining_balance: 0 }
+        ],
+        invoices: [
+          { id: 'i1', account_id: 'a', issue_date: ago(61) },
+          { id: 'i2', account_id: 'b', issue_date: ago(21) },
+          { id: 'i4', account_id: 'd', issue_date: ago(61) }
+        ],
+        pmts: [
+          { invoice_id: 'i1', payment_date: ago(60) },
+          { invoice_id: 'i2', payment_date: ago(20) },
+          { invoice_id: 'i4', payment_date: ago(60) }
+        ],
+        lessonTypeById: {
+          'lt-swim':  { programme_type: 'lessons' },
+          'lt-train': { programme_type: 'training' }
+        },
+        updateStudent: async (id) => { archived.push(id); },
+        onRefresh: async () => {}
+      }));
+      return true;
+    });
+    if (!r) throw new Error('could not mount the view');
+    await page.waitForTimeout(600);
+
+    const txt = await page.locator('#act-host').innerText();
+    // Three accounts active, two of them with nothing left (the training
+    // family is excluded from that count), one of them flagged.
+    if (!/3[\s\S]{0,60}Accounts marked active/.test(txt))
+      throw new Error('the active count is not 3: ' + txt.slice(0, 300));
+    if (!/Likely finished with us/.test(txt))
+      throw new Error('the flagged figure is missing');
+
+    // SORTED BY DAYS, LONGEST FIRST, without being asked.
+    const order = await page.evaluate(() =>
+      [...document.querySelectorAll('#act-host tbody tr')]
+        .map(tr => tr.querySelector('td').innerText.split('\n')[0]));
+    if (order[0] !== 'Gone Quietly')
+      throw new Error('the longest dormant is not at the top: ' + JSON.stringify(order));
+
+    // The training family is on the list and visibly marked, so nobody
+    // wonders why it is not flagged.
+    if (!/training/i.test(txt))
+      throw new Error('a training family is not marked as one on the row');
+
+    // Only the real candidate is tinted.
+    const tinted = await page.evaluate(() =>
+      [...document.querySelectorAll('#act-host tr.act-dormant td:first-child')]
+        .map(td => td.innerText.split('\n')[0]));
+    if (tinted.join(',') !== 'Gone Quietly')
+      throw new Error('the tinted rows are ' + JSON.stringify(tinted));
+
+    // ARCHIVE ASKS FIRST, and switches every swimmer off.
+    page.once('dialog', d => d.accept());
+    await page.locator('#act-host tbody tr').first()
+              .locator('button', { hasText: 'Archive' }).click();
+    await page.waitForTimeout(500);
+    const done = await page.evaluate(() => window.__archived);
+    if (!done || done.join(',') !== 's1')
+      throw new Error('archiving did not switch the swimmer off: ' + JSON.stringify(done));
+
+    await page.evaluate(() => {
+      const h = document.getElementById('act-host'); if (h) h.remove();
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+    });
+  });
+
+  await step('archiving here refuses to go ahead if nobody confirms', async () => {
+    await page.evaluate(() => {
+      window.__archived2 = [];
+      let host = document.getElementById('act2-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'act2-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AccountActivityView, {
+        parentGroups: [{ key: 'a', accountId: 'a', name: 'Gone Quietly', phone: '',
+                         isActive: true,
+                         swimmers: [{ id: 's1', lessonTypeIds: [], isActive: true }] }],
+        creditBalances: [{ student_id: 's1', remaining_balance: 0 }],
+        invoices: [], pmts: [], lessonTypeById: {},
+        updateStudent: async (id) => { window.__archived2.push(id); },
+        onRefresh: async () => {}
+      }));
+    });
+    await page.waitForTimeout(500);
+    // Dismissed, not accepted. Archiving a family is not a thing that
+    // happens because a pointer landed somewhere.
+    page.once('dialog', d => d.dismiss());
+    await page.locator('#act2-host tbody tr').first()
+              .locator('button', { hasText: 'Archive' }).click();
+    await page.waitForTimeout(400);
+    const done = await page.evaluate(() => window.__archived2);
+    if (done.length)
+      throw new Error('a cancelled confirm still archived the family: ' + JSON.stringify(done));
+    await page.evaluate(() => {
+      const h = document.getElementById('act2-host'); if (h) h.remove();
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+    });
+  });
+
+
   // ── A coach who will not be there, on the grid where they are rostered ──
   // A roster is written days or weeks ahead; leave is applied for on a
   // different screen. Nothing joined the two, so a clash was found on the
