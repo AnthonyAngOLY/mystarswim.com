@@ -291,5 +291,72 @@ step('no sticker still carries the old academy mark', () => {
     throw new Error('the migration still names the previous academy outside its comments');
 });
 
+// ── A SCREEN THAT READS A TABLE A MIGRATION HAS RETIRED ──────────────────
+// ProgrammeTermsPanel outlived programme_terms by several migrations.
+// supabase_training_months.sql dropped that table on purpose -- a
+// swimmer's term is however many months they have bought, counted from
+// when THEY started, so two families who joined in different months are
+// not forced onto one centre-wide cycle -- and the panel stayed in the
+// admin bundle, reading it.
+//
+// Nothing caught it. The panel only renders for a training programme with
+// a term longer than a month, which is a corner of one screen; the SQL
+// suite proves the drop works and knows nothing about the apps; and the
+// migration check reported the missing table as work OUTSTANDING, which
+// is how a retired file came to be run again.
+//
+// A table is retired here if the last thing any migration does to it is
+// DROP it. Drop-then-create inside one file is the ordinary idempotent
+// pattern and is not that -- the leave tables do it -- so the two are
+// told apart by the order the migration check itself keeps.
+step('no app reads a table a migration has retired', () => {
+  const chk = read('supabase_migration_check.sql');
+  const ord = new Map();
+  for (const m of chk.matchAll(/\(\s*(\d+),\s*'(supabase_[a-z0-9_]+\.sql)'/g))
+    ord.set(m[2], Number(m[1]));
+  if (ord.size < 90)
+    throw new Error('only ' + ord.size + ' files were read out of the migration '
+      + 'check, so the ordering this depends on is not being found');
+
+  const files = fs.readdirSync(ROOT).filter(f => /^supabase_.*\.sql$/.test(f));
+  const creates = new Map(), drops = new Map();
+  const add = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+  for (const f of files) {
+    const t = read(f);
+    for (const m of t.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/gi))
+      add(creates, m[1].toLowerCase(), f);
+    for (const m of t.matchAll(/drop\s+table\s+(?:if\s+exists\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/gi))
+      add(drops, m[1].toLowerCase(), f);
+  }
+
+  const at = (f) => (ord.has(f) ? ord.get(f) : -1);
+  const retired = [];
+  for (const [tbl, dfs] of drops) {
+    if (tbl.startsWith('_')) continue;              // a scratch table inside one file
+    const lastDrop = Math.max(...dfs.map(at));
+    const cfs = creates.get(tbl) || [];
+    const lastCreate = cfs.length ? Math.max(...cfs.map(at)) : -1;
+    if (lastDrop > lastCreate) retired.push({ tbl, by: dfs.find(f => at(f) === lastDrop) });
+  }
+  if (!retired.length)
+    throw new Error('no retired table was found at all, so this is matching '
+      + 'nothing and a pass means nothing');
+
+  const offenders = [];
+  for (const app of ['app.js', 'parent/app.js', 'attendance/app.js']) {
+    const src = read(app);
+    for (const r of retired) {
+      // Quoted or in a path: how a table name appears in a PostgREST call.
+      if (new RegExp('[\'"`/]' + r.tbl + '[\'"`?&]').test(src))
+        offenders.push(app + ' reads ' + r.tbl + ', retired by ' + r.by);
+    }
+  }
+  if (offenders.length)
+    throw new Error(offenders.join('; ') + '. The screen will fail on a '
+      + 'database where every migration has been run, and the migration check '
+      + 'will read the missing table as work outstanding — which is how a '
+      + 'retired file gets run again.');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);

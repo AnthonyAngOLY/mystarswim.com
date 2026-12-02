@@ -403,10 +403,26 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.terms_defaults') is not null
              and exists (select 1 from fn where n='terms_for')
            then 'IN' else 'NOT IN' end),
-  (66, 'supabase_programme_terms.sql', 'a term, and how long one is',
-      case when to_regclass('public.programme_terms') is not null
-             and exists (select 1 from fn where n='current_term')
-           then 'IN' else 'NOT IN' end),
+  (66, 'supabase_programme_terms.sql', 'stated terms with fixed dates — retired',
+      -- SUPERSEDED, and this entry did real damage before it said so.
+      --
+      -- supabase_training_months.sql (entry 68) DROPS programme_terms
+      -- and current_term() on purpose: a swimmer's term is however many
+      -- months they have bought, counted from when they started, so two
+      -- families who joined in different months are not forced onto one
+      -- centre-wide cycle.
+      --
+      -- So the table being absent is the finished state, and a marker
+      -- looking for it reported NOT IN -- on a database that was exactly
+      -- right. What that told somebody to do was run a retired file,
+      -- which re-creates a table nothing reads.
+      --
+      -- AND IT WOULD NOT HAVE STOPPED. This entry sits above entry 68 in
+      -- the order, so running the list top to bottom re-creates the
+      -- table at 66 and drops it again at 68 -- and the next run says
+      -- NOT IN once more. A marker that cannot ever be satisfied is
+      -- worse than one that is merely wrong: it never stops asking.
+      'SUPERSEDED'),
   (67, 'supabase_training_programmes.sql', 'training programmes, which are not lessons',
       case when exists (select 1 from col where t='scheduler_lesson_types' and c='programme_type')
            then 'IN' else 'NOT IN' end),
