@@ -46,6 +46,122 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/Sign in/i.test(t)) throw new Error('no sign-in screen: ' + t.slice(0, 160));
   });
 
+  // ── Actually signing in ────────────────────────────────────────────
+  // THIS IS THE STEP THAT WAS MISSING, and its absence cost a live
+  // outage. Everything else in this file either stops at the form above
+  // or mounts a single view on its own, so App's own render path -- 550
+  // lines of hooks, every one of which runs before anything is drawn --
+  // had never been executed by any test. A useMemo put above the const
+  // it depends on took the whole Scheduler down for every user on load,
+  // and this suite reported 150 passes on that build.
+  //
+  // IT HAS TO ASSERT ON THE DIAGNOSTIC, NOT ON PAGE ERRORS. ErrorBoundary
+  // catches the throw and swaps in a red panel, so nothing reaches
+  // window.onerror and `errs` stays empty. A test watching only pageerror
+  // would have gone on passing through the whole outage.
+  //
+  // AND IT HAS TO DO BOTH SIDES. App picks its opening screen from the
+  // role: 'admin' lands in Directory, everything else lands in the
+  // Scheduler -- which is where parentGroups, the Accounts screen and
+  // the memo that crashed actually live. One sign-in would have left the
+  // half that broke untested all over again.
+  const signInAs = async (username) => {
+    await page.evaluate(() => { try { localStorage.removeItem('ssb.auth'); } catch (_) {} });
+    await page.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+    await page.waitForSelector('input[type=password]', { timeout: 10000 });
+    await page.locator('#root input').first().fill(username);
+    await page.fill('input[type=password]', 'suite-password');
+    await page.click('button[type=submit]');
+    // Wait for whichever comes first -- the app drawing, or the boundary
+    // catching -- rather than a fixed pause, so a slow machine cannot
+    // turn this green by being looked at too early.
+    // NOT "the submit button is gone": the Scheduler shell has submit
+    // buttons of its own, so that condition is already false the moment
+    // it renders and this waited out the full timeout on a login that
+    // had worked. LoginView's own footer link is the thing only it has.
+    await page.waitForFunction(
+      () => {
+        const t = document.getElementById('root').textContent || '';
+        return !/Back to mystarswim\.com/.test(t) || /Render error/.test(t);
+      },
+      { timeout: 15000 });
+  };
+
+  const crashedWith = () => page.evaluate(() => {
+    const t = document.getElementById('root').textContent || '';
+    if (!/Render error|The app caught an error/.test(t)) return null;
+    const pre = document.querySelector('#root pre');
+    return (pre ? pre.textContent : t).slice(0, 400).replace(/\s+/g, ' ');
+  });
+
+  // The two shells, by something only that side draws.
+  for (const [who, lands, marks] of [
+    ['suite',     'Admin & Procurement', ['Directory', 'Vouchers', 'Crew']],
+    // Accounts is the one that matters: it is the screen parentGroups
+    // feeds, and the nav badge beside it is the memo that crashed.
+    ['scheduler', 'the Scheduler',       ['Accounts', 'Schedule', 'Programme']]
+  ]) {
+    await step('signing in as ' + who + ' renders ' + lands + ', not the red panel', async () => {
+      await signInAs(who);
+      const diag = await crashedWith();
+      if (diag)
+        throw new Error('the app crashed on sign-in, which is what every user sees '
+          + 'the moment they log in: ' + diag);
+      const txt = await page.locator('#root').textContent();
+      if (/Username/i.test(txt) && /Sign in/i.test(txt))
+        throw new Error('still on the sign-in screen -- the credential was refused '
+          + 'or the login route is not answering');
+      // Not an empty div that merely failed to throw: the nav is the
+      // cheapest proof App got all the way through its hooks.
+      const missing = marks.filter(m => !new RegExp(m, 'i').test(txt));
+      if (missing.length)
+        throw new Error('signed in, but the shell is missing ' + missing.join(', ')
+          + ': ' + txt.slice(0, 200));
+    });
+  }
+
+  // Still signed in as the scheduler. Every hook in App has run; walking
+  // the nav runs the screens those hooks feed, which is where a memo
+  // reading a stale shape shows up rather than at mount.
+  await step('every screen in the Scheduler nav opens without crashing', async () => {
+    const SEL = '.nav-item, .navitem, nav button, aside button';
+    const names = await page.evaluate((sel) =>
+      [...new Set([...document.querySelectorAll(sel)]
+        .map(e => (e.textContent || '').trim()).filter(Boolean))], SEL);
+    if (names.length < 4)
+      throw new Error('could not find the nav to walk: ' + JSON.stringify(names));
+    const broken = [];
+    for (const name of names) {
+      try {
+        await page.locator(SEL).filter({ hasText: name }).first()
+                  .click({ timeout: 2500 });
+      } catch (_) { continue; }     // not clickable is not this test's business
+      await page.waitForTimeout(120);
+      const diag = await crashedWith();
+      if (diag) {
+        broken.push(name + ' -> ' + diag.slice(0, 160));
+        await signInAs('scheduler');   // back to a working shell for the next one
+      }
+    }
+    if (broken.length) throw new Error(broken.join(' ;; '));
+  });
+
+  // PUT THE PAGE BACK. Everything below was written against a freshly
+  // loaded, signed-OUT app, and several steps mount a view into their own
+  // host node. Leaving the real shell rendered on top of it made eight of
+  // them time out waiting for a button that was there but covered.
+  await step('and signing out returns the page to where the rest expects it', async () => {
+    await page.evaluate(() => { try { localStorage.removeItem('ssb.auth'); } catch (_) {} });
+    // And wipe what the walk wrote. Those writes are real -- the app was
+    // really running -- and they land in the same recorders that six
+    // later steps count calls in.
+    await page.request.get(BASE + '/__reset');
+    await page.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+    await page.waitForSelector('input[type=password]', { timeout: 10000 });
+    const t = await page.locator('#root').textContent();
+    if (!/Sign in/i.test(t)) throw new Error('not back on the sign-in screen: ' + t.slice(0, 160));
+  });
+
   await step('the Terms screen is built from things that exist', async () => {
     const missing = await page.evaluate(() => {
       const want = { TermsAdminView: 'function', defaultTermsText: 'function', TC_CONTENT: 'object' };

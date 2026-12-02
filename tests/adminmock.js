@@ -120,6 +120,19 @@ http.createServer((req, res) => {
   // save can only be checked by what the screen does afterwards, and a
   // screen that closes its panel looks identical whether it sent the
   // right columns, the wrong ones, or none.
+  // Wipe every recorder. The suite now walks the whole nav with a real
+  // signed-in app, which legitimately writes -- and those writes landed
+  // in these same arrays, so six later steps that count calls saw the
+  // walk's traffic and read it as the screen under test calling twice.
+  // A test that fails because an EARLIER test used the app is worse than
+  // no test: it sends you looking at innocent code.
+  if (p === '/__reset') {
+    for (const k of Object.keys(PATCHES)) delete PATCHES[k];
+    for (const k of Object.keys(INSERTS)) delete INSERTS[k];
+    DELETES.length = CLAIMS.length = MARKS.length = 0;
+    DRAFTS.length = ISSUES.length = EDITS.length = VOIDS.length = REGISTER_Q.length = 0;
+    return json(res, 200, { reset: true });
+  }
   if (p === '/__patches') return json(res, 200, PATCHES);
   if (p === '/__inserts') return json(res, 200, INSERTS);
   if (p === '/__usedreset') return json(res, 200, {});
@@ -157,6 +170,51 @@ http.createServer((req, res) => {
       try { PATCHES[p] = { query: url.search, body: JSON.parse(raw || '{}') }; }
       catch (_e) { PATCHES[p] = { query: url.search, body: raw }; }
       return json(res, 200, []);
+    });
+  }
+
+  // ── Signing in for real ────────────────────────────────────────────
+  // Until this existed, every test in admin.test.js stopped at the
+  // sign-in screen or mounted one view on its own, so App's own render
+  // path was never executed once. A useMemo placed above the const it
+  // depends on took the entire Scheduler down on load -- "Cannot access
+  // 'parentGroups' before initialization" -- and 150 steps passed on
+  // that bundle, because not one of them ever got past this form.
+  //
+  // LoginView posts here and falls back to reading app_users only when
+  // the call does not come back ok, so answering it is the whole job.
+  // The shape is the live function's: { user, token, supabase }.
+  if (p === '/functions/v1/login') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    return req.on('end', () => {
+      let b = {}; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+      // TWO credentials, because App lands on a different side depending
+      // on the role: 'admin' opens Directory, everything else opens the
+      // Scheduler. The Scheduler side is where parentGroups and the
+      // Accounts screen live -- so testing only one of them would have
+      // left the half that crashed untested all over again.
+      const WHO = {
+        suite:     { id: 'u-suite', username: 'suite',
+                     displayName: 'Suite Admin', role: 'admin' },
+        // 'scheduler', NOT 'center_owner'. defaultSideFor() puts
+        // center_owner and administrator on the System side, so that
+        // role signed in and landed back in Directory -- the same shell
+        // the admin credential already covers, leaving the Scheduler
+        // untested while appearing to test it.
+        scheduler: { id: 'u-sched', username: 'scheduler',
+                     displayName: 'Suite Scheduler', role: 'scheduler' }
+      };
+      const who = WHO[b.username];
+      if (!who || b.password !== 'suite-password')
+        return json(res, 401, { error: 'Invalid username or password.' });
+      return json(res, 200, {
+        user: who,
+        token: 'suite-token',
+        // No supabase session: setSbSession(null) leaves the bundle on the
+        // anon key, which is what every other route in this mock expects.
+        supabase: null
+      });
     });
   }
 
