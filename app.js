@@ -4673,18 +4673,6 @@ function App({ currentUser, onLogout }){
   // When account_id is populated (post-migration) each account is truly
   // isolated — two guardians sharing an email are separate accounts.
   // Pre-migration fallback: cluster on email → phone → name as before.
-  // The badge on the Accounts nav. Same rule as the screen itself, from
-  // the same function, so the number and the list can never disagree.
-  const dormantCount = useMemo(()=>{
-    try{
-      return accountActivityRows({
-        parentGroups, creditBalances, invoices, pmts,
-        lessonTypeById, todayMs: new Date(todayStr()).getTime()
-      }).filter(r => r.dormant).length;
-    }catch(_){ return 0; }
-    // eslint-disable-next-line
-  }, [parentGroups, creditBalances, invoices, pmts, lessonTypeById]);
-
   const parentGroups = useMemo(() => {
     const m = {};
     // Pre-filter by current branch (header selector) — shows only this branch's accounts.
@@ -4747,6 +4735,25 @@ function App({ currentUser, onLogout }){
       return a.name.localeCompare(b.name);
     });
   }, [studentsWithGroups, currentBranchId]);
+
+  // AFTER parentGroups, and that is not cosmetic. This sat ABOVE it and
+  // took the whole admin app down with "Cannot access 'parentGroups'
+  // before initialization": const is in the temporal dead zone until its
+  // own line runs, and a useMemo DEPENDENCY ARRAY is evaluated on every
+  // render, outside the try/catch, before the body is ever reached. The
+  // try/catch below reads like a guard and is not one -- it cannot catch
+  // a throw from the line underneath it.
+  // The badge on the Accounts nav. Same rule as the screen itself, from
+  // the same function, so the number and the list can never disagree.
+  const dormantCount = useMemo(()=>{
+    try{
+      return accountActivityRows({
+        parentGroups, creditBalances, invoices, pmts,
+        lessonTypeById, todayMs: new Date(todayStr()).getTime()
+      }).filter(r => r.dormant).length;
+    }catch(_){ return 0; }
+    // eslint-disable-next-line
+  }, [parentGroups, creditBalances, invoices, pmts, lessonTypeById]);
 
   // All accounts across every branch (NOT branch-filtered) — for the Sales module's
   // "invoice to" account picker. Just name/email/phone per guardian account.

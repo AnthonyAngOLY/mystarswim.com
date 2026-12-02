@@ -3604,6 +3604,58 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'depends on it silently does nothing');
   });
 
+  // ── The crash this was written for ──────────────────────────────
+  // The whole admin app went down with "Cannot access 'parentGroups'
+  // before initialization" the moment anyone opened it. A useMemo had
+  // been inserted ABOVE the const it depends on: a const is in the
+  // temporal dead zone until its own line runs, and a DEPENDENCY ARRAY
+  // is evaluated on every render -- outside the memo body, and so
+  // outside the try/catch that looked like it was guarding it.
+  //
+  // Nothing in this file caught it, and the reason is worth writing
+  // down: every step here either stops at the sign-in screen or mounts
+  // one view on its own. App's own render path, which is where the
+  // throw was, is never reached. Until that changes, this reads the
+  // source instead -- which costs nothing and catches the whole class.
+  await step('no hook depends on something declared further down App', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const lines = src.split('\n');
+    const start = lines.findIndex(l => /^function App\(/.test(l));
+    if (start < 0) throw new Error('App is not where this test thinks it is');
+    let end = start + 1;
+    while (end < lines.length && !/^\}/.test(lines[end])) end++;
+
+    // App's OWN bindings only: exactly two spaces of indent. Anything
+    // deeper belongs to a nested function and has its own scope, which
+    // is what made a whole-file version of this cry wolf over `options`.
+    const declaredAt = new Map();
+    for (let i = start; i < end; i++) {
+      const m = /^  (?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/.exec(lines[i]);
+      if (m && !declaredAt.has(m[1])) declaredAt.set(m[1], i + 1);
+    }
+
+    const body = lines.slice(start, end).join('\n');
+    const offenders = [];
+    const re = /\}\s*,\s*\[([^\]]*)\]\s*\)/g;
+    let m;
+    while ((m = re.exec(body))) {
+      const at = start + body.slice(0, m.index).split('\n').length;
+      for (const raw of m[1].split(',')) {
+        const name = raw.trim().split(/[.[(]/)[0];
+        if (!/^[A-Za-z_$][\w$]*$/.test(name)) continue;
+        const d = declaredAt.get(name);
+        if (d && d > at)
+          offenders.push(name + ' (used on line ' + at + ', declared on line ' + d + ')');
+      }
+    }
+    if (offenders.length)
+      throw new Error(offenders.join('; ') + '. A hook dependency array is read on '
+        + 'every render, before the const it names has been initialised, so this '
+        + 'takes the entire admin app down on load with "Cannot access X before '
+        + 'initialization" -- and a try/catch inside the hook body cannot catch it. '
+        + 'Move the hook below what it depends on.');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');
