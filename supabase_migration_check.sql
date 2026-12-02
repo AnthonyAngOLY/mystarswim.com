@@ -566,6 +566,15 @@ chk (ord, file, adds, state) as (values
   (98, 'supabase_staff_password_reset.sql', 'a coach resets their own password by SMS',
       case when to_regclass('public.staff_otp_sends') is not null
              and exists (select 1 from fn where n='staff_reset_check')
+           then 'IN' else 'NOT IN' end),
+  -- Both gates, not one. The file re-creates the pair so they cannot
+  -- disagree, and running half of it is the failure worth catching.
+  -- Marked on the phone number, which is in neither earlier version of
+  -- either function -- not on the word "archived", which both of them
+  -- have had all along.
+  (99, 'supabase_parent_archived_message.sql', 'an archived family is told so, and who to call',
+      case when exists (select 1 from fn where n='parent_signin_check' and src like '%012 253 9655%')
+             and exists (select 1 from fn where n='parent_login_check'  and src like '%012 253 9655%')
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

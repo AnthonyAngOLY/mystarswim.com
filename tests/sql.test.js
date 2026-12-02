@@ -122,6 +122,55 @@ const FILES = [
       if (!/^\{/.test(q(`select reset_signin_attempts('012-524 3477')::text`)))
         throw new Error('the reset does not answer');
     } },
+  // Installed straight after the file that last re-creates these two,
+  // because that is where the live definitions are. Rebuilt from
+  // supabase_parent_signin_guard.sql instead, it would have installed
+  // cleanly and quietly dropped the "and cleared_at is null" clauses.
+  { file: 'supabase_parent_archived_message.sql',
+    probe: () => {
+      // An archived account: one we hold a number for, every swimmer
+      // switched off. Made here and taken away again, so no later probe
+      // that counts families sees it.
+      q(`insert into parent_accounts (display_name, phone_primary)
+           values ('Tan Wai Kit','+60123339655');
+         insert into students (account_id, name, is_active)
+           select id, 'Jun', false from parent_accounts
+            where phone_primary='+60123339655'`);
+      try {
+        for (const fn of ['parent_signin_check', 'parent_login_check']) {
+          const d = JSON.parse(q(`select ${fn}('+60123339655')`));
+          if (d.ok !== false) throw new Error(fn + ' let an archived family in');
+          if (d.archived !== true)
+            throw new Error(fn + ' did not mark the refusal archived: ' + q(`select ${fn}('+60123339655')`));
+          if (!/closed at the moment/.test(d.error) || !/012 253 9655/.test(d.error))
+            throw new Error(fn + ' still hides the closure: ' + d.error);
+          // The code path must not advance the app to the code screen:
+          // known=true is what moves it, and no code is being sent.
+          if (fn === 'parent_signin_check' && d.known !== false)
+            throw new Error('an archived family was sent to the code screen');
+        }
+        // And a stranger's answer is untouched. This is the half of the
+        // old reasoning that still holds.
+        const un = JSON.parse(q(`select parent_signin_check('+60111111111')`));
+        if (!/do not have that number/.test(un.error) || un.archived !== undefined)
+          throw new Error('an unknown number no longer reads as unknown: ' + un.error);
+        // The restated bodies must still carry the cleared-row fix from
+        // supabase_signin_reset_attempts.sql. Read off the installed
+        // source, not off the file, so a stale copy cannot pass.
+        const src = q(`select pg_get_functiondef('public.parent_signin_check(text)'::regprocedure)
+                           || pg_get_functiondef('public.parent_login_check(text)'::regprocedure)`);
+        if ((src.match(/cleared_at is null/g) || []).length < 3)
+          throw new Error('rebuilding these undid the cleared-row fix');
+      } finally {
+        q(`delete from parent_otp_sends
+            where account_id in (select id from parent_accounts where phone_primary='+60123339655');
+           delete from students
+            where account_id in (select id from parent_accounts where phone_primary='+60123339655');
+           delete from parent_accounts where phone_primary='+60123339655'`);
+      }
+      mayCall('parent_signin_check(text)');
+      mayCall('parent_login_check(text)');
+    } },
   // Installed before the grading chain so that can_note_on_student() --
   // the one check that decides who may tick -- is the REAL one from here
   // on, not the fixture's switch. Five functions came under test with
@@ -2785,15 +2834,34 @@ function q(sql) {
     }
   });
 
-  step('refuses a number we do not hold, in the same words as an archived one', () => {
-    const unknown = q(`select parent_signin_check('+60100000000')->>'error'`);
+  // THIS TEST USED TO ASSERT THE OPPOSITE: that an archived family and a
+  // stranger read identically, so that trying numbers one at a time told
+  // you nothing. supabase_parent_archived_message.sql reverses that, and
+  // the reasoning is in its header -- in short, a CURRENT customer was
+  // always distinguishable anyway (they get a code), so the silence only
+  // ever hid whether a number USED to be a customer, at the price of
+  // telling a family coming back that we had never heard of them.
+  //
+  // What still holds is the other half, and that is what is checked
+  // here: a stranger's answer must not change, and an archived family
+  // must not be let any further in.
+  step('an archived family is told so; a stranger still is not', () => {
+    const unknown = JSON.parse(q(`select parent_signin_check('+60100000000')`));
     q(`update students set is_active = false`);
-    const archived = q(`select parent_signin_check('+60125243477')->>'error'`);
+    const archived = JSON.parse(q(`select parent_signin_check('+60125243477')`));
     q(`update students set is_active = true`);
-    if (!unknown) throw new Error('an unknown number was not refused');
-    if (unknown !== archived)
-      throw new Error('the two refusals can be told apart, which tells somebody '
-        + 'trying numbers which are real: ' + JSON.stringify([unknown, archived]));
+    if (!/do not have that number on file/.test(unknown.error || ''))
+      throw new Error('a stranger no longer reads as a stranger: ' + unknown.error);
+    if (unknown.archived !== undefined)
+      throw new Error('a stranger was marked archived, which is the leak the old '
+        + 'rule was guarding against');
+    if (!/closed at the moment/.test(archived.error || '') || !/012 253 9655/.test(archived.error || ''))
+      throw new Error('an archived family is not told the account is closed, or not '
+        + 'given the number to call: ' + archived.error);
+    // Being told why is not being let in. known=true is what moves the
+    // app to the code screen, and no code is being sent.
+    if (archived.ok !== false || archived.known !== false)
+      throw new Error('an archived family was advanced to the code screen');
   });
 
   step('an archived family is told so, and un-archiving undoes it', () => {
