@@ -3733,6 +3733,166 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // one view on its own. App's own render path, which is where the
   // throw was, is never reached. Until that changes, this reads the
   // source instead -- which costs nothing and catches the whole class.
+  // ── The Alerts screen, and what it tells you before you open one ────
+  // The Session column was one cell holding date, time and location --
+  // "12-02 · 16:45–20:45 · PATZ" -- which reads as one blob and cannot be
+  // scanned down a column of a hundred. The category was not shown at
+  // all, although it is what tells a Regular session from a Part-time or
+  // MSN one, and so what an absence is actually worth.
+  const mountAlerts = (extra) => page.evaluate((ex) => {
+    let host = document.getElementById('al-host');
+    if (host) host.remove();
+    host = document.createElement('div'); host.id = 'al-host';
+    document.body.appendChild(host);
+    const base = {
+      id: 'a1', crew_id: 'e1', shift_id: 's1', type: 'absent', status: 'open',
+      raised_at: '2026-12-02T08:00:00Z', worker_reason: 'Car would not start.',
+      worker_reason_code: 'transport',
+      shift_snapshot: { shift_date: '2026-12-02', start_time: '15:30:00',
+                        end_time: '16:30:00', location_name: 'MSN GYM',
+                        category_name: 'Part-time' }
+    };
+    ReactDOM.createRoot(host).render(React.createElement(AttendanceAlertsView, {
+      alerts: [Object.assign({}, base, ex || {})],
+      shifts: [{ id: 's1', crew_id: 'e1', shift_date: '2026-12-02',
+                 start_time: '15:30', end_time: '16:30',
+                 location_id: 'loc1', category_id: 'cat1', is_void: false }],
+      locations: [{ id: 'loc1', name: 'MSN GYM' }],
+      categories: [{ id: 'cat1', name: 'Part-time' }],
+      employees: [{ id: 'e1', full_name: "Mohd Fakhri bin Ma'amon" }],
+      filter: 'open', setFilter: () => {},
+      resolveAlert: async () => {}, enterPunch: async () => {},
+      onRefresh: async () => {}
+    }));
+    return true;
+  }, extra || null);
+
+  await step('the alert row gives date, time, location and category their own columns', async () => {
+    await mountAlerts();
+    await page.waitForTimeout(500);
+    const r = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll('#al-host thead th')]
+                      .map(e => e.textContent.trim());
+      const cells = [...document.querySelectorAll('#al-host tbody tr td')]
+                      .map(e => e.textContent.trim());
+      return { heads, cells };
+    });
+    for (const want of ['Date', 'Time', 'Location', 'Category']) {
+      if (!r.heads.includes(want))
+        throw new Error('no "' + want + '" column: ' + JSON.stringify(r.heads));
+    }
+    if (r.heads.includes('Session'))
+      throw new Error('the old one-blob Session column is still there');
+    // Each fact in its own cell, not three of them crammed into one.
+    const at = (name) => r.cells[r.heads.indexOf(name)] || '';
+    if (!/2 Dec/.test(at('Date')))
+      throw new Error('the Date cell does not read as a date: ' + at('Date'));
+    if (at('Time') !== '15:30–16:30')
+      throw new Error('the Time cell is not just the times: ' + at('Time'));
+    if (at('Location') !== 'MSN GYM')
+      throw new Error('the Location cell is not just the location: ' + at('Location'));
+    if (at('Category') !== 'Part-time')
+      throw new Error('the Category cell does not name the category: ' + at('Category'));
+  });
+
+  await step('the category falls back to the live session when the snapshot has none', async () => {
+    // Alerts raised before the snapshot carried a category name still
+    // have a shift to ask. Showing "—" for those would make the column
+    // look broken on exactly the rows that are oldest.
+    await mountAlerts({ shift_snapshot: { shift_date: '2026-12-02',
+      start_time: '15:30:00', end_time: '16:30:00', location_name: 'MSN GYM' } });
+    await page.waitForTimeout(500);
+    const r = await page.evaluate(() => {
+      const heads = [...document.querySelectorAll('#al-host thead th')].map(e => e.textContent.trim());
+      const cells = [...document.querySelectorAll('#al-host tbody tr td')].map(e => e.textContent.trim());
+      return cells[heads.indexOf('Category')] || '';
+    });
+    if (r !== 'Part-time')
+      throw new Error('it did not fall back to the session\'s own category: ' + r);
+  });
+
+  await step('every review dialog opens on pay treatment, at no deduction', async () => {
+    // Anthony's rule, and it replaced three different layouts: an absence
+    // opened on pay treatment, a missed check-out on a checkbox and a
+    // time, a late check-in on pay treatment again. The field that
+    // reaches payroll now leads on all of them.
+    for (const type of ['absent', 'no_checkout', 'late']) {
+      await mountAlerts({ type });
+      await page.waitForTimeout(400);
+      await page.locator('#al-host tbody button').filter({ hasText: 'Review' }).first().click();
+      await page.waitForTimeout(400);
+      const r = await page.evaluate(() => {
+        const body = document.querySelector('.modal-body');
+        if (!body) return null;
+        const labels = [...body.querySelectorAll('.field > label, label')]
+                         .map(e => e.textContent.trim().replace(/\s*\*$/, ''));
+        const sel = body.querySelector('select');
+        return { labels, pay: sel ? sel.value : null };
+      });
+      if (!r) throw new Error(type + ': the review dialog did not open');
+      if (r.labels[0] !== 'Pay treatment')
+        throw new Error(type + ' opens on "' + r.labels[0] + '", not Pay treatment: '
+          + JSON.stringify(r.labels));
+      if (r.pay !== 'none')
+        throw new Error(type + ' does not default to No deduction, it defaults to ' + r.pay);
+      // And the person's own note is the last thing asked for, on all of them.
+      if (!/Your note/.test(r.labels[r.labels.length - 1] || ''))
+        throw new Error(type + ' does not end on your note: ' + JSON.stringify(r.labels));
+      await page.evaluate(() => {
+        const b = [...document.querySelectorAll('.modal-body button')]
+                    .find(x => /Cancel/.test(x.textContent));
+        if (b) b.click();
+      });
+      await page.waitForTimeout(250);
+    }
+  });
+
+  await step('the roster cell keeps the category after somebody checks in', async () => {
+    // It used to be shown only until the outcome existed, and then the
+    // outcome took its place -- so a Part-time session looked exactly
+    // like a Regular one from the moment it mattered most.
+    const r = await page.evaluate(() => {
+      const WEEK = '2026-11-30';
+      let host = document.getElementById('rc-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'rc-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+        shifts: [
+          { id: 's1', crew_id: 'e1', shift_date: WEEK, start_time: '09:00', end_time: '10:00',
+            location_id: 'loc1', category_id: 'cat1', status: 'scheduled',
+            late_min: 0, early_min: 0 },
+          // The same session, after somebody checked in on time.
+          { id: 's2', crew_id: 'e1', shift_date: WEEK, start_time: '14:00', end_time: '15:00',
+            location_id: 'loc1', category_id: 'cat2', status: 'on_time',
+            late_min: 0, early_min: 0 }
+        ],
+        locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+        categories: [{ id: 'cat1', name: 'Regular', is_active: true },
+                     { id: 'cat2', name: 'Part-time', is_active: true }],
+        employees: [{ id: 'e1', full_name: 'Coach Here' }],
+        leaveRequests: [], leaveTypes: [],
+        weekStart: WEEK, setWeekStart: () => {},
+        saveShift: async () => {}, voidShift: async () => {},
+        copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+        onRefresh: async () => {}
+      }));
+      return true;
+    });
+    if (!r) throw new Error('could not mount the roster');
+    await page.waitForTimeout(600);
+    const txt = await page.locator('#rc-host').textContent();
+    if (!/Regular/.test(txt))
+      throw new Error('the un-started session lost its category: ' + txt.slice(0, 200));
+    if (!/On time/.test(txt))
+      throw new Error('the checked-in session lost its outcome: ' + txt.slice(0, 200));
+    if (!/Part-time/.test(txt))
+      throw new Error('the checked-in session shows its outcome but no longer says what '
+        + 'kind of session it was -- which is what decides what it is worth: '
+        + txt.slice(0, 250));
+    await page.evaluate(() => { const h = document.getElementById('rc-host'); if (h) h.remove(); });
+  });
+
   await step('no hook depends on something declared further down App', async () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
     const lines = src.split('\n');

@@ -415,6 +415,13 @@
   .al-card .who{font-size:14.5px; font-weight:700}
   .al-card .meta{font-size:12.5px; color:var(--muted); margin-top:2px}
   .al-card .said{font-size:13px; margin-top:5px; font-style:italic}
+  /* A card that can be settled says so and behaves like a button. Without
+     this the list looks identical whether the alert is actionable or not,
+     and the one thing anybody wants from this screen is hidden behind a
+     tap nothing invites. */
+  .al-card[data-review]{cursor:pointer; -webkit-tap-highlight-color:transparent}
+  .al-card[data-review]:active{background:var(--slate-bg)}
+  .al-card .al-go{font-size:12.5px; font-weight:700; color:var(--primary); margin-top:7px}
 
   /* Leave: what you have, and what you have asked for. */
   .lv-h2{font-size:15px; font-weight:700; margin:22px 0 8px}

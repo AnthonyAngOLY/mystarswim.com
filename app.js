@@ -5210,6 +5210,7 @@ function App({ currentUser, onLogout }){
           alerts={attAlerts}
           shifts={attAlertShifts}
           locations={attLocations}
+          categories={attCategories}
           employees={adminEmployees}
           filter={attAlertFilter} setFilter={setAttAlertFilter}
           resolveAlert={attResolveAlert}
@@ -18654,7 +18655,7 @@ function ClassMarksView({ sessions, options, onReloadSessions }){
   </>;
 }
 
-function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, setFilter, resolveAlert, enterPunch, onRefresh }){
+function AttendanceAlertsView({ alerts, shifts, locations, employees, categories, filter, setFilter, resolveAlert, enterPunch, onRefresh }){
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
 
@@ -18673,6 +18674,7 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
   const empById = useMemo(()=>{ const m={}; (employees||[]).forEach(e=>{m[e.id]=e;}); return m; }, [employees]);
   const locById = useMemo(()=>{ const m={}; (locations||[]).forEach(l=>{m[l.id]=l;}); return m; }, [locations]);
   const shiftById = useMemo(()=>{ const m={}; (shifts||[]).forEach(x=>{m[x.id]=x;}); return m; }, [shifts]);
+  const catById   = useMemo(()=>{ const m={}; (categories||[]).forEach(c=>{m[c.id]=c;}); return m; }, [categories]);
 
   const LABEL = {
     late:'Late check-in', early_leave:'Left early', no_checkin:'No check-in',
@@ -18690,6 +18692,18 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
   const fmt = iso => new Date(iso).toLocaleString('en-GB',
     { day:'numeric', month:'short', hour:'numeric', minute:'2-digit', hour12:true });
   const hhmm = t => String(t||'').slice(0,5);
+  // The snapshot's own word for it first, then the live session's. An
+  // alert raised before the snapshot carried a category still has a shift
+  // to ask; a session since removed still has the snapshot. Between the
+  // two there is nearly always an answer, and '—' is honest when not.
+  const catOf = (a, sh) => (a.shift_snapshot||{}).category_name
+                        || (catById[sh.category_id]||{}).name || '';
+  // "Wed 2 Dec" rather than "12-02". The weekday is what somebody
+  // scanning a hundred alerts actually navigates by, and it costs nothing
+  // once the date has a column of its own.
+  const fmtDay = d => { if(!d) return ''; const t = new Date(d+'T00:00:00');
+    return isNaN(t) ? d : t.toLocaleDateString('en-GB',
+      { weekday:'short', day:'numeric', month:'short' }); };
 
   // The alert's own copy of the session, taken when it was raised. The live
   // row is used only to tell whether the session has since been removed.
@@ -18697,11 +18711,15 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
   function open(a){
     const s = shiftById[a.shift_id] || {};
     setModal({ a, s,
-      // An absence starts at "deduct", because a session somebody was
-      // rostered for and did not work is a deduction unless they told you
-      // and you agreed. Letting it go should be the deliberate act, not
-      // the thing that happens when nobody touches the dropdown.
-      pay_treatment: a.pay_treatment || (a.type==='absent' ? 'full' : 'none'),
+      // ONE DEFAULT FOR EVERY KIND: no deduction, on Anthony's
+      // instruction, so the dialog opens the same way whatever raised it.
+      //
+      // An absence used to open at "deduct full", so that letting one go
+      // was a deliberate act rather than what happened when nobody
+      // touched the dropdown. What still carries that weight is the note:
+      // an absence settled at "no deduction" cannot be saved without one,
+      // so it can never happen silently -- see submit() below.
+      pay_treatment: a.pay_treatment || 'none',
       remark: a.remark || '',
       time: NEEDS_TIME[a.type] === 'in' ? hhmm(snap(a).start_time) : hhmm(snap(a).end_time),
       markAbsent: false });
@@ -18762,7 +18780,16 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
       <thead><tr>
         <th style={{width:200}}>Worker</th>
         <th style={{width:130}}>Alert</th>
-        <th style={{width:235}}>Session</th>
+        {/* Session was one 235px cell holding date, time, location and
+            nothing else -- "12-02 · 16:45–20:45 · PATZ" -- which reads as
+            one blob and cannot be scanned down. Four facts, four columns.
+            The category was not there at all, although it is what tells a
+            Regular session from a Part-time or MSN one, and it is exactly
+            what somebody settling an alert wants to know. */}
+        <th style={{width:104}}>Date</th>
+        <th style={{width:108}}>Time</th>
+        <th style={{width:110}}>Location</th>
+        <th style={{width:98}}>Category</th>
         <th>Reason given</th>
         <th style={{width:200}}>Outcome</th>
       </tr></thead>
@@ -18794,12 +18821,22 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
                  color:bad?'#DC2626':'#B45309', background:bad?'#FFF1F1':'#FFFBEB',
                  border:`1px solid ${bad?'#FCA5A5':'#FCD34D'}`}}>
                  {(LABEL[a.type]||a.type)+mins}</span></td>
-          <td className="small subtle" style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}
-              title={`${sn.shift_date||sh.shift_date||''} ${hhmm(sn.start_time||sh.start_time)}–${hhmm(sn.end_time||sh.end_time)} · ${sn.location_name||loc.name||''}`}>
-            {(sn.shift_date||sh.shift_date||'').slice(5)} · {hhmm(sn.start_time||sh.start_time)}–{hhmm(sn.end_time||sh.end_time)} · {sn.location_name||loc.name||'—'}
+          <td className="small subtle" style={{whiteSpace:'nowrap'}}
+              title={sn.shift_date||sh.shift_date||''}>
+            {fmtDay(sn.shift_date||sh.shift_date) || '—'}
             {sh.is_void && <span style={{marginLeft:6,fontSize:10,fontWeight:700,color:'#475569',
               background:'#F1F5F9',border:'1px solid #CBD5E1',borderRadius:999,padding:'0 5px'}}>removed</span>}
           </td>
+          <td className="small subtle" style={{whiteSpace:'nowrap'}}>
+            {hhmm(sn.start_time||sh.start_time)}–{hhmm(sn.end_time||sh.end_time)}</td>
+          <td className="small subtle" style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}
+              title={sn.location_name||loc.name||''}>
+            {sn.location_name||loc.name||'—'}</td>
+          {/* Italic, the same way the roster grid writes it, so the two
+              screens are plainly saying the same thing. */}
+          <td className="small subtle" style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}
+              title={catOf(a, sh)}>
+            {catOf(a, sh) ? <i>{catOf(a, sh)}</i> : '—'}</td>
           {/* Clamped to two lines, with the full text on hover. The clamp
               lives on a div inside the cell and never on the cell itself:
               display:-webkit-box stops a td being a table-cell, so it drops
@@ -18849,27 +18886,27 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
           <div style={{minWidth:0,flex:1}}>
             <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>Review — {LABEL[t]||t}</div>
             <div className="small subtle" style={{fontSize:10.5,marginTop:1}}>
-              {(empById[modal.a.crew_id]||{}).full_name} · {snap(modal.a).shift_date||modal.s.shift_date} {hhmm(snap(modal.a).start_time||modal.s.start_time)}–{hhmm(snap(modal.a).end_time||modal.s.end_time)}
+              {(empById[modal.a.crew_id]||{}).full_name} · {fmtDay(snap(modal.a).shift_date||modal.s.shift_date)} {hhmm(snap(modal.a).start_time||modal.s.start_time)}–{hhmm(snap(modal.a).end_time||modal.s.end_time)}{(() => {
+                const where = snap(modal.a).location_name || (locById[modal.s.location_id]||{}).name;
+                const cat = catOf(modal.a, modal.s);
+                return <>{where ? ' · '+where : ''}{cat ? <> · <i>{cat}</i></> : null}</>;
+              })()}
             </div>
           </div>
           <button className="btn btn-ghost small" onClick={()=>setModal(null)} aria-label="Close">✕</button>
         </div>
         <div className="modal-body">
-          {NEEDS_TIME[t] && <label className="small" style={{display:'flex',alignItems:'center',gap:8,marginBottom:12}}>
-            <input type="checkbox" checked={modal.markAbsent}
-              onChange={e=>setModal({...modal,markAbsent:e.target.checked})} />
-            They did not work this session — mark absent instead
-          </label>}
+          {/* ── ONE ORDER, WHATEVER RAISED THE ALERT ──────────────────
+              Pay treatment, then anything particular to this kind, then
+              their reason, then yours. It used to differ per type: an
+              absence opened on pay treatment, a missed check-out opened
+              on a checkbox and a time, and a late check-in on pay
+              treatment again — so the control somebody reaches for first
+              moved around under them, and the one field that is on every
+              one of these panels was in a different place each time.
 
-          {needsTime && <div className="field"><label>
-            {NEEDS_TIME[t]==='in' ? 'Check-in time' : 'Check-out time'}
-          </label>
-            <input className="input" type="time" value={modal.time}
-              onChange={e=>setModal({...modal,time:e.target.value})} />
-            <div className="small subtle" style={{marginTop:4}}>
-              Recorded as entered by you, with no location, and shown
-              differently from a real punch.
-            </div></div>}
+              Pay treatment leads because it is the only field that
+              reaches payroll. Everything below it explains it. */}
 
           {/* Shown for every kind, absences included. An absence IS a pay
               decision and nothing else — the question "was this unpaid
@@ -18888,6 +18925,24 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, filter, se
                 ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.'
                 : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.'}
             </div></div>
+
+          {/* The two fields only a missed punch has. Below the pay
+              decision now, not above it. */}
+          {NEEDS_TIME[t] && <label className="small" style={{display:'flex',alignItems:'center',gap:8,margin:'12px 0'}}>
+            <input type="checkbox" checked={modal.markAbsent}
+              onChange={e=>setModal({...modal,markAbsent:e.target.checked})} />
+            They did not work this session — mark absent instead
+          </label>}
+
+          {needsTime && <div className="field"><label>
+            {NEEDS_TIME[t]==='in' ? 'Check-in time' : 'Check-out time'}
+          </label>
+            <input className="input" type="time" value={modal.time}
+              onChange={e=>setModal({...modal,time:e.target.value})} />
+            <div className="small subtle" style={{marginTop:4}}>
+              Recorded as entered by you, with no location, and shown
+              differently from a real punch.
+            </div></div>}
 
           {(modal.a.worker_reason || modal.a.worker_reason_code) &&
             <div className="field"><label>Their reason</label>
@@ -19377,14 +19432,20 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
                            borderLeft:`4px solid ${out?out.c:'var(--border)'}`,
                            borderRadius:6,padding:'2px 6px',marginBottom:3,
                            background:out?out.bg:'var(--surface)',lineHeight:1.35}}>
-                <div className="small" title={locName(s.location_id)}
+                {/* THE CATEGORY LIVES ON THIS LINE, with the other two
+                    facts about the session. It used to sit on the line
+                    below, where the outcome replaced it the moment anyone
+                    checked in -- so a Part-time or MSN session looked
+                    exactly like a Regular one from the moment it mattered
+                    most, and the only way to find out was to open it. */}
+                <div className="small" title={`${locName(s.location_id)}${catName(s.category_id)?' · '+catName(s.category_id):''}`}
                      style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>
                   <b>{String(s.start_time).slice(0,5)}–{String(s.end_time).slice(0,5)}</b>
                   <span className="subtle"> | </span>{locName(s.location_id)}
+                  {catName(s.category_id) && <span className="subtle"> · <i>{catName(s.category_id)}</i></span>}
                 </div>
                 <div className="small subtle" style={{fontSize:10.5,whiteSpace:'nowrap'}}>
-                  {out ? <><span style={{color:out.c,fontWeight:bad?800:700}}>{out.t}</span> · </>
-                       : (catName(s.category_id) && <><i>{catName(s.category_id)}</i> · </>)}
+                  {out && <><span style={{color:out.c,fontWeight:bad?800:700}}>{out.t}</span> · </>}
                   {!started && <>
                     <button style={{...lk,color:'var(--primary-on-soft,#0369A1)'}}
                       onClick={ev=>{ ev.stopPropagation(); openEdit(s); }}>Edit</button>

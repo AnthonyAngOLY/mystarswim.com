@@ -7671,6 +7671,7 @@ function App({
     alerts: attAlerts,
     shifts: attAlertShifts,
     locations: attLocations,
+    categories: attCategories,
     employees: adminEmployees,
     filter: attAlertFilter,
     setFilter: setAttAlertFilter,
@@ -32568,6 +32569,7 @@ function AttendanceAlertsView({
   shifts,
   locations,
   employees,
+  categories,
   filter,
   setFilter,
   resolveAlert,
@@ -32611,6 +32613,13 @@ function AttendanceAlertsView({
     });
     return m;
   }, [shifts]);
+  const catById = useMemo(() => {
+    const m = {};
+    (categories || []).forEach(c => {
+      m[c.id] = c;
+    });
+    return m;
+  }, [categories]);
   const LABEL = {
     late: 'Late check-in',
     early_leave: 'Left early',
@@ -32642,6 +32651,23 @@ function AttendanceAlertsView({
     hour12: true
   });
   const hhmm = t => String(t || '').slice(0, 5);
+  // The snapshot's own word for it first, then the live session's. An
+  // alert raised before the snapshot carried a category still has a shift
+  // to ask; a session since removed still has the snapshot. Between the
+  // two there is nearly always an answer, and '—' is honest when not.
+  const catOf = (a, sh) => (a.shift_snapshot || {}).category_name || (catById[sh.category_id] || {}).name || '';
+  // "Wed 2 Dec" rather than "12-02". The weekday is what somebody
+  // scanning a hundred alerts actually navigates by, and it costs nothing
+  // once the date has a column of its own.
+  const fmtDay = d => {
+    if (!d) return '';
+    const t = new Date(d + 'T00:00:00');
+    return isNaN(t) ? d : t.toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short'
+    });
+  };
 
   // The alert's own copy of the session, taken when it was raised. The live
   // row is used only to tell whether the session has since been removed.
@@ -32651,11 +32677,15 @@ function AttendanceAlertsView({
     setModal({
       a,
       s,
-      // An absence starts at "deduct", because a session somebody was
-      // rostered for and did not work is a deduction unless they told you
-      // and you agreed. Letting it go should be the deliberate act, not
-      // the thing that happens when nobody touches the dropdown.
-      pay_treatment: a.pay_treatment || (a.type === 'absent' ? 'full' : 'none'),
+      // ONE DEFAULT FOR EVERY KIND: no deduction, on Anthony's
+      // instruction, so the dialog opens the same way whatever raised it.
+      //
+      // An absence used to open at "deduct full", so that letting one go
+      // was a deliberate act rather than what happened when nobody
+      // touched the dropdown. What still carries that weight is the note:
+      // an absence settled at "no deduction" cannot be saved without one,
+      // so it can never happen silently -- see submit() below.
+      pay_treatment: a.pay_treatment || 'none',
       remark: a.remark || '',
       time: NEEDS_TIME[a.type] === 'in' ? hhmm(snap(a).start_time) : hhmm(snap(a).end_time),
       markAbsent: false
@@ -32765,9 +32795,21 @@ function AttendanceAlertsView({
     }
   }, "Alert"), /*#__PURE__*/React.createElement("th", {
     style: {
-      width: 235
+      width: 104
     }
-  }, "Session"), /*#__PURE__*/React.createElement("th", null, "Reason given"), /*#__PURE__*/React.createElement("th", {
+  }, "Date"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 108
+    }
+  }, "Time"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 110
+    }
+  }, "Location"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 98
+    }
+  }, "Category"), /*#__PURE__*/React.createElement("th", null, "Reason given"), /*#__PURE__*/React.createElement("th", {
     style: {
       width: 200
     }
@@ -32807,12 +32849,10 @@ function AttendanceAlertsView({
     }, (LABEL[a.type] || a.type) + mins)), /*#__PURE__*/React.createElement("td", {
       className: "small subtle",
       style: {
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis'
+        whiteSpace: 'nowrap'
       },
-      title: `${sn.shift_date || sh.shift_date || ''} ${hhmm(sn.start_time || sh.start_time)}–${hhmm(sn.end_time || sh.end_time)} · ${sn.location_name || loc.name || ''}`
-    }, (sn.shift_date || sh.shift_date || '').slice(5), " · ", hhmm(sn.start_time || sh.start_time), "–", hhmm(sn.end_time || sh.end_time), " · ", sn.location_name || loc.name || '—', sh.is_void && /*#__PURE__*/React.createElement("span", {
+      title: sn.shift_date || sh.shift_date || ''
+    }, fmtDay(sn.shift_date || sh.shift_date) || '—', sh.is_void && /*#__PURE__*/React.createElement("span", {
       style: {
         marginLeft: 6,
         fontSize: 10,
@@ -32824,6 +32864,27 @@ function AttendanceAlertsView({
         padding: '0 5px'
       }
     }, "removed")), /*#__PURE__*/React.createElement("td", {
+      className: "small subtle",
+      style: {
+        whiteSpace: 'nowrap'
+      }
+    }, hhmm(sn.start_time || sh.start_time), "–", hhmm(sn.end_time || sh.end_time)), /*#__PURE__*/React.createElement("td", {
+      className: "small subtle",
+      style: {
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis'
+      },
+      title: sn.location_name || loc.name || ''
+    }, sn.location_name || loc.name || '—'), /*#__PURE__*/React.createElement("td", {
+      className: "small subtle",
+      style: {
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis'
+      },
+      title: catOf(a, sh)
+    }, catOf(a, sh) ? /*#__PURE__*/React.createElement("i", null, catOf(a, sh)) : '—'), /*#__PURE__*/React.createElement("td", {
       className: "small",
       title: [reason, note && 'Note: ' + note].filter(Boolean).join('\n')
     }, /*#__PURE__*/React.createElement("div", {
@@ -32892,19 +32953,43 @@ function AttendanceAlertsView({
         fontSize: 10.5,
         marginTop: 1
       }
-    }, (empById[modal.a.crew_id] || {}).full_name, " · ", snap(modal.a).shift_date || modal.s.shift_date, " ", hhmm(snap(modal.a).start_time || modal.s.start_time), "–", hhmm(snap(modal.a).end_time || modal.s.end_time))), /*#__PURE__*/React.createElement("button", {
+    }, (empById[modal.a.crew_id] || {}).full_name, " · ", fmtDay(snap(modal.a).shift_date || modal.s.shift_date), " ", hhmm(snap(modal.a).start_time || modal.s.start_time), "–", hhmm(snap(modal.a).end_time || modal.s.end_time), (() => {
+      const where = snap(modal.a).location_name || (locById[modal.s.location_id] || {}).name;
+      const cat = catOf(modal.a, modal.s);
+      return /*#__PURE__*/React.createElement(React.Fragment, null, where ? ' · ' + where : '', cat ? /*#__PURE__*/React.createElement(React.Fragment, null, " · ", /*#__PURE__*/React.createElement("i", null, cat)) : null);
+    })())), /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost small",
       onClick: () => setModal(null),
       "aria-label": "Close"
     }, "✕")), /*#__PURE__*/React.createElement("div", {
       className: "modal-body"
-    }, NEEDS_TIME[t] && /*#__PURE__*/React.createElement("label", {
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "Pay treatment"), /*#__PURE__*/React.createElement("select", {
+      className: "input",
+      value: modal.pay_treatment,
+      onChange: e => setModal({
+        ...modal,
+        pay_treatment: e.target.value
+      })
+    }, /*#__PURE__*/React.createElement("option", {
+      value: "none"
+    }, "No deduction"), /*#__PURE__*/React.createElement("option", {
+      value: "half"
+    }, "Deduct half"), /*#__PURE__*/React.createElement("option", {
+      value: "full"
+    }, "Deduct full")), /*#__PURE__*/React.createElement("div", {
+      className: "small subtle",
+      style: {
+        marginTop: 4
+      }
+    }, isAbsence ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.' : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.')), NEEDS_TIME[t] && /*#__PURE__*/React.createElement("label", {
       className: "small",
       style: {
         display: 'flex',
         alignItems: 'center',
         gap: 8,
-        marginBottom: 12
+        margin: '12px 0'
       }
     }, /*#__PURE__*/React.createElement("input", {
       type: "checkbox",
@@ -32928,27 +33013,7 @@ function AttendanceAlertsView({
       style: {
         marginTop: 4
       }
-    }, "Recorded as entered by you, with no location, and shown differently from a real punch.")), /*#__PURE__*/React.createElement("div", {
-      className: "field"
-    }, /*#__PURE__*/React.createElement("label", null, "Pay treatment"), /*#__PURE__*/React.createElement("select", {
-      className: "input",
-      value: modal.pay_treatment,
-      onChange: e => setModal({
-        ...modal,
-        pay_treatment: e.target.value
-      })
-    }, /*#__PURE__*/React.createElement("option", {
-      value: "none"
-    }, "No deduction"), /*#__PURE__*/React.createElement("option", {
-      value: "half"
-    }, "Deduct half"), /*#__PURE__*/React.createElement("option", {
-      value: "full"
-    }, "Deduct full")), /*#__PURE__*/React.createElement("div", {
-      className: "small subtle",
-      style: {
-        marginTop: 4
-      }
-    }, isAbsence ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.' : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.')), (modal.a.worker_reason || modal.a.worker_reason_code) && /*#__PURE__*/React.createElement("div", {
+    }, "Recorded as entered by you, with no location, and shown differently from a real punch.")), (modal.a.worker_reason || modal.a.worker_reason_code) && /*#__PURE__*/React.createElement("div", {
       className: "field"
     }, /*#__PURE__*/React.createElement("label", null, "Their reason"), /*#__PURE__*/React.createElement("div", {
       className: "small",
@@ -33836,7 +33901,7 @@ function AttendanceRosterView({
         }
       }, /*#__PURE__*/React.createElement("div", {
         className: "small",
-        title: locName(s.location_id),
+        title: `${locName(s.location_id)}${catName(s.category_id) ? ' · ' + catName(s.category_id) : ''}`,
         style: {
           whiteSpace: 'nowrap',
           overflow: 'hidden',
@@ -33844,18 +33909,20 @@ function AttendanceRosterView({
         }
       }, /*#__PURE__*/React.createElement("b", null, String(s.start_time).slice(0, 5), "–", String(s.end_time).slice(0, 5)), /*#__PURE__*/React.createElement("span", {
         className: "subtle"
-      }, " | "), locName(s.location_id)), /*#__PURE__*/React.createElement("div", {
+      }, " | "), locName(s.location_id), catName(s.category_id) && /*#__PURE__*/React.createElement("span", {
+        className: "subtle"
+      }, " · ", /*#__PURE__*/React.createElement("i", null, catName(s.category_id)))), /*#__PURE__*/React.createElement("div", {
         className: "small subtle",
         style: {
           fontSize: 10.5,
           whiteSpace: 'nowrap'
         }
-      }, out ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+      }, out && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
         style: {
           color: out.c,
           fontWeight: bad ? 800 : 700
         }
-      }, out.t), " · ") : catName(s.category_id) && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("i", null, catName(s.category_id)), " · "), !started && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+      }, out.t), " · "), !started && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
         style: {
           ...lk,
           color: 'var(--primary-on-soft,#0369A1)'

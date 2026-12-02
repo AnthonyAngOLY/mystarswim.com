@@ -866,6 +866,208 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         + 'typed a password');
   });
 
+  // ── Settling an alert from the phone ──────────────────────────────────
+  // The HR Alerts list was read-only: it showed what the system had
+  // noticed and offered no way to do anything about it, so the person
+  // most likely to be holding a phone -- somebody at the pool, standing
+  // next to whoever the alert is about -- had to find a laptop.
+  //
+  // Three people see this screen differently and all three are tested,
+  // because the interesting one is the middle: an HR user who may OPEN
+  // the screen but whom alerts_admin_all will refuse. Offering them a
+  // button that 403s is worse than offering nothing.
+  const whoami = (q) => page.request.get(BASE + '/__whoami' + (q || '')).then(r => r.json());
+  const wrote  = (q) => page.request.get(BASE + '/__wrote'  + (q || '')).then(r => r.json());
+  const asUser = async (q) => {
+    await whoami(q);
+    await page.goto(BASE + '/attendance/', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+  };
+  // #hrToggle TOGGLES, so calling this twice without checking took the
+  // second call back to the "Me" side, where the Alerts tab is hidden --
+  // and the step then timed out on a button that was never going to
+  // appear, which reads as a broken screen rather than a broken test.
+  const openAlerts = async () => {
+    // Close anything a previous step left open. A failed assertion throws
+    // before its own cleanup, and the sheet's backdrop then swallows
+    // every click after it -- which turns one fault into four and hides
+    // which was the real one.
+    if (await page.locator('.sheet').count()) {
+      await page.evaluate(() => {
+        document.querySelectorAll('.sheet, .sheet-back').forEach(e => e.remove());
+      });
+    }
+    if (!(await page.locator('#hrNav').isVisible())) {
+      await page.locator('#hrToggle').click();
+      await page.waitForTimeout(400);
+    }
+    await page.locator('#hrNav button[data-view="Alerts"]').click();
+    await page.waitForTimeout(900);
+  };
+
+  await step('an HR user who is not an admin is offered nothing to press', async () => {
+    await wrote('?clear=1');
+    await asUser('?is_hr=1&is_admin=0&db_admin=0');
+    await openAlerts();
+    const cards = await page.locator('#hrAlertList .al-card').count();
+    if (cards < 2) throw new Error('the alerts did not even list: ' + cards);
+    const open = await page.locator('#hrAlertList .al-card[data-review]').count();
+    if (open !== 0)
+      throw new Error('it offered ' + open + ' alert(s) to settle to somebody the '
+        + 'database will refuse -- the press would come back 403 and read as a '
+        + 'broken app rather than as a permission');
+  });
+
+  await step('an admin is offered every open alert', async () => {
+    await asUser('?is_hr=1&is_admin=1&db_admin=1');
+    await openAlerts();
+    const open = await page.locator('#hrAlertList .al-card[data-review]').count();
+    if (open !== 2) throw new Error('expected both open alerts to be reviewable, saw ' + open);
+  });
+
+  await step('a missed check-out will not settle without a time and a reason', async () => {
+    await page.locator('#hrAlertList .al-card[data-review]').first().click();
+    await page.waitForTimeout(400);
+    if (!(await page.locator('#alTime').isVisible()))
+      throw new Error('a missed punch did not ask for a time');
+    // A punch nobody tapped is attendance history written by hand. The
+    // desktop refuses it without a reason and so must this.
+    await page.fill('#alNote', '');
+    await page.click('#alSave');
+    await page.waitForTimeout(400);
+    const w = await wrote();
+    if (w.punches.length || w.alerts.length)
+      throw new Error('it wrote a punch with no reason against it: ' + JSON.stringify(w));
+    if (!/note is required/i.test(await page.locator('#alErr').textContent()))
+      throw new Error('it refused silently, which reads as a dead button');
+  });
+
+  await step('and with both, it writes the punch, the alert and the session', async () => {
+    await page.fill('#alTime', '12:35');
+    await page.fill('#alNote', 'Finished the lane swim and forgot to tap.');
+    await page.click('#alSave');
+    await page.waitForTimeout(1200);
+
+    const w = await wrote();
+    if (w.punches.length !== 1)
+      throw new Error('expected one punch, saw ' + w.punches.length);
+    const pch = w.punches[0];
+    if (pch.type !== 'out' || pch.source !== 'admin' || pch.accepted !== true)
+      throw new Error('the punch is the wrong shape: ' + JSON.stringify(pch));
+    if (!/T04:35:00/.test(pch.punched_at))
+      throw new Error('12:35 in Ipoh is 04:35 UTC; it stored ' + pch.punched_at);
+    if (!pch.remark)
+      throw new Error('the reason did not travel with the punch it explains');
+
+    if (w.alerts.length !== 1) throw new Error('expected one alert update');
+    const al = w.alerts[0].body;
+    if (al.status !== 'resolved' || al.resolution_action !== 'time_entered')
+      throw new Error('the alert was not settled as a time entry: ' + JSON.stringify(al));
+    if (!al.resolved_at) throw new Error('nothing recorded WHEN it was settled');
+
+    if (!w.shifts.length) throw new Error('the session kept none of the decision');
+
+    // And the sheet is gone, with the list redrawn from the server.
+    if (await page.locator('.sheet').count())
+      throw new Error('the sheet stayed open after succeeding');
+  });
+
+  await step('every kind opens the same way: pay treatment first, no deduction', async () => {
+    // Anthony's rule, and it replaced three different layouts: an absence
+    // opened on pay treatment, a missed check-out on a checkbox and a
+    // time, a late check-in on pay treatment again -- so the control you
+    // reach for first moved under you depending on what went wrong.
+    await wrote('?clear=1');
+    await openAlerts();
+    for (const kind of ['No check-out', 'Absent']) {
+      await openAlerts();
+      await page.locator('#hrAlertList .al-card[data-review]')
+                .filter({ hasText: kind }).first().click();
+      await page.waitForTimeout(400);
+      if (await page.locator('#alPay').inputValue() !== 'none')
+        throw new Error(kind + ' did not open at "No deduction"');
+      // Pay treatment is FIRST: nothing else the sheet offers may come
+      // before it. Read off the DOM rather than trusted from the source,
+      // so a field added above it later fails here.
+      const order = await page.evaluate(() =>
+        // A label carries for="x" and its own input carries id="x", so
+        // each field shows up twice; keep the first of each.
+        [...new Set([...document.querySelectorAll('.sheet label, .sheet select, .sheet input')]
+          .map(e => e.id || (e.getAttribute('for') || '')).filter(Boolean))]);
+      const iPay = order.indexOf('alPay');
+      if (iPay < 0) throw new Error(kind + ': no pay treatment field at all');
+      const before = order.slice(0, iPay);
+      if (before.length)
+        throw new Error(kind + ' puts ' + before.join(', ') + ' above pay treatment');
+      // And the note is last, after their reason.
+      if (order.indexOf('alNote') !== order.length - 1)
+        throw new Error(kind + ' does not end on your note: ' + order.join(' > '));
+      await page.click('#alCancel');
+      await page.waitForTimeout(250);
+    }
+  });
+
+  await step('letting an absence go still needs a reason on the record', async () => {
+    await wrote('?clear=1');
+    await openAlerts();
+    const absent = page.locator('#hrAlertList .al-card[data-review]')
+                       .filter({ hasText: 'Absent' }).first();
+    await absent.click();
+    await page.waitForTimeout(400);
+    // This is what carries the weight now that the default is "none": an
+    // absence cannot be written off silently, whatever the dropdown says
+    // when the sheet opens.
+    await page.selectOption('#alPay', 'none');
+    await page.fill('#alNote', '');
+    await page.click('#alSave');
+    await page.waitForTimeout(400);
+    if ((await wrote()).alerts.length)
+      throw new Error('an absence was written off with no reason on the record');
+
+    await page.fill('#alNote', 'Told us the night before; cover arranged.');
+    await page.click('#alSave');
+    await page.waitForTimeout(1200);
+    const w = await wrote();
+    if (w.punches.length) throw new Error('an absence invented a punch');
+    const al = (w.alerts[0] || {}).body || {};
+    if (al.resolution_action !== 'reviewed' || al.pay_treatment !== 'none' || !al.remark)
+      throw new Error('the decision did not reach the alert: ' + JSON.stringify(al));
+    const sh = (w.shifts[0] || {}).body || {};
+    if (sh.pay_treatment !== 'none')
+      throw new Error('the session did not keep the pay decision: ' + JSON.stringify(sh));
+    // is_unpaid_leave means "this day was approved unpaid leave", decided
+    // in Leave before the day. Whoever clears an alert afterwards does not
+    // get to set it, on either screen.
+    if ('is_unpaid_leave' in sh)
+      throw new Error('clearing an alert set is_unpaid_leave, which is the Leave '
+        + "module's to decide, in advance");
+  });
+
+  await step('the card names where the session was and what kind it was', async () => {
+    // No clear here: ?clear=1 puts every alert back to open, and the step
+    // after this one needs the absence just settled to still be settled.
+    await openAlerts();
+    const t = await page.locator('#hrAlertList').textContent();
+    // The category is the one that was missing. It is what tells a
+    // Regular session from a Part-time or MSN one, and it decides what an
+    // absence is worth -- so reading it should not mean opening the card.
+    if (!/Main Pool/.test(t))
+      throw new Error('the card does not say where the session was: ' + t.slice(0, 200));
+    if (!/Teaching/.test(t))
+      throw new Error('the card does not say what kind of session it was, which is '
+        + 'what decides what an absence costs: ' + t.slice(0, 200));
+  });
+
+  await step('a settled alert shows what was decided, not just that it closed', async () => {
+    await page.locator('#alertSeg button[data-seg="resolved"]').click();
+    await page.waitForTimeout(900);
+    const t = await page.locator('#hrAlertList').textContent();
+    if (!/Settled/.test(t)) throw new Error('the settled list does not say so: ' + t.slice(0, 160));
+    if (!/No deduction/.test(t))
+      throw new Error('it closed the alert without showing the pay decision, which is '
+        + 'the only part anybody looks back for: ' + t.slice(0, 200));
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 32;
+  var BUILD = 33;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -2389,11 +2389,37 @@
   }
 
   // ── Alerts ─────────────────────────────────────────────────────────────
+  // MAY THIS LOGIN SETTLE AN ALERT? Asked of the database, not worked out
+  // from the profile flags. The rows are guarded by alerts_admin_all, whose
+  // test is attendance_is_admin() -- a JWT role claim OR an is_admin flag on
+  // the worker row. canRoster() here is is_hr OR is_admin, which is a WIDER
+  // set: an HR user who is not an admin would have been shown a Review
+  // button that the database then refused, which reads as a broken app
+  // rather than as a permission. Asking the same function the policy asks
+  // cannot drift from it.
+  var hrCanSettle = null;   // null = not asked yet
+  function loadCanSettle() {
+    if (hrCanSettle !== null) return Promise.resolve(hrCanSettle);
+    return rpc('attendance_is_admin').then(function (v) {
+      hrCanSettle = (v === true || v === 't' || (Array.isArray(v) && v[0] === true));
+      return hrCanSettle;
+    }).catch(function () {
+      // Older database, or the function is not reachable. Offer nothing
+      // rather than offer a button that cannot work.
+      hrCanSettle = false;
+      return false;
+    });
+  }
+
   function loadHrAlerts() {
     $('hrAlertList').innerHTML = '<p class="empty">Loading…</p>';
-    return loadHrRefs().then(function () {
+    return Promise.all([loadHrRefs(), loadCanSettle()]).then(function () {
+      // shift_snapshot carries the session as it was when the alert was
+      // raised, which is everything the review needs -- date and times --
+      // without a second read of shifts.
       return api('/rest/v1/alerts?select=id,shift_id,crew_id,type,status,raised_at,'
-        + 'worker_reason,worker_reason_code,resolution_action'
+        + 'worker_reason,worker_reason_code,resolution_action,shift_snapshot,'
+        + 'pay_treatment,remark,resolved_at'
         + '&status=eq.' + hrAlertSeg + '&order=raised_at.desc&limit=100')
         .then(function (r) { return r.ok ? r.json() : []; });
     }).then(function (rows) {
@@ -2410,22 +2436,267 @@
     no_checkin: 'No check-in', no_checkout: 'No check-out', geofence: 'Wrong place'
   };
 
+  // What the desktop calls a resolution, in words an office reads.
+  var ACTION_NAME = {
+    time_entered: 'Time entered', marked_absent: 'Marked absent',
+    session_removed: 'Session removed', superseded_by_absence: 'Became an absence',
+    checked_in_late: 'Checked in late', on_approved_leave: 'On approved leave',
+    check_in_refused: 'Check-in refused', reviewed: 'Reviewed'
+  };
+  var PAY_NAME = { none: 'No deduction', half: 'Deducted half', full: 'Deducted in full' };
+
   function renderHrAlerts() {
     var crewName = {}; hrCrew.forEach(function (c) { crewName[c.id] = c.full_name; });
     $('hrAlertList').innerHTML = hrAlerts.length
       ? hrAlerts.map(function (a) {
           var said = [REASONS[a.worker_reason_code], a.worker_reason].filter(Boolean).join(' — ');
-          return '<div class="al-card s-' + esc(a.type === 'late' ? 'late' : a.type === 'absent' ? 'absent' : 'incomplete') + '">'
+          var snap = a.shift_snapshot || {};
+          // The session, in the order somebody scans it: when, where,
+          // what kind. The category was missing entirely, and it is what
+          // tells a Regular session from a Part-time or MSN one -- which
+          // is the first thing anybody wants to know before deciding what
+          // an absence costs.
+          var when = snap.shift_date
+            ? prettyDate(snap.shift_date) + ' ' + hhmm(snap.start_time) + '–' + hhmm(snap.end_time)
+            : '';
+          var whereWhat = [snap.location_name, snap.category_name].filter(Boolean).join(' · ');
+          // Tappable only where the database would actually accept the
+          // write. Everyone else gets the card exactly as before.
+          var canOpen = hrCanSettle && a.status === 'open';
+          return '<div class="al-card s-' + esc(a.type === 'late' ? 'late' : a.type === 'absent' ? 'absent' : 'incomplete') + '"'
+            + (canOpen ? ' data-review="' + esc(a.id) + '" role="button" tabindex="0"' : '')
+            + '>'
             + '<div class="t1"><span class="who">' + esc(crewName[a.crew_id] || 'Someone') + '</span>'
             +   '<span class="pill p-' + esc(a.type === 'late' ? 'late' : 'incomplete') + '">'
             +   esc(ALERT_NAME[a.type] || a.type) + '</span></div>'
-            + '<div class="meta">' + esc(fmtWhen(a.raised_at)) + '</div>'
+            + '<div class="meta">' + (when ? esc(when) : esc(fmtWhen(a.raised_at))) + '</div>'
+            + (whereWhat ? '<div class="meta">' + esc(snap.location_name || '')
+                + (snap.category_name
+                    ? (snap.location_name ? ' · ' : '') + '<i>' + esc(snap.category_name) + '</i>'
+                    : '')
+                + '</div>' : '')
             + (said ? '<div class="said">“' + esc(said) + '”</div>'
                     : (a.status === 'open' ? '<div class="meta">No reason given yet.</div>' : ''))
-            + (a.resolution_action ? '<div class="meta">Closed: ' + esc(a.resolution_action.replace(/_/g, ' ')) + '</div>' : '')
+            + (a.resolution_action
+                ? '<div class="meta">Settled: '
+                  + esc(ACTION_NAME[a.resolution_action] || a.resolution_action.replace(/_/g, ' '))
+                  + (a.pay_treatment ? ' · ' + esc(PAY_NAME[a.pay_treatment] || a.pay_treatment) : '')
+                  + '</div>'
+                  + (a.remark ? '<div class="said">“' + esc(a.remark) + '”</div>' : '')
+                : '')
+            + (canOpen ? '<div class="al-go">Review and settle →</div>' : '')
             + '</div>';
         }).join('')
       : '<p class="empty">' + (hrAlertSeg === 'open' ? 'Nothing open.' : 'Nothing settled yet.') + '</p>';
+
+    Array.prototype.forEach.call($('hrAlertList').querySelectorAll('[data-review]'),
+      function (el) {
+        var open = function () { openAlertSheet(el.getAttribute('data-review')); };
+        el.addEventListener('click', open);
+        el.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); }
+        });
+      });
+  }
+
+  function hhmm(t) { return String(t || '').slice(0, 5); }
+
+
+  // ── Reviewing an alert, on the phone ───────────────────────────────────
+  // The same decision the desktop Alerts screen takes, in a sheet. It was
+  // read-only here, which meant the one person most likely to be holding a
+  // phone -- somebody at the pool, looking at the person the alert is about
+  // -- had to find a laptop to settle it.
+  //
+  // THE RULES ARE THE DESKTOP'S, DELIBERATELY, AND THEY ARE NOT COSMETIC:
+  //
+  //   A missed punch needs a time, and a time entered by hand needs a
+  //   reason. It is the one place an admin writes attendance history that
+  //   nobody tapped, so "why does this punch exist" has to be answerable
+  //   from the record.
+  //
+  //   An absence starts at "deduct full". A rostered session somebody did
+  //   not work is a deduction unless they told you and you agreed; letting
+  //   it go has to be the deliberate act, not what happens when nobody
+  //   touches the dropdown. So choosing "No deduction" on an absence needs
+  //   a note too.
+  //
+  // If these two ever disagree with the desktop, the same alert settles
+  // differently depending on which screen somebody happened to open, and
+  // the payroll figure stops being a fact.
+  var ALERT_LABEL = {
+    late: 'Late check-in', early_leave: 'Left early', no_checkin: 'No check-in',
+    no_checkout: 'No check-out', absent: 'Absent', geofence: 'Wrong location'
+  };
+  var NEEDS_TIME = { no_checkin: 'in', no_checkout: 'out' };
+
+  function openAlertSheet(alertId) {
+    var a = hrAlerts.filter(function (x) { return x.id === alertId; })[0];
+    if (!a) return;
+    closeSheet();
+    var snap = a.shift_snapshot || {};
+    var crewName = {}; hrCrew.forEach(function (c) { crewName[c.id] = c.full_name; });
+    var needsKind = NEEDS_TIME[a.type] || '';
+    var said = [REASONS[a.worker_reason_code], a.worker_reason].filter(Boolean).join(' — ');
+
+    var back = document.createElement('div');
+    back.className = 'sheet-back';
+    back.addEventListener('click', closeSheet);
+
+    var sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    sheet.innerHTML =
+        '<div class="grab"></div>'
+      + '<h3>Review — ' + esc(ALERT_LABEL[a.type] || a.type) + '</h3>'
+      + '<p class="sub" style="margin:0">' + esc(crewName[a.crew_id] || 'Someone')
+      +   (snap.shift_date ? ' · ' + esc(prettyDate(snap.shift_date))
+            + ' ' + esc(hhmm(snap.start_time)) + '–' + esc(hhmm(snap.end_time)) : '')
+      +   (snap.location_name ? ' · ' + esc(snap.location_name) : '')
+      +   (snap.category_name ? ' · <i>' + esc(snap.category_name) + '</i>' : '')
+      + '</p>'
+      // ONE ORDER, WHATEVER RAISED THE ALERT, and the same order the
+      // portal uses: pay treatment, then anything particular to this
+      // kind, then their reason, then yours. Pay treatment leads because
+      // it is the only field here that reaches payroll; everything under
+      // it exists to explain it.
+      + '<label for="alPay">Pay treatment</label>'
+      + '<select id="alPay">'
+      +   '<option value="none">No deduction</option>'
+      +   '<option value="half">Deduct half</option>'
+      +   '<option value="full">Deduct full</option></select>'
+      + '<p class="sub" id="alPayHint" style="margin:6px 0 0"></p>'
+      + (needsKind
+          ? '<label style="display:flex;align-items:center;gap:9px;margin-top:14px">'
+            + '<input type="checkbox" id="alAbsent" style="width:auto;margin:0" />'
+            + '<span>They did not work this session — mark absent instead</span></label>'
+            + '<div id="alTimeWrap"><label for="alTime">'
+            + (needsKind === 'in' ? 'Check-in time' : 'Check-out time') + '</label>'
+            + '<input type="time" id="alTime" value="'
+            + esc(hhmm(needsKind === 'in' ? snap.start_time : snap.end_time)) + '" />'
+            + '<p class="sub" style="margin:6px 0 0">Recorded as entered by you, with no '
+            + 'location, and told apart from a real punch.</p></div>'
+          : '')
+      + (said ? '<label>Their reason</label>'
+                + '<div class="note" style="margin:0">' + esc(said) + '</div>' : '')
+      + '<label for="alNote">Your note <span id="alNoteReq" class="hidden" style="color:var(--red-tx)">*</span></label>'
+      + '<input id="alNote" placeholder="' + (said ? 'Accepted, or why not' : 'What you found out') + '" />'
+      + '<p class="sub" style="margin:6px 0 0">Kept alongside their reason, never replacing it.</p>'
+      + '<div id="alErr"></div>'
+      + '<button class="btn" id="alSave" style="margin-top:14px">Settle this alert</button>'
+      + '<button class="btn ghost" id="alCancel" style="margin-top:8px">Cancel</button>';
+
+    document.body.appendChild(back);
+    document.body.appendChild(sheet);
+
+    // ONE DEFAULT FOR EVERY KIND: no deduction, on Anthony's
+    // instruction, matching the portal. An absence used to open at
+    // "deduct full" so that letting one go was a deliberate act. What
+    // still carries that weight is the note: an absence settled at "no
+    // deduction" cannot be saved without one.
+    $('alPay').value = a.pay_treatment || 'none';
+
+    function err(m) {
+      $('alErr').innerHTML = m
+        ? '<div class="note err" style="margin:12px 0 0">' + esc(m) + '</div>' : '';
+    }
+    function isAbsence() {
+      return a.type === 'absent' || !!($('alAbsent') && $('alAbsent').checked);
+    }
+    function wantsTime() {
+      return !!needsKind && !($('alAbsent') && $('alAbsent').checked);
+    }
+    function sync() {
+      if ($('alTimeWrap')) $('alTimeWrap').classList.toggle('hidden', !wantsTime());
+      var mustExplain = wantsTime() || (isAbsence() && $('alPay').value === 'none');
+      $('alNoteReq').classList.toggle('hidden', !mustExplain);
+      $('alPayHint').textContent = isAbsence()
+        ? 'A session they were rostered for and did not work is a deduction. '
+          + 'Choose "No deduction" only if they told you and you agreed — and say so below.'
+        : 'Recorded now so the history is complete. Nothing is worked out from it '
+          + 'until pay rates are set up.';
+    }
+    if ($('alAbsent')) $('alAbsent').addEventListener('change', sync);
+    $('alPay').addEventListener('change', sync);
+    sync();
+
+    $('alCancel').addEventListener('click', closeSheet);
+    $('alSave').addEventListener('click', function () {
+      var note = ($('alNote').value || '').trim();
+      var pay = $('alPay').value;
+      var time = wantsTime() ? ($('alTime') || {}).value : '';
+
+      if (wantsTime() && !time) { err('Enter the time.'); return; }
+      if (wantsTime() && !note) {
+        err('A note is required when you enter a time by hand.'); return;
+      }
+      if (isAbsence() && pay === 'none' && !note) {
+        err('Say why this absence is not being deducted — they told you in advance, '
+          + 'you agreed cover, and so on.'); return;
+      }
+
+      var btn = $('alSave');
+      btn.disabled = true; btn.textContent = 'Settling…';
+      err('');
+
+      var markAbsent = !!($('alAbsent') && $('alAbsent').checked);
+      var step = Promise.resolve();
+
+      if (wantsTime()) {
+        // The session's own date plus the typed time, in the centre's
+        // timezone. Built from the snapshot, which is the session as it
+        // was when the alert was raised.
+        step = step.then(function () {
+          return api('/rest/v1/punches', {
+            method: 'POST',
+            body: JSON.stringify({
+              shift_id: a.shift_id, crew_id: a.crew_id, type: needsKind,
+              punched_at: new Date(snap.shift_date + 'T' + time + ':00+08:00').toISOString(),
+              source: 'admin', accepted: true, remark: note
+            })
+          }).then(function (r) {
+            if (!r.ok) return r.text().then(function (t) { throw new Error(readableError(t)); });
+          });
+        });
+      }
+
+      step.then(function () {
+        return api('/rest/v1/alerts?id=eq.' + encodeURIComponent(a.id), {
+          method: 'PATCH',
+          body: JSON.stringify({
+            status: 'resolved',
+            resolution_action: markAbsent ? 'marked_absent'
+                             : wantsTime() ? 'time_entered' : 'reviewed',
+            pay_treatment: pay || null,
+            remark: note || null,
+            resolved_at: new Date().toISOString()
+          })
+        }).then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(readableError(t)); });
+        });
+      }).then(function () {
+        // The session keeps whatever happened. is_unpaid_leave is
+        // deliberately NOT set here: it means "this day was approved
+        // unpaid leave", which is decided in Leave before the day, not by
+        // whoever clears the alert afterwards.
+        var patch = {};
+        if (markAbsent) patch.status = 'absent';
+        if (pay) patch.pay_treatment = pay;
+        if (note) patch.remark = note;
+        if (!Object.keys(patch).length) return;
+        patch.updated_at = new Date().toISOString();
+        return api('/rest/v1/shifts?id=eq.' + encodeURIComponent(a.shift_id), {
+          method: 'PATCH', body: JSON.stringify(patch)
+        }).then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(readableError(t)); });
+        });
+      }).then(function () {
+        closeSheet();
+        return loadHrAlerts();
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = 'Settle this alert';
+        err(e.message || 'Could not settle that.');
+      });
+    });
   }
 
   function fmtWhen(iso) {

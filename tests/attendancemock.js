@@ -144,11 +144,47 @@ const DROPPED = {};
 // symptom was a class list with no badges on it.
 const BROKEN = {};
 
+// Who get_my_profile reports, and what attendance_is_admin() answers.
+const WHOAMI = { is_admin: false, is_hr: false, db_admin: false };
+
+// Two open alerts: one missing a check-out (needs a time entered) and one
+// absence (needs a pay decision). Between them they cover both branches of
+// the review -- the one that writes a punch and the one that does not.
+const ALERTS = [
+  { id: 'al-1', shift_id: 'sh-1', crew_id: ME, type: 'no_checkout', status: 'open',
+    raised_at: TODAY + 'T12:40:00Z', worker_reason: null, worker_reason_code: null,
+    resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
+    shift_snapshot: { shift_date: TODAY, start_time: '09:00:00', end_time: '12:30:00',
+                      location_name: 'Main Pool', category_name: 'Teaching' } },
+  { id: 'al-2', shift_id: 'sh-2', crew_id: ME, type: 'absent', status: 'open',
+    raised_at: TODAY + 'T06:10:00Z', worker_reason: 'Car would not start.',
+    worker_reason_code: 'transport',
+    resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
+    shift_snapshot: { shift_date: TODAY, start_time: '14:00:00', end_time: '16:00:00',
+                      location_name: 'Main Pool', category_name: 'Teaching' } }
+];
+// Every write the review makes, so a test can hold it to WHAT reached the
+// database rather than to the sheet closing tidily. A sheet that closes
+// looks identical whether it sent the right columns, the wrong ones, or
+// none at all.
+const WROTE = { alerts: [], punches: [], shifts: [] };
+
 const RPC = {
   client_gate:     () => ({ ok: true, known: true, min_build: 1 }),
+  // WHO IS SIGNED IN is switchable, because the Alerts screen behaves
+  // differently for three people: a coach (no HR side at all), an HR user
+  // who may look but whom the database will refuse, and an admin who may
+  // settle. Testing only the last of those is how a Review button that
+  // 403s reaches somebody's phone.
   get_my_profile:  () => ([{ crew_id: ME, full_name: 'Lee Mei Ling', staff_id: 'SS021',
-                             is_admin: false, is_hr: false, must_change_password: false,
+                             is_admin: WHOAMI.is_admin, is_hr: WHOAMI.is_hr,
+                             must_change_password: false,
                              consented_at: '2026-01-05T02:00:00Z' }]),
+  // The function alerts_admin_all is written in terms of. The app asks it
+  // rather than inferring from the flags above, so the mock answers it
+  // independently -- and a test can make them disagree, which is the real
+  // case: is_hr without is_admin.
+  attendance_is_admin: () => WHOAMI.db_admin,
   get_my_shift_buddies: () => ([]),
 
   // The class list, with one swimmer who is graded.
@@ -333,6 +369,29 @@ http.createServer((req, res) => {
     if (u.searchParams.get('reset')) for (const k of Object.keys(BROKEN)) delete BROKEN[k];
     return send(res, 200, JSON.stringify(BROKEN));
   }
+  // Who the app is signed in as, and -- separately -- what the database
+  // would say. They are separate on purpose: is_hr without is_admin is a
+  // real combination, and it is the one where a Review button that the
+  // policy refuses would have shipped.
+  if (p === '/__whoami') {
+    for (const k of ['is_admin', 'is_hr', 'db_admin']) {
+      const v = u.searchParams.get(k);
+      if (v !== null) WHOAMI[k] = v === '1' || v === 'true';
+    }
+    return send(res, 200, JSON.stringify(WHOAMI));
+  }
+  // What the review actually wrote, and a way to put it back.
+  if (p === '/__wrote') {
+    if (u.searchParams.get('clear')) {
+      WROTE.alerts.length = WROTE.punches.length = WROTE.shifts.length = 0;
+      ALERTS.forEach(a => {
+        a.status = 'open'; a.resolution_action = null; a.pay_treatment = null;
+        a.remark = null; a.resolved_at = null;
+      });
+    }
+    return send(res, 200, JSON.stringify(WROTE));
+  }
+
   if (p === '/__dates') return send(res, 200, JSON.stringify(
     { today: TODAY, thisMon: THIS_MON, nextMon: NEXT_MON, afterMon: AFTER_MON }));
 
@@ -403,11 +462,53 @@ http.createServer((req, res) => {
     });
   }
 
+  if (p === '/rest/v1/shifts' && req.method === 'PATCH') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    return req.on('end', () => {
+      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_e) { d = {}; }
+      WROTE.shifts.push({ query: u.search, body: d });
+      return send(res, 200, '[]');
+    });
+  }
   if (p === '/rest/v1/shifts')              return send(res, 200, JSON.stringify(filterShifts(u.searchParams)));
   if (p === '/rest/v1/attendance_settings') return send(res, 200, JSON.stringify(
     [{ grace_min: 5, reason_edit_window_min: 2, no_checkout_alert_min: 30, timezone: TZ }]));
-  if (p === '/rest/v1/alerts')   return send(res, 200, '[]');
-  if (p === '/rest/v1/punches')  return send(res, 200, '[]');
+  if (p === '/rest/v1/alerts') {
+    if (req.method === 'PATCH') {
+      let body = '';
+      req.on('data', c => { body += c; });
+      return req.on('end', () => {
+        let d = {}; try { d = JSON.parse(body || '{}'); } catch (_e) { d = {}; }
+        // RLS, in the one way that matters here: alerts_admin_all is the
+        // only policy that permits an update, so a login the database does
+        // not call an admin gets nothing back -- which is what PostgREST
+        // does when no row is visible to write.
+        if (!WHOAMI.db_admin) return send(res, 403, JSON.stringify(
+          { code: '42501', message: 'new row violates row-level security policy for table "alerts"' }));
+        WROTE.alerts.push({ query: u.search, body: d });
+        const id = (u.searchParams.get('id') || '').replace(/^eq\./, '');
+        const row = ALERTS.filter(a => a.id === id)[0];
+        if (row) Object.keys(d).forEach(k => { row[k] = d[k]; });
+        return send(res, 200, '[]');
+      });
+    }
+    const want = (u.searchParams.get('status') || '').replace(/^eq\./, '');
+    return send(res, 200, JSON.stringify(
+      ALERTS.filter(a => !want || a.status === want)));
+  }
+  if (p === '/rest/v1/punches') {
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', c => { body += c; });
+      return req.on('end', () => {
+        let d = {}; try { d = JSON.parse(body || '{}'); } catch (_e) { d = {}; }
+        WROTE.punches.push(d);
+        return send(res, 200, '[]');
+      });
+    }
+    return send(res, 200, '[]');
+  }
   if (p.startsWith('/rest/v1/')) return send(res, 200, '[]');
   if (p.startsWith('/auth/'))    return send(res, 200, JSON.stringify({ access_token: 'demo' }));
 
