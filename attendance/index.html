@@ -109,6 +109,22 @@
   .s-incomplete{border-left-color:var(--amber-tx)}
   .s-absent   {border-left-color:#334155}
   .s-geofence_flag{border-left-color:var(--amber-tx)}
+
+  /* WHAT THE ADMIN DECIDED, on the coach's own card. These come AFTER the
+     .s-* rules and so win on order at equal specificity, which is the
+     point: once an alert has been settled, the decision is the more
+     useful fact than the status the session was raised with.
+     Amber while nobody has looked, green once it is accepted, red where
+     it cost them. The border is doubled with a tinted background because
+     a 4px edge is not much to go on at arm's length on a wet deck. */
+  .card.o-waiting {border-left-color:var(--amber-tx); background:var(--amber-bg)}
+  .card.o-accepted{border-left-color:var(--green-tx); background:var(--green-bg)}
+  .card.o-docked  {border-left-color:var(--red-tx);   background:var(--red-bg)}
+  /* Never the colour alone: sunlight, a cracked screen and colour
+     blindness all take the colour away and leave the sentence. */
+  .outcome{margin-top:8px; font-size:12.5px; font-weight:700}
+  .o-accepted .outcome{color:var(--green-tx)}
+  .o-docked   .outcome{color:var(--red-tx)}
   .p-on_time{background:var(--green-bg); color:var(--green-tx); border-color:var(--green-bd)}
   .p-late,.p-early_leave{background:var(--red-bg); color:var(--red-tx); border-color:var(--red-bd)}
   .p-incomplete,.p-geofence_flag{background:var(--amber-bg); color:var(--amber-tx); border-color:var(--amber-bd)}

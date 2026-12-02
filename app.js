@@ -18729,16 +18729,17 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
     const { a, s } = modal;
     const remark = (modal.remark||'').trim();
     const needsTime = NEEDS_TIME[a.type] && !modal.markAbsent;
-    // A manually entered punch is the one place an admin writes attendance
-    // history by hand, so the reason is not optional.
-    if(needsTime && !remark){ alert('A remark is required when you enter a time by hand.'); return; }
-    // Not docking a missed session is the exception, so it has to carry a
-    // reason. Six months on, "why was this one free" has to be answerable
-    // from the record rather than from somebody's memory.
-    if((a.type==='absent' || modal.markAbsent) && modal.pay_treatment==='none' && !remark){
-      alert('Say why this absence is not being deducted — they told you in advance, you agreed cover, and so on.');
-      return;
-    }
+    // NO NOTE IS REQUIRED, on any kind, on Anthony's instruction:
+    // somebody trusted enough to settle an alert is trusted enough to
+    // settle it without writing a sentence.
+    //
+    // Two gates used to live here — one on a hand-entered time, one on an
+    // absence being let go — and the database held the first of them as
+    // well, in punches_admin_needs_remark.
+    // supabase_attendance_review_accountability.sql drops that constraint
+    // and, in the same file, starts recording WHO settled every alert by
+    // name. That is the trade: the note explained the decision, and the
+    // name is what replaces it.
     setBusy(true);
     try{
       if(needsTime){
@@ -18753,7 +18754,17 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
         markAbsent: modal.markAbsent
       });
       setModal(null);
-    } catch(ex){ alert(ex.message || 'Could not resolve that.'); }
+    } catch(ex){
+      // The deploy lands before the SQL is run by hand, so this window is
+      // real. Without this the office sees a raw constraint name and has
+      // no idea the fix is to type anything at all.
+      const m = String(ex && ex.message || '');
+      alert(/punches_admin_needs_remark/.test(m)
+        ? 'This database still requires a note on a hand-entered time. Type '
+          + 'anything in Your note to save it — or run '
+          + 'supabase_attendance_review_accountability.sql and it stops asking.'
+        : (ex.message || 'Could not resolve that.'));
+    }
     finally{ setBusy(false); }
   }
 
@@ -18867,7 +18878,13 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
                 : a.resolution_action==='check_in_refused'      ? 'Check-in refused'
                 : 'Reviewed'}{a.pay_treatment && <> · {
                   a.pay_treatment==='full' ? 'Full deduction'
-                : a.pay_treatment==='half' ? 'Half deduction' : 'No deduction'}</>}</span>}
+                : a.pay_treatment==='half' ? 'Half deduction' : 'No deduction'}</>}
+                {/* Who decided. A note is no longer required, so this is
+                    what keeps a decision attached to a person. Blank on
+                    anything settled before that was recorded, which is
+                    honest: it was never kept. */}
+                {a.resolved_by_name && <><br/><span className="subtle"
+                  style={{fontWeight:600}}>by {a.resolved_by_name}</span></>}</span>}
           </td>
         </tr>;
       })}</tbody>
@@ -18955,9 +18972,7 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               </div>
             </div>}
 
-          <div className="field"><label>
-            Your note {(needsTime || (isAbsence && modal.pay_treatment==='none')) && <span style={{color:'#DC2626'}}>*</span>}
-          </label>
+          <div className="field"><label>Your note <span className="subtle" style={{fontWeight:400}}>(optional)</span></label>
             <input className="input" value={modal.remark} autoFocus
               placeholder={modal.a.worker_reason ? 'Accepted, or why not' : 'What you found out'}
               onChange={e=>setModal({...modal,remark:e.target.value})} />

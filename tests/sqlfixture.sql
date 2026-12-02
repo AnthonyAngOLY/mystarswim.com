@@ -564,6 +564,58 @@ create table if not exists shifts (
   constraint shifts_minutes_nonneg check (late_min >= 0 and early_min >= 0)
 );
 
+-- ── The three attendance tables the alerts module writes to ─────────────
+-- As supabase_attendance_phase1_migration.sql creates them, including
+-- punches_admin_needs_remark -- because the file under test DROPS that
+-- constraint, and a drop against a constraint that was never there
+-- proves nothing at all.
+create table if not exists punches (
+  id           uuid primary key default gen_random_uuid(),
+  shift_id     uuid not null references shifts(id),
+  crew_id      uuid references admin_employees(id),
+  type         text not null,
+  punched_at   timestamptz not null default now(),
+  accepted     boolean not null default true,
+  source       text not null default 'worker',
+  remark       text,
+  created_by   uuid,
+  created_at   timestamptz not null default now(),
+  constraint punches_type_valid check (type in ('in','out')),
+  constraint punches_source_valid check (source in ('worker','admin')),
+  constraint punches_admin_needs_remark
+    check (source <> 'admin' or (remark is not null and length(btrim(remark)) > 0))
+);
+
+create table if not exists alerts (
+  id                uuid primary key default gen_random_uuid(),
+  shift_id          uuid not null references shifts(id),
+  crew_id           uuid references admin_employees(id),
+  type              text not null,
+  raised_at         timestamptz not null default now(),
+  status            text not null default 'open',
+  resolution_action text,
+  pay_treatment     text,
+  remark            text,
+  resolved_by       uuid,
+  resolved_at       timestamptz,
+  worker_reason     text,
+  worker_reason_at  timestamptz,
+  worker_reason_code text,
+  shift_snapshot    jsonb,
+  constraint alerts_status_valid check (status in ('open','resolved'))
+);
+
+create table if not exists audit_log (
+  id          bigserial primary key,
+  table_name  text not null,
+  record_id   text not null,
+  action      text not null,
+  before_json jsonb,
+  after_json  jsonb,
+  actor       uuid,
+  at          timestamptz not null default now()
+);
+
 -- pools.location_id is how supabase_coach_roster.sql gets from a class to
 -- the shift that covers it. The pools stub above predates that file.
 alter table pools add column if not exists location_id uuid references locations(id);

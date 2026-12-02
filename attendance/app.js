@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 33;
+  var BUILD = 34;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -499,10 +499,17 @@
       : null;
   }
 
+  // THE SETTLED ONES TOO, not just the open ones. A coach who explained
+  // something and had it accepted saw nothing change: the card kept the
+  // amber it was raised with, so "with your admin now" was the last thing
+  // they ever heard about it. alerts_worker_read already lets them read
+  // their own rows, settled included, so this needs no SQL.
   function loadMyAlerts() {
     var scope = mine();
     if (!scope) return Promise.resolve([]);
-    return api('/rest/v1/alerts?select=id,shift_id,type,status,worker_reason,worker_reason_code,worker_reason_at&status=eq.open' + scope)
+    return api('/rest/v1/alerts?select=id,shift_id,type,status,worker_reason,'
+      + 'worker_reason_code,worker_reason_at,pay_treatment,resolution_action,'
+      + 'resolved_at,remark,resolved_by_name' + scope + '&order=raised_at.desc&limit=200')
       .then(function (r) { return r.ok ? r.json() : []; })
       .catch(function () { return []; });
   }
@@ -551,7 +558,7 @@
                 + (stage === 'in' ? 'Check in' : 'Check out') + '</button>';
 
       return ''
-        + '<div class="card s-' + esc(s.status) + '" id="card-' + esc(s.id) + '">'
+        + '<div class="card s-' + esc(s.status) + outcomeCls(s.id) + '" id="card-' + esc(s.id) + '">'
         +   '<div class="time">' + esc(prettyTime(s.start_time)) + ' – ' + esc(prettyTime(s.end_time))
         +     (cat ? '<span class="tag">' + esc(cat) + '</span>' : '') + '</div>'
         +   '<div class="loc">' + esc(loc) + '</div>'
@@ -559,6 +566,7 @@
         +   (p['in'] ? proofLine(p['in'], loc) : '')
         +   '<div style="margin-top:8px"><span class="pill p-' + esc(s.status) + '">'
         +     esc(statusLabel(s.status)) + '</span></div>'
+        +   outcomeLine(s.id)
         +   explainBox(s)
         +   btn
         + '</div>';
@@ -641,10 +649,58 @@
   function needsReason(a) {
     return !!ALERT_ASK[a.type] && !a.worker_reason && !a.worker_reason_code;
   }
+  // OPEN ONLY. myAlerts now carries settled rows as well, and a reason box
+  // on a settled alert is a box whose Send button the server refuses with
+  // "your admin has already reviewed this" -- an offer that cannot work.
   function alertsFor(shiftId) {
     return myAlerts.filter(function (a) {
-      return a.shift_id === shiftId && ALERT_ASK[a.type];
+      return a.shift_id === shiftId && a.status === 'open' && ALERT_ASK[a.type];
     });
+  }
+
+  // ── What the admin decided, in the colour of the card ──────────────────
+  // Anthony's rule, and it is about a coach being able to stop wondering:
+  //
+  //   something still open          amber   -- nobody has looked yet
+  //   settled, no deduction         green   -- accepted, nothing lost
+  //   settled with a deduction      red     -- this one cost you
+  //
+  // An open alert outranks a settled one on the same session: if two things
+  // went wrong and only one has been dealt with, the session is still
+  // waiting. And a deduction outranks an acceptance, for the same reason --
+  // the worse news is the one that must not be hidden by the better.
+  function alertOutcome(shiftId) {
+    var list = myAlerts.filter(function (a) { return a.shift_id === shiftId; });
+    if (!list.length) return null;
+    if (list.some(function (a) { return a.status === 'open'; }))
+      return { state: 'waiting', cls: 'o-waiting', label: 'With your admin' };
+    var docked = list.filter(function (a) {
+      return a.pay_treatment === 'full' || a.pay_treatment === 'half';
+    })[0];
+    if (docked) return { state: 'docked', cls: 'o-docked',
+      label: docked.pay_treatment === 'full' ? 'Reviewed — full deduction'
+                                             : 'Reviewed — half deduction',
+      note: docked.remark || '', by: docked.resolved_by_name || '' };
+    var ok = list[0];
+    return { state: 'accepted', cls: 'o-accepted', label: 'Reviewed — no deduction',
+             note: ok.remark || '', by: ok.resolved_by_name || '' };
+  }
+
+  // The line under the card that says it, so the colour is never the only
+  // carrier. Somebody colour-blind, or looking at a phone in sunlight at a
+  // poolside, gets the same answer.
+  function outcomeLine(shiftId) {
+    var o = alertOutcome(shiftId);
+    if (!o || o.state === 'waiting') return '';
+    return '<div class="outcome ' + o.cls + '">' + esc(o.label)
+      + (o.by ? ' · by ' + esc(o.by) : '')
+      + (o.note ? ' · <i>' + esc(o.note) + '</i>' : '') + '</div>';
+  }
+  // The class the card carries. Null leaves the session's own status to
+  // decide, which is right where no alert was ever raised.
+  function outcomeCls(shiftId) {
+    var o = alertOutcome(shiftId);
+    return o ? ' ' + o.cls : '';
   }
   // Seconds left to correct a reason, from the moment it was first saved.
   function secondsLeft(a) {
@@ -2419,7 +2475,7 @@
       // without a second read of shifts.
       return api('/rest/v1/alerts?select=id,shift_id,crew_id,type,status,raised_at,'
         + 'worker_reason,worker_reason_code,resolution_action,shift_snapshot,'
-        + 'pay_treatment,remark,resolved_at'
+        + 'pay_treatment,remark,resolved_at,resolved_by_name'
         + '&status=eq.' + hrAlertSeg + '&order=raised_at.desc&limit=100')
         .then(function (r) { return r.ok ? r.json() : []; });
     }).then(function (rows) {
@@ -2481,6 +2537,9 @@
                 ? '<div class="meta">Settled: '
                   + esc(ACTION_NAME[a.resolution_action] || a.resolution_action.replace(/_/g, ' '))
                   + (a.pay_treatment ? ' · ' + esc(PAY_NAME[a.pay_treatment] || a.pay_treatment) : '')
+                  // A note is no longer required, so the name is what keeps
+                  // a decision attached to a person.
+                  + (a.resolved_by_name ? ' · by ' + esc(a.resolved_by_name) : '')
                   + '</div>'
                   + (a.remark ? '<div class="said">“' + esc(a.remark) + '”</div>' : '')
                 : '')
@@ -2578,7 +2637,7 @@
           : '')
       + (said ? '<label>Their reason</label>'
                 + '<div class="note" style="margin:0">' + esc(said) + '</div>' : '')
-      + '<label for="alNote">Your note <span id="alNoteReq" class="hidden" style="color:var(--red-tx)">*</span></label>'
+      + '<label for="alNote">Your note <span class="sub" style="font-weight:400">(optional)</span></label>'
       + '<input id="alNote" placeholder="' + (said ? 'Accepted, or why not' : 'What you found out') + '" />'
       + '<p class="sub" style="margin:6px 0 0">Kept alongside their reason, never replacing it.</p>'
       + '<div id="alErr"></div>'
@@ -2607,8 +2666,6 @@
     }
     function sync() {
       if ($('alTimeWrap')) $('alTimeWrap').classList.toggle('hidden', !wantsTime());
-      var mustExplain = wantsTime() || (isAbsence() && $('alPay').value === 'none');
-      $('alNoteReq').classList.toggle('hidden', !mustExplain);
       $('alPayHint').textContent = isAbsence()
         ? 'A session they were rostered for and did not work is a deduction. '
           + 'Choose "No deduction" only if they told you and you agreed — and say so below.'
@@ -2625,14 +2682,12 @@
       var pay = $('alPay').value;
       var time = wantsTime() ? ($('alTime') || {}).value : '';
 
+      // The time is still needed -- without it there is nothing to write.
+      // THE NOTE IS NOT, on any kind: somebody trusted enough to settle an
+      // alert is trusted enough to settle it without writing a sentence.
+      // supabase_attendance_review_accountability.sql drops the database's
+      // own version of that gate and records WHO settled it instead.
       if (wantsTime() && !time) { err('Enter the time.'); return; }
-      if (wantsTime() && !note) {
-        err('A note is required when you enter a time by hand.'); return;
-      }
-      if (isAbsence() && pay === 'none' && !note) {
-        err('Say why this absence is not being deducted — they told you in advance, '
-          + 'you agreed cover, and so on.'); return;
-      }
 
       var btn = $('alSave');
       btn.disabled = true; btn.textContent = 'Settling…';
@@ -2694,7 +2749,11 @@
         return loadHrAlerts();
       }).catch(function (e) {
         btn.disabled = false; btn.textContent = 'Settle this alert';
-        err(e.message || 'Could not settle that.');
+        var m = String((e && e.message) || '');
+        err(/punches_admin_needs_remark/.test(m)
+          ? 'This database still requires a note on a hand-entered time. Type '
+            + 'anything in Your note to save it.'
+          : (e.message || 'Could not settle that.'));
       });
     });
   }
@@ -3185,13 +3244,14 @@
         if (s.early_min) bits.push('Left early ' + s.early_min + ' min');
         if (s.remark)    bits.push('Admin note: ' + s.remark);
         return ''
-          + '<div class="card s-' + esc(s.status) + '">'
+          + '<div class="card s-' + esc(s.status) + outcomeCls(s.id) + '">'
           +   '<div class="time">' + esc(prettyDate(s.shift_date)) + '</div>'
           +   '<div class="loc">' + esc(prettyTime(s.start_time)) + ' – ' + esc(prettyTime(s.end_time))
           +     ' · ' + esc((s.locations && s.locations.name) || '') + '</div>'
           +   (bits.length ? '<div class="meta">' + esc(bits.join(' · ')) + '</div>' : '')
           +   '<div style="margin-top:8px"><span class="pill p-' + esc(s.status) + '">'
           +     esc(statusLabel(s.status)) + '</span></div>'
+          +   outcomeLine(s.id)
           +   explainBox(s)
           + '</div>';
       }).join('');

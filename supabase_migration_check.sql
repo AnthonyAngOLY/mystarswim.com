@@ -586,6 +586,15 @@ chk (ord, file, adds, state) as (values
   -- file's own confirm block, where the function is certain to exist.
   (100, 'supabase_terms_legal_name.sql', 'the Terms name the company exactly, as SSM holds it',
       case when to_regprocedure('public.ss_legal_name(text)') is not null
+           then 'IN' else 'NOT IN' end),
+  -- Marked on the TRIGGER, not on the dropped constraint. A constraint
+  -- that is absent is also absent on a database where this file has
+  -- never run, so "it is gone" cannot tell the two apart -- it would
+  -- read IN on an untouched project and the file would never be run.
+  (101, 'supabase_attendance_review_accountability.sql',
+        'a review needs no note, and records who made it',
+      case when exists (select 1 from pg_trigger where tgname = 'alerts_stamp_resolver')
+             and to_regprocedure('public.attendance_actor_name()') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

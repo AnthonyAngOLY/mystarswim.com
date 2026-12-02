@@ -925,24 +925,48 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (open !== 2) throw new Error('expected both open alerts to be reviewable, saw ' + open);
   });
 
-  await step('a missed check-out will not settle without a time and a reason', async () => {
+  await step('a missed check-out still will not settle without a time', async () => {
     await page.locator('#hrAlertList .al-card[data-review]').first().click();
     await page.waitForTimeout(400);
     if (!(await page.locator('#alTime').isVisible()))
       throw new Error('a missed punch did not ask for a time');
-    // A punch nobody tapped is attendance history written by hand. The
-    // desktop refuses it without a reason and so must this.
+    // THE TIME is still required -- without it there is nothing to write.
+    // The NOTE is not, any more, on Anthony's instruction, and the next
+    // step is the one that proves it.
+    await page.fill('#alTime', '');
     await page.fill('#alNote', '');
     await page.click('#alSave');
     await page.waitForTimeout(400);
     const w = await wrote();
     if (w.punches.length || w.alerts.length)
-      throw new Error('it wrote a punch with no reason against it: ' + JSON.stringify(w));
-    if (!/note is required/i.test(await page.locator('#alErr').textContent()))
+      throw new Error('it wrote a punch with no time at all: ' + JSON.stringify(w));
+    if (!/enter the time/i.test(await page.locator('#alErr').textContent()))
       throw new Error('it refused silently, which reads as a dead button');
   });
 
-  await step('and with both, it writes the punch, the alert and the session', async () => {
+  await step('but a blank note is a decision, not an error', async () => {
+    // The gate used to be here, in the client AND in the database, as
+    // punches_admin_needs_remark. Both are gone:
+    // supabase_attendance_review_accountability.sql records who settled it
+    // instead, which is what the note was really doing.
+    await page.fill('#alTime', '12:35');
+    await page.fill('#alNote', '');
+    await page.click('#alSave');
+    await page.waitForTimeout(1200);
+    const w = await wrote();
+    if (!w.punches.length)
+      throw new Error('a blank note still blocks a hand-entered time: '
+        + (await page.locator('#alErr').textContent()));
+    if (w.punches[0].remark)
+      throw new Error('it invented a note nobody typed: ' + w.punches[0].remark);
+    await wrote('?clear=1');
+  });
+
+  await step('and with a note, it writes the punch, the alert and the session', async () => {
+    await openAlerts();
+    await page.locator('#hrAlertList .al-card[data-review]')
+              .filter({ hasText: 'No check-out' }).first().click();
+    await page.waitForTimeout(400);
     await page.fill('#alTime', '12:35');
     await page.fill('#alNote', 'Finished the lane swim and forgot to tap.');
     await page.click('#alSave');
@@ -1007,23 +1031,14 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     }
   });
 
-  await step('letting an absence go still needs a reason on the record', async () => {
+  await step('an absence settles with whatever the admin decided, note or no note', async () => {
     await wrote('?clear=1');
     await openAlerts();
     const absent = page.locator('#hrAlertList .al-card[data-review]')
                        .filter({ hasText: 'Absent' }).first();
     await absent.click();
     await page.waitForTimeout(400);
-    // This is what carries the weight now that the default is "none": an
-    // absence cannot be written off silently, whatever the dropdown says
-    // when the sheet opens.
     await page.selectOption('#alPay', 'none');
-    await page.fill('#alNote', '');
-    await page.click('#alSave');
-    await page.waitForTimeout(400);
-    if ((await wrote()).alerts.length)
-      throw new Error('an absence was written off with no reason on the record');
-
     await page.fill('#alNote', 'Told us the night before; cover arranged.');
     await page.click('#alSave');
     await page.waitForTimeout(1200);
@@ -1063,9 +1078,86 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     await page.waitForTimeout(900);
     const t = await page.locator('#hrAlertList').textContent();
     if (!/Settled/.test(t)) throw new Error('the settled list does not say so: ' + t.slice(0, 160));
-    if (!/No deduction/.test(t))
-      throw new Error('it closed the alert without showing the pay decision, which is '
-        + 'the only part anybody looks back for: ' + t.slice(0, 200));
+    // Named, not generic: the fixture now carries settled alerts of its
+    // own, so "does the word 'No deduction' appear anywhere" would pass
+    // without the flow under test having done anything at all.
+    if (!/Told us the night before/.test(t))
+      throw new Error('the absence this test settled is not in the settled list with '
+        + 'the note that was typed into it: ' + t.slice(0, 300));
+  });
+
+  // ── What the coach sees once somebody has reviewed it ────────────────
+  // Before this, a coach who explained something and had it accepted saw
+  // nothing change: the card kept the amber it was raised with, and "with
+  // your admin now" was the last word they ever got. The three states
+  // Anthony asked for, in the colour of the card and in a sentence on it.
+  await step('the coach sees what was decided, in the colour of the session', async () => {
+    await whoami('?is_hr=0&is_admin=0&db_admin=0');
+    await page.goto(BASE + '/attendance/', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.locator('#mainNav button[data-view="History"]').click();
+    await page.waitForTimeout(1200);
+
+    const r = await page.evaluate(() => {
+      const out = {};
+      for (const c of document.querySelectorAll('#historyList .card')) {
+        const t = c.textContent;
+        out[/* keyed by the state it is drawing */
+          c.classList.contains('o-docked')   ? 'docked'
+        : c.classList.contains('o-accepted') ? 'accepted'
+        : c.classList.contains('o-waiting')  ? 'waiting' : 'plain'] =
+          (out.__seen = true, t.replace(/\s+/g, ' ').slice(0, 160));
+      }
+      return out;
+    });
+
+    if (!r.accepted)
+      throw new Error('a session reviewed with no deduction is not drawn green: '
+        + JSON.stringify(Object.keys(r)));
+    if (!/no deduction/i.test(r.accepted))
+      throw new Error('the accepted card says nothing in words, so the colour is the '
+        + 'only carrier -- which is no use in sunlight: ' + r.accepted);
+    if (!r.docked)
+      throw new Error('a session reviewed WITH a deduction is not drawn red: '
+        + JSON.stringify(Object.keys(r)));
+    if (!/deduction/i.test(r.docked))
+      throw new Error('the docked card does not say so: ' + r.docked);
+    if (!r.waiting)
+      throw new Error('a session still waiting on the admin is not drawn amber: '
+        + JSON.stringify(Object.keys(r)));
+  });
+
+  await step('a settled alert no longer offers a reason box that cannot work', async () => {
+    // set_my_alert_reason refuses once status is not open. Offering the
+    // box anyway is a Send button whose only possible outcome is an error.
+    const r = await page.evaluate(() => {
+      const bad = [];
+      for (const c of document.querySelectorAll('#historyList .card')) {
+        if ((c.classList.contains('o-accepted') || c.classList.contains('o-docked'))
+            && c.querySelector('.explain')) bad.push(c.textContent.slice(0, 80));
+      }
+      return bad;
+    });
+    if (r.length)
+      throw new Error('a settled session still shows a reason box: ' + JSON.stringify(r));
+  });
+
+  await step('a still-open alert can still be explained days later', async () => {
+    // There is no deadline on a FIRST reason -- only on changing one once
+    // sent. A coach must be able to answer yesterday's alert today, which
+    // is the whole reason History carries the box at all.
+    const r = await page.evaluate(() => {
+      for (const c of document.querySelectorAll('#historyList .card')) {
+        if (c.classList.contains('o-waiting'))
+          return { box: !!c.querySelector('.explain'),
+                   send: !!c.querySelector('[data-send]') };
+      }
+      return null;
+    });
+    if (!r) throw new Error('no waiting session in History to check');
+    if (!r.box || !r.send)
+      throw new Error('an open alert on an earlier day offers no way to explain it: '
+        + JSON.stringify(r));
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

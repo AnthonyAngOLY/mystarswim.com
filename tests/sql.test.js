@@ -2634,6 +2634,61 @@ const FILES = [
   // Neither of these was in this list, and the terms module is the
   // document parents sign. It has been checked by reading since the day
   // it was written.
+  // A review no longer has to carry a note, so it has to carry a name.
+  // Both halves are in one file on purpose: the first without the second
+  // makes decisions anonymous AND unexplained at once.
+  { file: 'supabase_attendance_review_accountability.sql',
+    probe: () => {
+      // §1 -- the database's own note gate is gone. Proved by doing the
+      // thing it used to refuse, not by reading pg_constraint.
+      const emp = q(`select id from admin_employees limit 1`);
+      const sh = q(`insert into shifts (crew_id, shift_date, start_time, end_time,
+                                        location_id, category_id)
+                    select '${emp}', current_date, '09:00', '11:00',
+                           (select id from locations limit 1),
+                           (select id from shift_categories limit 1)
+                    returning id`);
+      q(`insert into punches (shift_id, crew_id, type, source, remark)
+         values ('${sh}', '${emp}', 'out', 'admin', null)`);
+
+      // §2 -- settling an alert stamps who did it, by name, from the
+      // login. The fixture's auth.uid() answers from _test_state, so
+      // pointing a worker row at it is what "signed in as" means here.
+      // _test_state.app_user is what the fixture's auth.uid() answers
+      // from, so setting it IS "signed in as" here.
+      q(`update _test_state set app_user = coalesce(app_user, gen_random_uuid())`);
+      const uid = q(`select auth.uid()`);
+      if (!uid) throw new Error('the fixture has no signed-in user to attribute to');
+      q(`update admin_employees set auth_user_id = '${uid}', full_name = 'Sally Lim Sze Nee'
+          where id = '${emp}'`);
+      const al = q(`insert into alerts (shift_id, crew_id, type)
+                    values ('${sh}', '${emp}', 'no_checkout') returning id`);
+      q(`update alerts set status = 'resolved', pay_treatment = 'none' where id = '${al}'`);
+      const row = JSON.parse(q(`select row_to_json(x) from (
+        select resolved_by_name, resolved_by, resolved_at from alerts where id = '${al}') x`));
+      if (row.resolved_by_name !== 'Sally Lim Sze Nee')
+        throw new Error('settling an alert recorded no name: ' + JSON.stringify(row));
+      if (!row.resolved_by || !row.resolved_at)
+        throw new Error('it named them but kept no id or time: ' + JSON.stringify(row));
+
+      // AND THE NAME IS NOT THE CLIENT'S TO CHOOSE. The whole point of
+      // deriving it in a trigger is that a browser cannot claim to be
+      // somebody else -- but coalesce() keeps a value already supplied,
+      // so an alert settled in one statement with a name attached must
+      // not be able to smuggle one in.
+      const al2 = q(`insert into alerts (shift_id, crew_id, type)
+                     values ('${sh}', '${emp}', 'late') returning id`);
+      q(`update alerts set status = 'resolved', resolved_by_name = 'Somebody Else'
+          where id = '${al2}'`);
+      const who = q(`select resolved_by_name from alerts where id = '${al2}'`);
+      if (who === 'Somebody Else')
+        throw new Error('a name supplied by the caller was kept, so the log records '
+          + 'whoever asked rather than whoever acted');
+      if (who !== 'Sally Lim Sze Nee')
+        throw new Error('it discarded the claim but recorded nothing: ' + who);
+
+      mayCall('attendance_actor_name()');
+    } },
   { file: 'supabase_terms_module.sql',
     probe: () => {
       const doc = q(`select terms_for(null, null)`);

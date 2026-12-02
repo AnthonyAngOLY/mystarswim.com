@@ -63,7 +63,13 @@ const SHIFTS = [
   { id: 'sh-mon-pm', shift_date: NEXT_MON, start_time: '14:00:00', end_time: '16:00:00',
     status: 'scheduled', is_void: false, locations: KIDS, shift_categories: { name: 'Private' } },
   { id: 'sh-wed', shift_date: addDays(NEXT_MON, 2), start_time: '07:00:00', end_time: '09:00:00',
-    status: 'scheduled', is_void: false, locations: MAIN, shift_categories: { name: 'Squad' } }
+    status: 'scheduled', is_void: false, locations: MAIN, shift_categories: { name: 'Squad' } },
+  // Two sessions in the past whose alerts have already been settled, one
+  // each way. Both land in History, which is where a coach looks back.
+  { id: 'sh-acc', shift_date: addDays(TODAY, -2), start_time: '09:00:00', end_time: '11:00:00',
+    status: 'incomplete', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
+  { id: 'sh-ded', shift_date: addDays(TODAY, -3), start_time: '09:00:00', end_time: '11:00:00',
+    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } }
 ];
 
 // Who is on with me, as the database would answer: one row per
@@ -151,7 +157,7 @@ const WHOAMI = { is_admin: false, is_hr: false, db_admin: false };
 // absence (needs a pay decision). Between them they cover both branches of
 // the review -- the one that writes a punch and the one that does not.
 const ALERTS = [
-  { id: 'al-1', shift_id: 'sh-1', crew_id: ME, type: 'no_checkout', status: 'open',
+  { id: 'al-1', shift_id: 'sh-yest', crew_id: ME, type: 'no_checkout', status: 'open',
     raised_at: TODAY + 'T12:40:00Z', worker_reason: null, worker_reason_code: null,
     resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
     shift_snapshot: { shift_date: TODAY, start_time: '09:00:00', end_time: '12:30:00',
@@ -161,13 +167,35 @@ const ALERTS = [
     worker_reason_code: 'transport',
     resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
     shift_snapshot: { shift_date: TODAY, start_time: '14:00:00', end_time: '16:00:00',
-                      location_name: 'Main Pool', category_name: 'Teaching' } }
+                      location_name: 'Main Pool', category_name: 'Teaching' } },
+  // Already settled, one each way, so the coach side has both colours to
+  // draw without the test having to drive the admin flow first.
+  { id: 'al-3', shift_id: 'sh-acc', crew_id: ME, type: 'no_checkout', status: 'resolved',
+    raised_at: TODAY + 'T02:00:00Z', worker_reason: 'Class ran over.',
+    worker_reason_code: 'other', resolution_action: 'time_entered',
+    pay_treatment: 'none', remark: 'Accepted.', resolved_at: TODAY + 'T03:00:00Z',
+    shift_snapshot: { shift_date: addDays(TODAY, -2), start_time: '09:00:00',
+                      end_time: '11:00:00', location_name: 'Main Pool',
+                      category_name: 'Teaching' } },
+  { id: 'al-4', shift_id: 'sh-ded', crew_id: ME, type: 'absent', status: 'resolved',
+    raised_at: TODAY + 'T02:00:00Z', worker_reason: null, worker_reason_code: null,
+    resolution_action: 'reviewed', pay_treatment: 'full',
+    remark: 'No word until the next day.', resolved_at: TODAY + 'T03:00:00Z',
+    shift_snapshot: { shift_date: addDays(TODAY, -3), start_time: '09:00:00',
+                      end_time: '11:00:00', location_name: 'Main Pool',
+                      category_name: 'Teaching' } }
 ];
 // Every write the review makes, so a test can hold it to WHAT reached the
 // database rather than to the sheet closing tidily. A sheet that closes
 // looks identical whether it sent the right columns, the wrong ones, or
 // none at all.
 const WROTE = { alerts: [], punches: [], shifts: [] };
+// What each alert looked like before any test touched it. ?clear=1 used
+// to put EVERY alert back to open, which quietly reopened the two the
+// fixture ships already settled -- so the coach-side colours had nothing
+// settled to draw, and the admin list counted four open where it ships
+// two. Restoring to the original is what "reset" has to mean.
+const ALERTS_AT_REST = JSON.parse(JSON.stringify(ALERTS));
 
 const RPC = {
   client_gate:     () => ({ ok: true, known: true, min_build: 1 }),
@@ -384,9 +412,9 @@ http.createServer((req, res) => {
   if (p === '/__wrote') {
     if (u.searchParams.get('clear')) {
       WROTE.alerts.length = WROTE.punches.length = WROTE.shifts.length = 0;
-      ALERTS.forEach(a => {
-        a.status = 'open'; a.resolution_action = null; a.pay_treatment = null;
-        a.remark = null; a.resolved_at = null;
+      ALERTS.forEach((a, i) => {
+        Object.keys(a).forEach(k => { delete a[k]; });
+        Object.assign(a, JSON.parse(JSON.stringify(ALERTS_AT_REST[i])));
       });
     }
     return send(res, 200, JSON.stringify(WROTE));
@@ -494,8 +522,10 @@ http.createServer((req, res) => {
       });
     }
     const want = (u.searchParams.get('status') || '').replace(/^eq\./, '');
-    return send(res, 200, JSON.stringify(
-      ALERTS.filter(a => !want || a.status === want)));
+    const who  = (u.searchParams.get('crew_id') || '').replace(/^eq\./, '');
+    return send(res, 200, JSON.stringify(ALERTS
+      .filter(a => !want || a.status === want)
+      .filter(a => !who  || a.crew_id === who)));
   }
   if (p === '/rest/v1/punches') {
     if (req.method === 'POST') {
