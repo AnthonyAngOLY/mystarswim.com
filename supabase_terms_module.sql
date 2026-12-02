@@ -53,10 +53,10 @@ comment on table terms_defaults is
 
 insert into terms_defaults (id, body) values (true, $terms$
 1. Introduction
-These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons and aquatic programmes offered by Star Swim Sdn Bhd ("the School", "we", "our"). By accepting this Agreement, the parent, legal guardian, or adult swimmer ("you") acknowledges having read, understood, and agreed to be bound by these terms. This Agreement constitutes a legally binding contract.
+These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons and aquatic programmes offered by STAR SWIM SDN. BHD. ("the School", "we", "our"). By accepting this Agreement, the parent, legal guardian, or adult swimmer ("you") acknowledges having read, understood, and agreed to be bound by these terms. This Agreement constitutes a legally binding contract.
 
 2. Safeguarding & Child Protection
-Star Swim Sdn Bhd is committed to providing a safe, inclusive, and supportive aquatic environment for all participants.
+STAR SWIM SDN. BHD. is committed to providing a safe, inclusive, and supportive aquatic environment for all participants.
 
 2.1 The School adheres to the National Child Protection Principles and Malaysia's Child Act 2001. All instructors undergo background screening and hold current first aid and lifeguard certifications.
 
@@ -64,7 +64,7 @@ Star Swim Sdn Bhd is committed to providing a safe, inclusive, and supportive aq
 
 2.3 Any concerns regarding the welfare of a child, safeguarding issues, or inappropriate conduct should be raised immediately with the School Administrator or reported to: Jabatan Kebajikan Masyarakat (Social Welfare Department) at 1-800-88-3900.
 
-2.4 Photography and video recording of any swimmer — including your own child — are prohibited within pool areas without prior written consent from Star Swim Sdn Bhd and the relevant guardian of every swimmer present.
+2.4 Photography and video recording of any swimmer — including your own child — are prohibited within pool areas without prior written consent from STAR SWIM SDN. BHD. and the relevant guardian of every swimmer present.
 
 3. Class Cancellation & Attendance Policy
 3.1 Advance Notice: Cancellations must be communicated to the School no less than twenty-four (24) hours before the scheduled class start time. Cancellations received within this 24-hour window will be treated as an Absence unless a valid emergency and accompanying proof are provided.
@@ -78,7 +78,7 @@ Star Swim Sdn Bhd is committed to providing a safe, inclusive, and supportive aq
 4. School-Initiated Cancellations
 4.1 Weather Conditions: Classes may be suspended or cancelled at the School's sole discretion during adverse weather — including lightning, heavy rainfall, or hazardous pool conditions. Participants will be notified as promptly as possible via WhatsApp or email. Any class cancelled due to weather entitles the swimmer to a full replacement lesson at no additional cost.
 
-4.2 Instructor Cancellation: Should a class be cancelled by Star Swim Sdn Bhd or by an assigned instructor for reasons within the School's control, all affected swimmers are entitled to a replacement lesson. The replacement will be scheduled within the same billing cycle where possible, or carried forward.
+4.2 Instructor Cancellation: Should a class be cancelled by STAR SWIM SDN. BHD. or by an assigned instructor for reasons within the School's control, all affected swimmers are entitled to a replacement lesson. The replacement will be scheduled within the same billing cycle where possible, or carried forward.
 
 5. Replacement Class Policy
 5.1 Group Classes: Replacement sessions for group classes may be attended in any currently active class of the same lesson type, provided a slot is available. Replacements must be arranged through the School and are subject to availability. Replacement swimmers are marked as "drop-in replacement" and are not carried forward in subsequent weeks.
@@ -121,16 +121,16 @@ Star Swim Sdn Bhd is committed to providing a safe, inclusive, and supportive aq
 8.6 Emergency Authorisation: In the event of a medical emergency, the School is authorised to administer basic first aid and to contact emergency services. All reasonable effort will be made to contact the designated emergency contact immediately.
 
 9. Liability Waiver
-9.1 Participation in aquatic activities carries inherent risks. By accepting this Agreement, you acknowledge these risks and agree that Star Swim Sdn Bhd, its directors, instructors, and staff shall not be liable for any injury, loss, damage, or claim arising from participation in the School's programmes, except where caused by the School's gross negligence or wilful misconduct.
+9.1 Participation in aquatic activities carries inherent risks. By accepting this Agreement, you acknowledge these risks and agree that STAR SWIM SDN. BHD., its directors, instructors, and staff shall not be liable for any injury, loss, damage, or claim arising from participation in the School's programmes, except where caused by the School's gross negligence or wilful misconduct.
 
 9.2 The School maintains appropriate public liability insurance.
 
 10. Photography, Video & Marketing Consent
-10.1 By accepting these Terms, you consent to Star Swim Sdn Bhd taking photographs and video recordings of the swimmer during lessons, classes, and events for the purposes of instructor training, social media, advertising, school newsletters, and other marketing activities undertaken by the School.
+10.1 By accepting these Terms, you consent to STAR SWIM SDN. BHD. taking photographs and video recordings of the swimmer during lessons, classes, and events for the purposes of instructor training, social media, advertising, school newsletters, and other marketing activities undertaken by the School.
 
 10.2 Opt-Out: If you wish to withhold consent for the use of your swimmer's images in marketing materials, please notify the School in writing at the time of registration or thereafter. The School will then take reasonable steps to exclude the swimmer from marketing photography going forward; this opt-out does not retroactively remove already-published materials.
 
-10.3 This School-led photography consent is distinct from the third-party photography restrictions described in clause 2.4. Visitors and other guardians remain prohibited from photographing or recording any swimmer (including their own child within shared pool areas) without prior written consent from Star Swim Sdn Bhd and the relevant guardians of every swimmer present.
+10.3 This School-led photography consent is distinct from the third-party photography restrictions described in clause 2.4. Visitors and other guardians remain prohibited from photographing or recording any swimmer (including their own child within shared pool areas) without prior written consent from STAR SWIM SDN. BHD. and the relevant guardians of every swimmer present.
 
 11. Acceptance & Governing Law
 This Agreement is governed by the laws of Malaysia. Any dispute shall be subject to the jurisdiction of the courts of Malaysia. By electronically accepting, you confirm you have read and agree to all clauses above on behalf of yourself and/or the enrolled swimmer.

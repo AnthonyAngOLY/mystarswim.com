@@ -358,5 +358,54 @@ step('no app reads a table a migration has retired', () => {
       + 'retired file gets run again.');
 });
 
+// ── The company's legal name ────────────────────────────────────────────
+// SSM holds STAR SWIM SDN. BHD., with the full stops, and LHDN
+// e-invoicing matches an invoice against SSM. "Star Swim Sdn Bhd" is the
+// form an exact-match lookup fails on, and it has failed: a Twilio
+// profile was rejected twice, once for the registration number and once
+// for the name.
+//
+// The rule the repository now follows, and this enforces:
+//
+//   a document that states who the company is  ->  STAR SWIM SDN. BHD.
+//   prose, chrome, page titles, marketing       ->  Star Swim
+//
+// The second form is the trading name and is never wrong. What must not
+// appear anywhere is the entity suffix without its stops.
+step('nothing anywhere spells the legal name without its full stops', () => {
+  const skip = new Set(['node_modules', '.git', 'tests']);
+  // Files that WRITE the wrong spelling in order to get rid of it. Named
+  // one at a time with the reason, deliberately -- telling a correction
+  // from a mistake automatically does not work, because a replace() has
+  // the wrong form as its needle and that reads exactly like typing it.
+  // What this guard is for is the NEXT file somebody writes, and that
+  // one will not be on this list.
+  const CORRECTS_IT = {
+    'CLAUDE.md': 'it quotes the wrong form in order to forbid it',
+    'supabase_terms_legal_name.sql':
+      'its whole job is rewriting those spellings in the signed document'
+  };
+  const offenders = [];
+  (function walk(dir, rel) {
+    for (const name of fs.readdirSync(dir)) {
+      if (skip.has(name)) continue;
+      const full = path.join(dir, name);
+      const here = rel ? rel + '/' + name : name;
+      if (fs.statSync(full).isDirectory()) { walk(full, here); continue; }
+      if (!/\.(js|ts|html|sql|md|json)$/.test(name)) continue;
+      if (CORRECTS_IT[here]) continue;
+      const src = fs.readFileSync(full, 'utf8');
+      const n = (src.match(/S[dD][nN]\.? B[hH][dD]\b(?!\.)/g) || []).length
+              + (src.match(/Sdn Bhd/g) || []).length;
+      if (n) offenders.push(here + ' (' + n + ')');
+    }
+  })(ROOT, '');
+  if (offenders.length)
+    throw new Error(offenders.join(', ') + ' spell the entity suffix without '
+      + 'its full stops. SSM holds STAR SWIM SDN. BHD. and an exact-match '
+      + 'registry lookup fails without them. In prose, use the trading name '
+      + '"Star Swim" instead — that is never wrong.');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);

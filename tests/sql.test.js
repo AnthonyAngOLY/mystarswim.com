@@ -2631,6 +2631,38 @@ const FILES = [
   //
   // This suite is the only place that can catch a wrong marker, because
   // it is the only place where what was run is known for certain.
+  // Neither of these was in this list, and the terms module is the
+  // document parents sign. It has been checked by reading since the day
+  // it was written.
+  { file: 'supabase_terms_module.sql',
+    probe: () => {
+      const doc = q(`select terms_for(null, null)`);
+      if (!/Introduction/.test(doc)) throw new Error('the terms come back empty: ' + doc);
+    } },
+  { file: 'supabase_terms_legal_name.sql',
+    probe: () => {
+      // Plant every spelling in all three places the office can write
+      // one, so the test fails if the file corrects the base document
+      // and quietly misses a branch or a programme.
+      q(`update terms_defaults set body = body || E'\n\nSigned with Star Swim Sdn Bhd.';
+         update branches set terms_content = 'A branch clause naming STAR SWIM SDN BHD.';
+         update scheduler_lesson_types set terms_content = 'A programme clause for Star Swim Sdn. Bhd.'`);
+      const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_terms_legal_name.sql')}`);
+      if (r.status !== 0) throw new Error('it will not re-run: ' + (r.stderr || '').trim());
+      const doc = q(`select terms_for((select id from branches limit 1),
+                            array(select id from scheduler_lesson_types limit 1))`);
+      if (/Sdn Bhd|SDN BHD(?!\.)|Sdn\. Bhd\./.test(doc))
+        throw new Error('a near-miss spelling survived in the signed document: '
+          + (doc.match(/.{0,40}(Sdn Bhd|SDN BHD|Sdn\. Bhd\.).{0,20}/) || [''])[0]);
+      if ((doc.match(/STAR SWIM SDN\. BHD\./g) || []).length < 3)
+        throw new Error('it corrected some of the three sources and not all: ' + doc);
+      // Idempotent: a second pass must find nothing, or re-running the
+      // file in the SQL editor would keep reporting work to do.
+      const before = q(`select body from terms_defaults`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_terms_legal_name.sql')}`);
+      if (q(`select body from terms_defaults`) !== before)
+        throw new Error('running it twice changes the document twice');
+    } },
   { file: 'supabase_migration_check.sql',
     probe: () => {
       // Read-only, so running it again costs nothing. The install step
@@ -2832,6 +2864,28 @@ function q(sql) {
           .filter(l => /ERROR/.test(l)).slice(0, 2).join(' | '));
       }
     }
+  });
+
+  // A marker that names a function or a table directly is a PARSE error
+  // in Postgres when that object is missing -- so the check would fail
+  // outright on the one database that most needs it: the one where the
+  // file has not been run yet. Every marker here goes through the
+  // catalog for that reason, and this is the test that says so.
+  step('the migration check still runs when a file has NOT been run', () => {
+    q(`drop function if exists ss_legal_name(text)`);
+    const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${path.join(WORK, 'supabase_migration_check.sql')}`);
+    if (r.status !== 0)
+      throw new Error('the check cannot answer on a database missing a file, which '
+        + 'is the only situation it exists for: ' + (r.stderr || '').trim().split('\n')
+          .filter(l => /ERROR/.test(l)).slice(0, 2).join(' | '));
+    if (!/supabase_terms_legal_name\.sql/.test(r.stdout || ''))
+      throw new Error('it ran but never mentioned the missing file');
+    if (!/NOT IN\|supabase_terms_legal_name\.sql|supabase_terms_legal_name\.sql.*NOT IN/.test(
+          (r.stdout || '').split('\n').find(l => /supabase_terms_legal_name/.test(l)) || ''))
+      throw new Error('a file that is not installed is not reported as NOT IN');
+    // Put it back, so later steps see the database it expects.
+    const back = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_terms_legal_name.sql')}`);
+    if (back.status !== 0) throw new Error('could not reinstate it');
   });
 
   // THIS TEST USED TO ASSERT THE OPPOSITE: that an archived family and a

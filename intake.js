@@ -58,7 +58,7 @@ function ageDisplay(age){
 // ── Terms & Conditions content — mirror of app.js's TC_CONTENT. Kept in
 // sync manually; both files import nothing else, so duplication is the
 // simplest dependency-free choice for a static-hosted page. ──
-const TC_COMPANY = 'Star Swim Sdn Bhd';
+const TC_COMPANY = 'STAR SWIM SDN. BHD.';
 const TC_CONTENT = [
   { h: '1. Introduction', body: `These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons and aquatic programmes offered by ${TC_COMPANY} ("the School", "we", "our"). By accepting this Agreement, the parent, legal guardian, or adult swimmer ("you") acknowledges having read, understood, and agreed to be bound by these terms.` },
   { h: '2. Safeguarding & Child Protection', body: `${TC_COMPANY} is committed to providing a safe, inclusive, and supportive aquatic environment for all participants.\n\n2.1 The School adheres to the National Child Protection Principles and Malaysia's Child Act 2001. All instructors undergo background screening and hold current first aid and lifeguard certifications.\n\n2.2 Parents and guardians are required to remain within the facility premises during all sessions involving participants under 12 years of age, unless otherwise agreed in writing.\n\n2.3 Any concerns regarding the welfare of a child, safeguarding issues, or inappropriate conduct should be raised immediately with the School Administrator or reported to: Jabatan Kebajikan Masyarakat (Social Welfare Department) at 1-800-88-3900.\n\n2.4 Photography and video recording of any swimmer — including your own child — are prohibited within pool areas without prior written consent from ${TC_COMPANY} and the relevant guardian of every swimmer present.` },
@@ -416,7 +416,7 @@ function IntakeForm(){
 
   return <div className="page">
     <div className="brand-card">
-      <img src="./logo.png" alt="Star Swim Sdn Bhd" className="brand-logo" />
+      <img src="./logo.png" alt="Star Swim" className="brand-logo" />
       <div className="brand-title">Swimmer Registration</div>
       <div className="brand-sub">{TC_COMPANY} · Welcome — please fill in your details below</div>
     </div>

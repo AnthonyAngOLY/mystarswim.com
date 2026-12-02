@@ -170,7 +170,7 @@ function Brand(){
   return <div className="brand">
     <img src="./logo.png" alt="" className="brand-logo" />
     <div>
-      <div className="brand-title">Star Swim Sdn Bhd</div>
+      <div className="brand-title">Star Swim</div>
       <div className="brand-sub">New crew — joining details</div>
     </div>
   </div>;
@@ -178,7 +178,7 @@ function Brand(){
 
 function Foot(){
   return <div className="foot">
-    Star Swim Sdn Bhd · Ipoh, Perak<br />
+    Star Swim · Ipoh, Perak<br />
     Your details are used for employment records and payroll only.
   </div>;
 }

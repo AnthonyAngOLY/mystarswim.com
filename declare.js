@@ -26,7 +26,7 @@
 const { useState } = React;
 
 const cfg = window.APP_CONFIG || {};
-const TC_COMPANY = 'Star Swim Sdn Bhd';
+const TC_COMPANY = 'STAR SWIM SDN. BHD.';
 
 // One call, one place. The Edge Function answers both actions.
 async function callIntake(payload){

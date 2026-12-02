@@ -262,8 +262,11 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
     }
   });
 
+  // welcome.html joined this list the day it was found printing the name
+  // without them, on a page that also carries the registration number --
+  // which is the exact pairing an exact-match lookup is run against.
   await step('every manual prints the legal name with its full stops', () => {
-    for (const f of ['guide.html', 'coach-guide.html', 'staff-guide.html']) {
+    for (const f of ['guide.html', 'coach-guide.html', 'staff-guide.html', 'welcome.html']) {
       const t = read(f);
       ok(/STAR SWIM SDN\. BHD\./.test(t),
          f + ' does not print the legal name as the certificate prints it');
@@ -272,6 +275,35 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
          + 'exact-match registry lookup fails on');
       ok(/202501001260/.test(t), f + ' does not carry the 12-digit SSM number');
     }
+  });
+
+  // supabase_parent_archived_message.sql changed what an archived family
+  // reads, and the staff guide taught the opposite in two places: that
+  // archived and unknown "are answered in the same words", and that the
+  // password refusal covers all three cases on purpose. A guide that
+  // argues against what the database does is worse than no guide, because
+  // the office reads it out over the phone.
+  await step('the guides teach the archived message, not the rule it replaced', () => {
+    const staff = read('staff-guide.html');
+    ok(/That account is closed at the moment/.test(staff),
+       'the staff guide does not name the message an archived family now reads');
+    ok(/012 253 9655/.test(staff),
+       'the staff guide does not carry the number that message sends them to');
+    ok(!/answered in the same words/.test(staff),
+       'the staff guide still says an archived family reads as an unknown number');
+    ok(!/the same for all three/.test(staff),
+       'the staff guide still teaches that the password refusal hides an '
+       + 'archived family, which it no longer does');
+    // The office has to know where to go, or being told is worse than not:
+    // a family rings, and nobody knows it is two clicks in Accounts.
+    ok(/Restore/.test(staff), 'the staff guide does not say how to un-archive');
+
+    // And the parents' own page, which is where most of them will meet it.
+    const welcome = read('welcome.html');
+    ok(/That account is closed at the moment/.test(welcome),
+       'the get-the-app page does not mention the message 69 families will see');
+    ok(/012 253 9655/.test(welcome),
+       'it does not give them the number to ring');
   });
 
   await step('the staff guide points at both manuals', () => {

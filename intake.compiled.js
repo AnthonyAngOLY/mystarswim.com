@@ -86,7 +86,7 @@ function ageDisplay(age) {
 // ── Terms & Conditions content — mirror of app.js's TC_CONTENT. Kept in
 // sync manually; both files import nothing else, so duplication is the
 // simplest dependency-free choice for a static-hosted page. ──
-const TC_COMPANY = 'Star Swim Sdn Bhd';
+const TC_COMPANY = 'STAR SWIM SDN. BHD.';
 const TC_CONTENT = [{
   h: '1. Introduction',
   body: `These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons and aquatic programmes offered by ${TC_COMPANY} ("the School", "we", "our"). By accepting this Agreement, the parent, legal guardian, or adult swimmer ("you") acknowledges having read, understood, and agreed to be bound by these terms.`
@@ -567,7 +567,7 @@ function IntakeForm() {
     className: "brand-card"
   }, /*#__PURE__*/React.createElement("img", {
     src: "./logo.png",
-    alt: "Star Swim Sdn Bhd",
+    alt: "Star Swim",
     className: "brand-logo"
   }), /*#__PURE__*/React.createElement("div", {
     className: "brand-title"

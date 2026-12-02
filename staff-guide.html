@@ -45,8 +45,9 @@
     <li><h3>They type their phone number</h3>
         <p>We check it against the number on their family account <b>before</b>
            anything is sent. A number we do not hold gets nothing — no code,
-           no account created, no charge to us. The same for a family whose
-           swimmers are all archived: they are answered in the same words.</p></li>
+           no account created, no charge to us. A family whose swimmers are all
+           archived gets nothing either, but is <b>told so</b>, and given the
+           office number to ring.</p></li>
     <li><h3>A 6-digit code arrives by SMS</h3>
         <p>From a short number, not from a Star Swim number — Malaysian
            operators replace the sender on business messages. The text itself
@@ -129,7 +130,7 @@ Takes under a minute — your phone number, a code by SMS, and a password you ch
   </div>
 
   <h2>When it does not work</h2>
-  <p>Nearly all of it is one of these four, and you can fix the first one
+  <p>Nearly all of it is one of these five, and you can fix the first two
      yourself.</p>
 
   <details class="qa" open>
@@ -142,6 +143,35 @@ Takes under a minute — your phone number, a code by SMS, and a password you ch
          again straight away; it works immediately.</p>
       <p>Type it however it is written — <b>012-345 6789</b> is fine. What
          matters is that the digits are right.</p>
+      <div class="note tip">
+        <b>This used to cover archived families too</b>
+        It no longer does — they get their own message now, two boxes down. So
+        if somebody reads you this one, the number really is wrong.
+      </div>
+    </div>
+  </details>
+
+  <details class="qa">
+    <summary>“That account is closed at the moment”</summary>
+    <div class="body">
+      <p>Every swimmer on that family is switched off — somebody archived them
+         in the Scheduler, usually because they had stopped coming. Nothing is
+         lost: their children, every tick, every certificate and any credit
+         still on the account are all exactly where they left them.</p>
+      <p><b>Fix it in the Scheduler:</b> Accounts → find the family →
+         <b>Restore</b>. They can sign in the moment you do, with nothing
+         further to do at their end.</p>
+      <p>The message gives them <b>012 253 9655</b>, so the call lands with
+         class enquiries rather than with whoever taught them last. Treat it as
+         what it is: a family trying to come back.</p>
+      <div class="note tip">
+        <b>Why we tell them at all</b>
+        Until recently this read “we do not have that number on file”, so that
+        nobody could learn which numbers are ours by trying them one at a time.
+        But nobody hears that and thinks “archived” — they think the app is
+        broken, or that we lost them, and most of them never ring. A current
+        customer was always tellable apart anyway, because they get a code.
+      </div>
     </div>
   </details>
 
@@ -189,11 +219,13 @@ Takes under a minute — your phone number, a code by SMS, and a password you ch
   <details class="qa">
     <summary>“That number and password do not match”</summary>
     <div class="body">
-      <p>Either the password is wrong, or we do not hold that number, or their
-         family is archived. <b>The message is the same for all three, on
-         purpose</b> — otherwise anyone could learn which numbers belong to our
-         customers by typing them in one at a time. So do not read it as “wrong
-         password”.</p>
+      <p>Either the password is wrong, or we do not hold that number.
+         <b>The message is the same for both, on purpose</b> — otherwise anyone
+         could learn which numbers belong to our customers by typing them in
+         one at a time. So do not read it as “wrong password”.</p>
+      <p>An archived family is <b>no longer</b> one of the cases hiding in
+         here. They get “that account is closed at the moment” instead, on this
+         screen and on the code screen alike.</p>
       <p>Have them tap <b>Send me a code instead</b>. If the code arrives, it
          was the password and they will set a new one. If it says we do not
          have the number, that is the real problem and it is ours to fix.</p>

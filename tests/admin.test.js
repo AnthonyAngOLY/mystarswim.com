@@ -112,7 +112,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   const editor = () => page.locator('#t-host textarea').first();
   const banner = () => page.locator('#t-host').getByText('This is not the shared default');
 
-  const DB = 'STAR SWIM SDN BHD\n\n1. Introduction\nThis copy lives in the database and is the one parents sign.';
+  const DB = 'STAR SWIM SDN. BHD.\n\n1. Introduction\nThis copy lives in the database and is the one parents sign.';
 
   await step('it shows the database copy, not its own', async () => {
     await mount({ defaultTerms: DB, fromDb: true });

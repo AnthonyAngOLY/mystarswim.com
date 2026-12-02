@@ -27,7 +27,7 @@ const PORT = Number(process.env.PORT || 8904);
 // What terms_defaults holds. Deliberately not the bundled wording, so a
 // test can tell which of the two a screen is showing.
 const DB_TERMS = [
-  'STAR SWIM SDN BHD',
+  'STAR SWIM SDN. BHD.',
   '1. Introduction',
   'This copy lives in the database and is the one parents sign.',
   '7. Fees & Payment',

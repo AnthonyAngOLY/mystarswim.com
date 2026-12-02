@@ -5571,7 +5571,7 @@ function App({ currentUser, onLogout }){
       </div>}
 
       {!loading && <footer className="app-footer">
-        <span><b>Star Swim Sdn Bhd</b> · Ipoh, Perak</span>
+        <span><b>Star Swim</b> · Ipoh, Perak</span>
         <span>SSB System · {new Date().getFullYear()}</span>
       </footer>}
     </div>{/* end .wrap */}
@@ -10997,7 +10997,7 @@ function ParentsView({ accountSection, setAccountSection, branches, parentGroups
       '<div class="hdr-meta" style="margin-top:2px">Week: ' + weekLabel + '</div></div>' +
       '<div class="section"><div class="section-title">Family Groups</div>' + groupsHtml + '</div>' +
       '<div class="section"><div class="section-title">Swimmers & Schedule</div>' + swimmerSections + '</div>' +
-      '<div style="margin-top:24px;font-size:9pt;color:#999;border-top:1px solid #ddd;padding-top:8px">Generated ' + new Date().toLocaleDateString(undefined,{dateStyle:'long'}) + ' · Star Swim Sdn Bhd</div>' +
+      '<div style="margin-top:24px;font-size:9pt;color:#999;border-top:1px solid #ddd;padding-top:8px">Generated ' + new Date().toLocaleDateString(undefined,{dateStyle:'long'}) + ' · Star Swim</div>' +
       '</body></html>';
     const w = window.open('', '_blank');
     if(w){ w.document.write(html); w.document.close(); }
@@ -13544,7 +13544,10 @@ function StudentsView({ students, lessonTypes, lessonTypeById, packages, package
 // document parents are shown comes from terms_defaults in the database;
 // this copy is what the screen falls back to if that read fails, and the
 // screen says so when it does.
-const TC_COMPANY = 'Star Swim Sdn Bhd';
+// The contract names the company, so it names it exactly: SSM holds
+// STAR SWIM SDN. BHD. with the full stops, and an exact-match lookup
+// fails without them.
+const TC_COMPANY = 'STAR SWIM SDN. BHD.';
 const TC_CONTENT = [
   { h: '1. Introduction', body: `These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons and aquatic programmes offered by ${TC_COMPANY} ("the School", "we", "our"). By accepting this Agreement, the parent, legal guardian, or adult swimmer ("you") acknowledges having read, understood, and agreed to be bound by these terms. This Agreement constitutes a legally binding contract.` },
   { h: '2. Safeguarding & Child Protection', body: `${TC_COMPANY} is committed to providing a safe, inclusive, and supportive aquatic environment for all participants.\n\n2.1 The School adheres to the National Child Protection Principles and Malaysia's Child Act 2001. All instructors undergo background screening and hold current first aid and lifeguard certifications.\n\n2.2 Parents and guardians are required to remain within the facility premises during all sessions involving participants under 12 years of age, unless otherwise agreed in writing.\n\n2.3 Any concerns regarding the welfare of a child, safeguarding issues, or inappropriate conduct should be raised immediately with the School Administrator or reported to: Jabatan Kebajikan Masyarakat (Social Welfare Department) at 1-800-88-3900.\n\n2.4 Photography and video recording of any swimmer — including your own child — are prohibited within pool areas without prior written consent from ${TC_COMPANY} and the relevant guardian of every swimmer present.` },
@@ -16086,7 +16089,7 @@ thead th.td-amt{text-align:right}
 <div class="hdr">
   <div>
     <img class="brand-logo" src="${logoUrl}" onerror="this.style.display='none'">
-    <div class="brand-text">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
+    <div class="brand-text">STAR SWIM SDN. BHD. 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
   </div>
   <div style="text-align:right">
     <div class="inv-number">INVOICE</div>
@@ -16115,7 +16118,7 @@ ${invoice.notes?`<div class="notes">${invoice.notes}</div>`:''}
     <span>${isPaid?'RM 0.00':'RM '+outstanding.toFixed(2)}</span>
   </div>
 </div>
-<div class="footer"><span>Thank you for choosing Star Swim Sdn Bhd${branchRow?' &middot; '+branchRow:''}</span><span>Generated ${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
+<div class="footer"><span>Thank you for choosing Star Swim${branchRow?' &middot; '+branchRow:''}</span><span>Generated ${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
 </div></body></html>`;
   const w=window.open('','_blank'); if(w){w.document.write(html);w.document.close();}
 }
@@ -16132,8 +16135,8 @@ function printReceipt(pmt, invoice, opts){
   const stampTx   = isRefund ? 'REFUNDED' : 'PAID IN FULL';
   const stampCol  = isRefund ? '#DC2626' : '#059669';
   const footNote  = isRefund
-    ? 'Refund issued \u00b7 Star Swim Sdn Bhd'
-    : 'Thank you for your payment \u00b7 Star Swim Sdn Bhd';
+    ? 'Refund issued \u00b7 Star Swim'
+    : 'Thank you for your payment \u00b7 Star Swim';
   const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${docTitle==='REFUND'?'Refund':'Receipt'} ${pmt.receipt_number||''}</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -16157,7 +16160,7 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:9pt;color
 <div class="hdr">
   <div>
     <img class="brand-logo" src="${logoUrl}" onerror="this.style.display='none'">
-    <div class="brand-text">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
+    <div class="brand-text">STAR SWIM SDN. BHD. 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
   </div>
   <div style="text-align:right"><div class="rct-title">${docTitle}</div><div class="rct-num">${pmt.receipt_number||'—'}</div></div>
 </div>
@@ -16241,7 +16244,7 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:9pt;color
 <div class="hdr">
   <div>
     <img class="brand-logo" src="${logoUrl}" onerror="this.style.display='none'">
-    <div class="brand-text">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
+    <div class="brand-text">STAR SWIM SDN. BHD. 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh, Perak<br>TIN: C59796139050</div>
   </div>
   <div style="text-align:right"><div class="cn-title">CREDIT NOTE</div><div class="cn-num">${adminEsc(cn.credit_note_number)||'—'}</div></div>
 </div>
@@ -16255,7 +16258,7 @@ ${pmt&&pmt.payment_method?`<div class="row"><span class="row-label">Refunded by<
 <div class="row amount"><span>Credit</span><span>RM ${amt.toFixed(2)}</span></div>
 <div class="note">This credit note reduces invoice ${adminEsc(invoice.invoice_number)||'—'} by RM ${amt.toFixed(2)}.
 The invoice is not cancelled and its original receipt remains valid for the amount actually kept.</div>
-<div class="footer"><span>Credit note &middot; Star Swim Sdn Bhd</span><span>Generated ${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
+<div class="footer"><span>Credit note &middot; Star Swim</span><span>Generated ${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
 </div></body></html>`;
   const w=window.open('','_blank'); if(w){w.document.write(html);w.document.close();}
 }
@@ -16290,7 +16293,7 @@ function printInvoiceAndReceipt(invoice, lines, pmt, membersByGroup){
     const qty = Number(l.quantity) || 1;
     return `<tr><td class="td-d">${descHtml}</td><td class="td-t">${qty > 1 ? '&times;' + qty : ''}</td><td class="td-a">${amtHtml}</td></tr>`;
   }).join('');
-  const co = `<img class="logo" src="${logoUrl}" onerror="this.style.display='none'"><div class="co">Star Swim Sdn Bhd 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh<br>TIN: C59796139050</div>`;
+  const co = `<img class="logo" src="${logoUrl}" onerror="this.style.display='none'"><div class="co">STAR SWIM SDN. BHD. 202501001260 (1602674-U)<br>No.137 Jalan Sultan Abdul Jalil, 30000 Ipoh<br>TIN: C59796139050</div>`;
   const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Invoice & Receipt</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -16338,7 +16341,7 @@ th{font-size:5.5pt;text-transform:uppercase;letter-spacing:.4px;color:#999;font-
     ${paidAmt>0?`<div class="tr" style="color:#059669"><span>Paid</span><span>− RM ${paidAmt.toFixed(2)}</span></div>`:''}
     <div class="tr grand"><span>Paid in full</span><span>RM 0.00</span></div>
   </div>
-  <div class="foot"><span>Thank you · Star Swim Sdn Bhd</span><span>${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
+  <div class="foot"><span>Thank you · Star Swim</span><span>${new Date().toLocaleDateString(undefined,{dateStyle:'long'})}</span></div>
 </div>
 ${pmt?`<div class="block">
   <div class="hdr">
@@ -16585,7 +16588,11 @@ function ProgrammeSessionModal({ modal, setModal, busy, onSave, onDelete, onDupl
 // Payment Vouchers, Crew). All read/write to the admin_* tables.
 
 const ADMIN_COMPANY = {
-  name: 'STAR SWIM SDN BHD',
+  // WITH THE FULL STOPS. SSM prints STAR SWIM SDN. BHD. and LHDN
+  // e-invoicing matches against SSM, so the one place this is allowed
+  // to be approximate is nowhere. Prose elsewhere uses the trading
+  // name, 'Star Swim' -- that is never wrong and never shouts.
+  name: 'STAR SWIM SDN. BHD.',
   // Both numbers, new first. SSM reissued every company a 12-digit
   // registration in 2019 and LHDN e-invoicing works off that one; the old
   // The pre-2019 number is kept beside it because it is what older
@@ -22170,7 +22177,7 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
     return <div style={{maxWidth:640,margin:'0 auto'}}>
       <div className="card" style={{padding:'22px 26px'}}>
         <div style={{textAlign:'center',borderBottom:'2px solid var(--border)',paddingBottom:12,marginBottom:14}}>
-          <div style={{fontSize:18,fontWeight:800}}>Star Swim Sdn Bhd</div>
+          <div style={{fontSize:18,fontWeight:800}}>STAR SWIM SDN. BHD.</div>
           <div className="small subtle">Product Sale — Preview{branchName?` · ${branchName}`:''}</div>
         </div>
         <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:12,flexWrap:'wrap',gap:8}}>
@@ -22843,7 +22850,7 @@ function LoginView({ onLogin }){
         <img src="./logo.png" alt="" style={{height:38}} />
         <div>
           <div style={{fontWeight:800,fontSize:17,lineHeight:1.1}}>SSB Scheduler</div>
-          <div className="small subtle">Star Swim Sdn Bhd</div>
+          <div className="small subtle">Star Swim</div>
         </div>
       </div>
       <div className="field"><label>Username</label><input className="input" autoFocus autoCapitalize="none" value={username} onChange={e=>setUsername(e.target.value)} /></div>

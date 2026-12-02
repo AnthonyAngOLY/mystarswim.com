@@ -144,6 +144,33 @@ taught. The refusal lives in the database, not in the admin screen,
 because a confirmation that only exists in JavaScript is one a stray
 call skips.
 
+## An archived family is told the account is closed
+
+Both sign-in gates used to answer an archived family exactly as they
+answer a stranger — "we do not have that number on file", and on the
+password screen "that number and password do not match" — so that nobody
+could learn which numbers are ours by trying them one at a time. Both
+files said so in as many words.
+
+**That was reversed, on purpose, and it is not to be reversed back
+without a reason better than the one it replaced.** The silence bought
+very little: a *current* customer was always tellable apart, because
+they get a code and a stranger does not, so all it hid was whether a
+number *used* to be a customer. What it cost was a family we closed in
+March being told in September that we have never heard of a number we
+have had for two years — which nobody reads as "archived". They read it
+as the app being broken, and most of them never ring.
+
+Both paths now say the account is closed and give **012 253 9655**, the
+class-enquiries line, which is the one that can actually un-archive
+somebody. A stranger's answer is unchanged, and `known` stays `false`,
+so the app still cannot advance to the code screen.
+
+`supabase_parent_archived_message.sql`, and the reasoning is in its
+header at length. `staff-guide.html` and `welcome.html` teach the new
+message; `tests/guides.test.js` fails if either goes back to teaching
+the old rule.
+
 ## The passport is the file Anthony last uploaded. Nothing else is.
 
 Currently **`STAR_SWIM_PASSPORT_SYLLABUS.pdf`** (30 November 2026).
@@ -333,11 +360,26 @@ got repeated to Anthony as a finding. A note about work still to do has
 to be deleted when the work is done, or it becomes a false report with
 the repo's own authority behind it.
 
-Still genuinely wrong, and small: `ADMIN_COMPANY.name` in `app.js`
-reads `STAR SWIM SDN BHD` without the full stops, and the printed
-layouts say `Star Swim Sdn Bhd` in title case. The legal name is
-`STAR SWIM SDN. BHD.`, and on an invoice — which LHDN matches against
-SSM — it should be exact.
+**The name now follows one rule, everywhere.** A document that states
+who the company is — an invoice, a receipt, a credit note, the Terms, a
+signed form, a copyright line — carries `STAR SWIM SDN. BHD.` exactly.
+Everything else — app chrome, page titles, alt text, marketing copy,
+"thank you for choosing…" — carries the trading name, `Star Swim`, which
+is never wrong and never shouts. `tests/files.test.js` fails on the
+entity suffix written without its full stops anywhere in the repository,
+with two files named as exempt because their job is to rewrite it.
+
+This was found to be wider than it had been recorded as: not just
+`ADMIN_COMPANY.name`, but 41 places across eight pages, four browser
+bundles and the Terms the database serves. The Terms needed a migration
+of their own, `supabase_terms_legal_name.sql` — the module that seeds
+them uses `on conflict (id) do nothing`, rightly, so that re-running it
+cannot overwrite what the office has since written, which also means a
+corrected word in the seeded text reaches nobody. That file corrects the
+name in place in all three sources `terms_for()` glues together —
+`terms_defaults.body`, `branches.terms_content` and
+`scheduler_lesson_types.terms_content` — and leaves every other word
+alone.
 
 **Not recorded here, deliberately:** the Maybank account number. A
 payment instrument does not belong in version control, and nothing in

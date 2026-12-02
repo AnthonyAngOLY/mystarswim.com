@@ -31,7 +31,7 @@ const PORT = Number(process.env.PORT || 8903);
 
 const DEFAULT_TERMS = [
   '1. Introduction',
-  'These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons offered by Star Swim Sdn Bhd.',
+  'These Terms and Conditions ("Agreement") govern the enrolment and participation of swimmers in swimming lessons offered by STAR SWIM SDN. BHD..',
   '7. Fees & Payment',
   '7.1 All fees are due in accordance with the payment schedule indicated in your enrolment confirmation.'
 ].join('\n\n');

@@ -231,13 +231,13 @@ function Brand() {
     className: "brand-logo"
   }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "brand-title"
-  }, "Star Swim Sdn Bhd"), /*#__PURE__*/React.createElement("div", {
+  }, "Star Swim"), /*#__PURE__*/React.createElement("div", {
     className: "brand-sub"
   }, "New crew — joining details")));
 }
 function Foot() {
   return /*#__PURE__*/React.createElement("div", {
     className: "foot"
-  }, "Star Swim Sdn Bhd · Ipoh, Perak", /*#__PURE__*/React.createElement("br", null), "Your details are used for employment records and payroll only.");
+  }, "Star Swim · Ipoh, Perak", /*#__PURE__*/React.createElement("br", null), "Your details are used for employment records and payroll only.");
 }
 ReactDOM.createRoot(document.getElementById('root')).render(/*#__PURE__*/React.createElement(App, null));

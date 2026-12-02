@@ -575,6 +575,17 @@ chk (ord, file, adds, state) as (values
   (99, 'supabase_parent_archived_message.sql', 'an archived family is told so, and who to call',
       case when exists (select 1 from fn where n='parent_signin_check' and src like '%012 253 9655%')
              and exists (select 1 from fn where n='parent_login_check'  and src like '%012 253 9655%')
+           then 'IN' else 'NOT IN' end),
+  -- CATALOG ONLY, like every other marker here, and that is not a style
+  -- choice. A missing function or table is a PARSE error in Postgres,
+  -- not a runtime one -- so a marker that read
+  -- "terms_defaults.body <> ss_legal_name(body)" would make this whole
+  -- file fail with "function ss_legal_name(text) does not exist" on the
+  -- one database that most needs the answer: the one where the file has
+  -- not been run. The check that no spelling has crept back lives in the
+  -- file's own confirm block, where the function is certain to exist.
+  (100, 'supabase_terms_legal_name.sql', 'the Terms name the company exactly, as SSM holds it',
+      case when to_regprocedure('public.ss_legal_name(text)') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════
