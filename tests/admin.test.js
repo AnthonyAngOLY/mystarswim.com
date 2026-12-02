@@ -2847,6 +2847,157 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
 
+  // ── A coach who will not be there, on the grid where they are rostered ──
+  // A roster is written days or weeks ahead; leave is applied for on a
+  // different screen. Nothing joined the two, so a clash was found on the
+  // morning it happened, with a class in the water.
+  //
+  // APPLIED AND APPROVED ARE DIFFERENT FACTS. One may still be refused,
+  // the other is settled, and a single colour for both would tell the
+  // person at the desk to treat a maybe like a certainty.
+  await step('leave applied for and leave approved tint the roster differently', async () => {
+    const r = await page.evaluate(() => {
+      const WEEK = '2026-11-30';          // a Monday
+      const rows = [
+        { id: 'r1', crew_id: 'e1', leave_type_id: 'lt1', status: 'pending',
+          start_date: '2026-12-01', end_date: '2026-12-01' },
+        { id: 'r2', crew_id: 'e1', leave_type_id: 'lt1', status: 'approved',
+          start_date: '2026-12-03', end_date: '2026-12-04' },
+        // Settled the other way: neither of these means anybody is away.
+        { id: 'r3', crew_id: 'e1', leave_type_id: 'lt1', status: 'rejected',
+          start_date: '2026-12-05', end_date: '2026-12-05' },
+        { id: 'r4', crew_id: 'e1', leave_type_id: 'lt1', status: 'cancelled',
+          start_date: '2026-12-06', end_date: '2026-12-06' },
+        // TWO REQUESTS ON ONE DAY. The approved one is the firmer fact.
+        { id: 'r5', crew_id: 'e1', leave_type_id: 'lt1', status: 'pending',
+          start_date: '2026-12-03', end_date: '2026-12-03' }
+      ];
+      let host = document.getElementById('lv-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'lv-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+        shifts: [{ id: 's1', crew_id: 'e1', shift_date: WEEK, start_time: '09:00',
+                   end_time: '10:00', location_id: 'loc1', category_id: 'cat1',
+                   status: 'scheduled' }],
+        locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+        categories: [{ id: 'cat1', name: 'Regular', is_active: true }],
+        employees: [{ id: 'e1', full_name: 'Coach Away' }],
+        leaveRequests: rows,
+        leaveTypes: [{ id: 'lt1', label: 'Annual leave' }],
+        weekStart: WEEK, setWeekStart: () => {},
+        saveShift: async () => {}, voidShift: async () => {},
+        copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+        onRefresh: async () => {}
+      }));
+      return true;
+    });
+    if (!r) throw new Error('could not mount the roster');
+    await page.waitForTimeout(600);
+
+    const cells = await page.evaluate(() => {
+      const tds = [...document.querySelectorAll('#lv-host tbody tr td')].slice(1);
+      return tds.map(td => ({
+        cls: td.className || '',
+        title: td.getAttribute('title') || ''
+      }));
+    });
+    if (cells.length !== 7)
+      throw new Error('expected seven day cells, got ' + cells.length);
+
+    // Mon 30 Nov, Tue 1 Dec, Wed 2, Thu 3, Fri 4, Sat 5, Sun 6
+    const want = ['', 'rost-leave-applied', '', 'rost-leave-approved',
+                  'rost-leave-approved', '', ''];
+    for (let i = 0; i < 7; i++) {
+      if (cells[i].cls !== want[i])
+        throw new Error('day ' + i + ' is "' + cells[i].cls + '", wanted "'
+          + (want[i] || 'no tint') + '" — '
+          + (i === 3 ? 'an approved request and a pending one cover this day, and '
+                     + 'approved is the firmer fact'
+             : i === 5 || i === 6 ? 'rejected and cancelled leave is not leave'
+             : 'the range is start_date to end_date inclusive'));
+    }
+
+    // THE COLOUR ALONE IS NOT THE MESSAGE. Somebody has to be able to
+    // find out what a tint means without being told.
+    if (!/applied for/i.test(cells[1].title))
+      throw new Error('an amber day does not say it is a request: ' + cells[1].title);
+    if (!/Approved leave/i.test(cells[3].title))
+      throw new Error('a red day does not say the leave is approved: ' + cells[3].title);
+    if (!/Annual leave/.test(cells[3].title))
+      throw new Error('the tooltip does not name the kind of leave: ' + cells[3].title);
+    // A multi-day request says its span; a single day does not need to.
+    if (!/2026-12-03 to 2026-12-04/.test(cells[4].title))
+      throw new Error('a multi-day request does not say how long it runs: ' + cells[4].title);
+
+    // AND IT STILL TAKES A SESSION. Leave gets cancelled, and an office
+    // sometimes rosters against a pending request on purpose.
+    if (!/Add a session/.test(cells[3].title))
+      throw new Error('a day with approved leave can no longer be rostered; this '
+        + 'feature tints, it does not refuse');
+
+    const legend = await page.locator('#lv-host .rost-legend').count();
+    if (!legend) throw new Error('nothing on screen says what the colours mean');
+
+    await page.evaluate(() => {
+      const h = document.getElementById('lv-host'); if (h) h.remove();
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+    });
+  });
+
+  await step('a week with no leave shows no legend at all', async () => {
+    await page.evaluate(() => {
+      let host = document.getElementById('lv2-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'lv2-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+        shifts: [{ id: 's1', crew_id: 'e1', shift_date: '2026-11-30', start_time: '09:00',
+                   end_time: '10:00', location_id: 'loc1', category_id: 'cat1',
+                   status: 'scheduled' }],
+        locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+        categories: [{ id: 'cat1', name: 'Regular', is_active: true }],
+        employees: [{ id: 'e1', full_name: 'Coach Here' }],
+        leaveRequests: [], leaveTypes: [],
+        weekStart: '2026-11-30', setWeekStart: () => {},
+        saveShift: async () => {}, voidShift: async () => {},
+        copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+        onRefresh: async () => {}
+      }));
+    });
+    await page.waitForTimeout(500);
+    if (await page.locator('#lv2-host .rost-legend').count())
+      throw new Error('a legend is shown on a week where nothing is tinted — it is '
+        + 'then furniture on the week it finally matters');
+    if (await page.locator('#lv2-host .rost-leave-applied, #lv2-host .rost-leave-approved').count())
+      throw new Error('a cell is tinted with no leave at all');
+    await page.evaluate(() => {
+      const h = document.getElementById('lv2-host'); if (h) h.remove();
+      document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+    });
+  });
+
+  // THE ROSTER HAS TO BE GIVEN THE LEAVE. The component reads a prop; if
+  // the screen that mounts it stops passing one, every cell goes white
+  // and the feature is silently gone.
+  await step('the Attendance screen actually hands the roster its leave', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const mount = src.slice(src.indexOf('<AttendanceRosterView'),
+                            src.indexOf('<AttendanceRosterView') + 1200);
+    if (!/leaveRequests=\{leaveRequests\}/.test(mount))
+      throw new Error('AttendanceRosterView is mounted without leaveRequests, so no '
+        + 'cell can ever be tinted');
+    if (!/leaveTypes=\{leaveTypes\}/.test(mount))
+      throw new Error('AttendanceRosterView is mounted without leaveTypes, so a '
+        + 'tooltip cannot name the kind of leave');
+    // And it has to be loaded for everyone, not only once somebody has
+    // opened the Leave screen.
+    if (!/loadLeave\(\)/.test(src.slice(0, src.indexOf('async function loadLeave'))))
+      throw new Error('loadLeave() is not called at boot, so the roster would be '
+        + 'blank until somebody visited the Leave screen first');
+  });
+
+
   // ── Handing somebody the app is part of taking them on ────────────────
   // The Staff app card was a tab on ATTENDANCE, which is the screen for
   // watching today's register. Nobody sets up a new coach from there:

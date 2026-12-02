@@ -5228,6 +5228,8 @@ function App({ currentUser, onLogout }){
           locations={attLocations}
           categories={attCategories}
           employees={adminEmployees}
+          leaveRequests={leaveRequests}
+          leaveTypes={leaveTypes}
           weekStart={attWeekStart}
           setWeekStart={setAttWeekStart}
           saveShift={attSaveShift}
@@ -18857,7 +18859,7 @@ function RosterLiveBar({ weekStart, onChanged }){
   </div>;
 }
 
-function AttendanceRosterView({ shifts, locations, categories, employees, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh }){
+function AttendanceRosterView({ shifts, locations, categories, employees, leaveRequests, leaveTypes, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh }){
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
   const [repeatWeeks,setRepeatWeeks]=useState(1);
@@ -18891,6 +18893,51 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
     }
     return n;
   };
+
+  // ── Who is not going to be here ───────────────────────────────────────
+  // A roster is written days or weeks ahead, and leave is applied for in a
+  // different screen. The person filling the grid in had no way of knowing
+  // a coach was already off that Thursday, so it was found on the Thursday.
+  //
+  // APPLIED AND APPROVED ARE DIFFERENT FACTS and are shown differently.
+  // Applied is a request that may still be refused — amber, which in this
+  // system means "look at this", not "stop". Approved is settled: the
+  // person will not be here. Red.
+  //
+  // It tints, it does not refuse. A day can still be rostered: leave gets
+  // cancelled, and an office sometimes rosters against a pending request
+  // on purpose, knowing it will be refused. Taking the decision away from
+  // the person at the desk would be the wrong half of this feature.
+  const leaveByCrewDay = useMemo(()=>{
+    const typeById = {};
+    (leaveTypes||[]).forEach(t=>{ typeById[t.id] = t; });
+    const m = {};
+    (leaveRequests||[]).forEach(r=>{
+      // Rejected and cancelled leave is not leave. Only these two mean
+      // somebody may be missing.
+      if(r.status !== 'pending' && r.status !== 'approved') return;
+      if(!r.crew_id || !r.start_date) return;
+      const end = r.end_date || r.start_date;
+      // Walked day by day because a request is a RANGE and the grid is
+      // days. Bounded by the week on screen, so a six-month sabbatical
+      // costs seven iterations rather than a hundred and eighty.
+      (days||[]).forEach(d=>{
+        if(d < r.start_date || d > end) return;
+        const k = r.crew_id + '|' + d;
+        const was = m[k];
+        // APPROVED WINS. Two requests can cover one day — one approved,
+        // one still pending — and the firmer fact is the one that should
+        // be on screen.
+        if(was && was.status === 'approved') return;
+        m[k] = { status: r.status,
+                 label: (typeById[r.leave_type_id]||{}).label || 'Leave',
+                 from: r.start_date, to: end };
+      });
+    });
+    return m;
+  }, [leaveRequests, leaveTypes, days]);
+
+  const anyLeave = Object.keys(leaveByCrewDay).length > 0;
 
   // Only show workers who are rostered this week, plus a picker to add anyone
   // else — a full staff list with mostly empty rows is harder to read.
@@ -19017,6 +19064,15 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
       No sessions rostered for this week.
     </div>}
 
+    {/* Shown only when there is something to explain. A legend above an
+        all-white grid is a line of furniture nobody reads, and then it
+        is furniture on the week it finally matters. */}
+    {anyLeave && <div className="rost-legend">
+      <span><i className="rost-key rost-leave-applied" /> Leave applied for</span>
+      <span><i className="rost-key rost-leave-approved" /> Leave approved — not in</span>
+      <span className="subtle">Tinted days can still be rostered; leave is sometimes refused or cancelled.</span>
+    </div>}
+
     {!!rosteredIds.length && <div className="table-wrap"><table className="table">
       <thead><tr><th style={{minWidth:130,padding:'4px 6px'}}>Worker</th>
         {days.map((d,i)=><th key={d} style={{minWidth:138,padding:'4px 6px'}}>{DAY_NAMES[i]}<div className="small subtle" style={{fontWeight:400}}>{d.slice(8)}/{d.slice(5,7)}</div></th>)}
@@ -19032,9 +19088,22 @@ function AttendanceRosterView({ shifts, locations, categories, employees, weekSt
           // A whole day in the past cannot take new sessions.
           const dayGone = d < todayStr();
           const canAdd = !!activeLocations.length && !dayGone;
-          return <td key={d} style={{verticalAlign:'top',position:'relative',padding:'3px 4px',
+          // The tint goes on the CELL, not on the cards inside it. A day
+          // somebody is off is a fact about the day whether or not
+          // anything has been rostered on it, and an empty amber box is
+          // exactly the thing the person filling the grid needs to see.
+          const lv = leaveByCrewDay[cid + '|' + d];
+          const lvNote = !lv ? ''
+            : (lv.status === 'approved' ? 'Approved leave' : 'Leave applied for')
+              + ' — ' + lv.label
+              + (lv.from === lv.to ? '' : ' (' + lv.from + ' to ' + lv.to + ')');
+          return <td key={d}
+                     className={lv ? (lv.status === 'approved'
+                                      ? 'rost-leave-approved' : 'rost-leave-applied') : undefined}
+                     style={{verticalAlign:'top',position:'relative',padding:'3px 4px',
                        cursor:canAdd?'pointer':'default'}}
-                     title={canAdd?'Add a session':(dayGone?'This day has passed':'')}
+                     title={[lvNote, canAdd?'Add a session':(dayGone?'This day has passed':'')]
+                              .filter(Boolean).join(' · ')}
                      onClick={()=>{ if(canAdd) openNew(cid,d); }}>
             {cell.map(s => {
               // Two lines, never three: time and place up top, then category
