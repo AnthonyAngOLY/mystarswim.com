@@ -964,6 +964,113 @@ function App({
     if (!canSystem) return 'schedule';
     return defaultSideFor(currentUser?.role);
   });
+
+  // ── Which modules this office actually uses ────────────────────────────
+  // Programme and Explore were built and nobody opened them. A screen in
+  // the bar that nobody uses is not neutral: it is a thing every new
+  // coach asks about and a tab somebody lands on mid-lesson.
+  //
+  // A key ABSENT from `hidden` is ON. That way round on purpose -- a
+  // module added later appears without anybody having to think about it,
+  // and a new screen nobody can find is a worse failure than one nobody
+  // wanted.
+  //
+  // SEEDED FROM THE LAST ANSWER, because the read is a round trip and
+  // the bar draws before it lands. Without this, a module that is
+  // switched off is drawn on every single load and then disappears --
+  // which is precisely the thing somebody asked us to stop doing, and it
+  // looks like a bug rather than a setting.
+  //
+  // localStorage, not state alone: it has to survive the page load that
+  // causes the flash. If it is unreadable -- private window, blocked
+  // site data -- the fallback is to draw everything, which is what the
+  // app did before any of this existed.
+  const MODULES_CACHE = 'ssb.modules.hidden';
+  const [hiddenModules, setHiddenModules] = useState(() => {
+    try {
+      const raw = localStorage.getItem(MODULES_CACHE);
+      const v = raw ? JSON.parse(raw) : null;
+      return Array.isArray(v) ? v : null;
+    } catch (_) {
+      return null;
+    }
+  });
+  const moduleOff = key => Array.isArray(hiddenModules) && hiddenModules.includes(key);
+  const moduleOn = key => !moduleOff(key);
+  async function loadModuleSettings() {
+    try {
+      const rows = await selectRows('module_settings', '*');
+      const next = Array.isArray(rows?.[0]?.hidden) ? rows[0].hidden : [];
+      setHiddenModules(next);
+      try {
+        localStorage.setItem(MODULES_CACHE, JSON.stringify(next));
+      } catch (_) {}
+    } catch (_) {
+      // No table yet -- the file is run by hand after the deploy lands,
+      // and that window is real. Everything on is the honest answer, and
+      // it is also the state the office is in today.
+      setHiddenModules([]);
+    }
+  }
+  async function saveModuleSettings(hidden) {
+    // schedule and settings are refused by a check constraint in the
+    // database; filtering here too keeps the request honest rather than
+    // relying on being told no.
+    const clean = (hidden || []).filter(k => k !== 'schedule' && k !== 'settings');
+    await patchRows('module_settings', {
+      id: true
+    }, {
+      hidden: clean
+    });
+    setHiddenModules(clean);
+    try {
+      localStorage.setItem(MODULES_CACHE, JSON.stringify(clean));
+    } catch (_) {}
+  }
+  useEffect(() => {
+    if (currentUser) loadModuleSettings();
+  }, [currentUser]); // eslint-disable-line
+
+  // THE ORDER OF THE BAR lives here, once, so the desktop row, the phone
+  // tab bar and the More sheet cannot disagree about what exists or what
+  // comes first. mandatory ones are drawn whatever the setting says.
+  const SCHED_MODULES = [{
+    key: 'schedule',
+    label: 'Schedule',
+    icon: '📅',
+    mandatory: true
+  }, {
+    key: 'programme',
+    label: 'Programme',
+    icon: '📋'
+  }, {
+    key: 'accounts',
+    label: 'Accounts',
+    icon: '👤'
+  }, {
+    key: 'shop',
+    label: 'Shop',
+    icon: '🛒'
+  }, {
+    key: 'messages',
+    label: 'Messages',
+    icon: '✉️'
+  }, {
+    key: 'enroll',
+    label: 'Explore',
+    icon: '🔍'
+  }];
+  const visibleModules = SCHED_MODULES.filter(m => m.mandatory || moduleOn(m.key));
+
+  // Somebody standing on a module that has just been switched off -- by
+  // them, or by a colleague while they were on it -- is put back on
+  // Schedule rather than left looking at a screen with no way out of it.
+  useEffect(() => {
+    if (!Array.isArray(hiddenModules)) return;
+    if (side !== 'schedule') return;
+    if (SCHED_MODULES.some(m => m.key === view && !m.mandatory && moduleOff(view))) setView('schedule');
+  }, [hiddenModules, view, side]); // eslint-disable-line
+
   const isMobile = useIsMobile();
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [intakeShareOpen, setIntakeShareOpen] = useState(false);
@@ -7012,40 +7119,21 @@ function App({
     title: "Schedule"
   }, "📅 ", /*#__PURE__*/React.createElement("span", {
     className: "nav-label"
-  }, "Schedule")), canWrite && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
-    className: `nav-btn ${view === 'programme' ? 'active' : ''}`,
+  }, "Schedule")), canWrite && /*#__PURE__*/React.createElement(React.Fragment, null, visibleModules.filter(m => m.key !== 'schedule').map(m => /*#__PURE__*/React.createElement("button", {
+    key: m.key,
+    className: `nav-btn ${view === m.key ? 'active' : ''}`,
     onClick: () => {
-      setView('programme');
-      setProgrammeSection('week');
+      setView(m.key);
+      if (m.key === 'programme') setProgrammeSection('week');
+      if (m.key === 'accounts') setAccountSection('accounts');
     },
-    title: "Programme"
-  }, "📋 ", /*#__PURE__*/React.createElement("span", {
-    className: "nav-label"
-  }, "Programme")), /*#__PURE__*/React.createElement("button", {
-    className: `nav-btn ${view === 'accounts' ? 'active' : ''}`,
-    onClick: () => {
-      setView('accounts');
-      setAccountSection('accounts');
-    },
-    title: "Accounts"
-  }, "👤 ", /*#__PURE__*/React.createElement("span", {
-    className: "nav-label"
-  }, "Accounts")), /*#__PURE__*/React.createElement("button", {
-    className: `nav-btn ${view === 'shop' ? 'active' : ''}`,
-    onClick: () => setView('shop'),
-    title: "Shop"
-  }, "🛒 ", /*#__PURE__*/React.createElement("span", {
-    className: "nav-label"
-  }, "Shop")), /*#__PURE__*/React.createElement("button", {
-    className: `nav-btn ${view === 'messages' ? 'active' : ''}`,
-    onClick: () => setView('messages'),
-    title: "Messages",
-    style: {
+    title: m.label,
+    style: m.key === 'messages' ? {
       position: 'relative'
-    }
-  }, "✉️ ", /*#__PURE__*/React.createElement("span", {
+    } : undefined
+  }, m.icon, " ", /*#__PURE__*/React.createElement("span", {
     className: "nav-label"
-  }, "Messages"), newMsgCount > 0 && /*#__PURE__*/React.createElement("span", {
+  }, m.label), m.key === 'messages' && newMsgCount > 0 && /*#__PURE__*/React.createElement("span", {
     style: {
       position: 'absolute',
       top: 2,
@@ -7061,13 +7149,7 @@ function App({
       padding: '0 4px',
       textAlign: 'center'
     }
-  }, newMsgCount > 99 ? '99+' : newMsgCount)), /*#__PURE__*/React.createElement("button", {
-    className: `nav-btn ${view === 'enroll' ? 'active' : ''}`,
-    onClick: () => setView('enroll'),
-    title: "Explore"
-  }, "🔍 ", /*#__PURE__*/React.createElement("span", {
-    className: "nav-label"
-  }, "Explore")), canSettings && /*#__PURE__*/React.createElement("button", {
+  }, newMsgCount > 99 ? '99+' : newMsgCount))), canSettings && /*#__PURE__*/React.createElement("button", {
     className: `nav-btn ${view === 'settings' ? 'active' : ''}`,
     onClick: () => {
       setView('settings');
@@ -7159,33 +7241,17 @@ function App({
   }, side === 'schedule' ? '🏢 System ↔' : '📅 Scheduling ↔')))), isMobile && currentUser && /*#__PURE__*/React.createElement("nav", {
     className: "mobile-tabbar",
     "aria-label": "Primary"
-  }, side === 'schedule' ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
-    className: `mtab ${view === 'schedule' ? 'active' : ''}`,
-    onClick: () => setView('schedule')
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "mtab-ic"
-  }, "📅"), "Schedule"), canWrite && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
-    className: `mtab ${view === 'programme' ? 'active' : ''}`,
+  }, side === 'schedule' ? /*#__PURE__*/React.createElement(React.Fragment, null, (canWrite ? visibleModules.slice(0, 4) : visibleModules.slice(0, 1)).map(m => /*#__PURE__*/React.createElement("button", {
+    key: m.key,
+    className: `mtab ${view === m.key ? 'active' : ''}`,
     onClick: () => {
-      setView('programme');
-      setProgrammeSection('week');
+      setView(m.key);
+      if (m.key === 'programme') setProgrammeSection('week');
+      if (m.key === 'accounts') setAccountSection('accounts');
     }
   }, /*#__PURE__*/React.createElement("span", {
     className: "mtab-ic"
-  }, "📋"), "Programme"), /*#__PURE__*/React.createElement("button", {
-    className: `mtab ${view === 'accounts' ? 'active' : ''}`,
-    onClick: () => {
-      setView('accounts');
-      setAccountSection('accounts');
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "mtab-ic"
-  }, "👤"), "Accounts"), /*#__PURE__*/React.createElement("button", {
-    className: `mtab ${view === 'shop' ? 'active' : ''}`,
-    onClick: () => setView('shop')
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "mtab-ic"
-  }, "🛒"), "Shop"))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+  }, m.icon), m.label))) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
     className: `mtab ${view === 'adminDirectory' ? 'active' : ''}`,
     onClick: () => setView('adminDirectory')
   }, /*#__PURE__*/React.createElement("span", {
@@ -7241,19 +7307,17 @@ function App({
   }, /*#__PURE__*/React.createElement("div", {
     className: "more-sheet-grab",
     "aria-hidden": "true"
-  }), side === 'schedule' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+  }), side === 'schedule' && /*#__PURE__*/React.createElement(React.Fragment, null, canWrite && visibleModules.slice(4).map(m => /*#__PURE__*/React.createElement("button", {
+    key: m.key,
     className: "more-item",
     onClick: () => {
-      setView('messages');
+      setView(m.key);
+      if (m.key === 'programme') setProgrammeSection('week');
+      if (m.key === 'accounts') setAccountSection('accounts');
     }
-  }, "✉️ Messages ", newMsgCount > 0 && /*#__PURE__*/React.createElement("span", {
+  }, m.icon, " ", m.label, m.key === 'messages' && newMsgCount > 0 && /*#__PURE__*/React.createElement("span", {
     className: "more-badge"
-  }, newMsgCount > 99 ? '99+' : newMsgCount)), /*#__PURE__*/React.createElement("button", {
-    className: "more-item",
-    onClick: () => {
-      setView('enroll');
-    }
-  }, "🔍 Explore"), canSettings && /*#__PURE__*/React.createElement("button", {
+  }, newMsgCount > 99 ? '99+' : newMsgCount))), canSettings && /*#__PURE__*/React.createElement("button", {
     className: "more-item",
     onClick: () => {
       setView('settings');
@@ -7990,7 +8054,7 @@ function App({
     ariaLabel: "Settings section",
     value: adminSection,
     onChange: setAdminSection,
-    items: [['summary', 'Summary'], ['branches', 'Branches'], ['pools', 'Pools & Hours'], ['instructors', 'Instructors'], ['lessonTypes', 'Lesson Types'], ['grading', certsToIssue ? `Syllabus · ${certsToIssue} 🏅` : 'Syllabus'], ['classPolicy', 'Credits & Classes'], ['programme', 'Programme'], ['terms', 'Terms'], ['billingTerms', 'Billing Terms'], ['products', 'Products'], ['paymentMethods', 'Payment Methods'], ['invoiceSettings', 'Invoice Numbering'], ['website', 'Website'], ['users', 'Users'], ...(isOwner ? [['retention', 'Documents']] : [])]
+    items: [['summary', 'Summary'], ['branches', 'Branches'], ['pools', 'Pools & Hours'], ['instructors', 'Instructors'], ['lessonTypes', 'Lesson Types'], ['grading', certsToIssue ? `Syllabus · ${certsToIssue} 🏅` : 'Syllabus'], ['classPolicy', 'Credits & Classes'], ['programme', 'Programme'], ['terms', 'Terms'], ['billingTerms', 'Billing Terms'], ['products', 'Products'], ['paymentMethods', 'Payment Methods'], ['invoiceSettings', 'Invoice Numbering'], ['modules', 'Modules'], ['website', 'Website'], ['users', 'Users'], ...(isOwner ? [['retention', 'Documents']] : [])]
   }), /*#__PURE__*/React.createElement("div", {
     className: "side-content"
   }, adminSection === 'retention' && isOwner && /*#__PURE__*/React.createElement(DocRetentionView, {
@@ -8067,6 +8131,11 @@ function App({
     onDeleteCard: deletePricingCard,
     onMoveCard: movePricingCard,
     onMoveCategory: movePricingCategory
+  }), adminSection === 'modules' && /*#__PURE__*/React.createElement(ModulesPanel, {
+    modules: SCHED_MODULES,
+    hidden: hiddenModules || [],
+    onSave: saveModuleSettings,
+    canEdit: canSettings
   }), adminSection === 'invoiceSettings' && /*#__PURE__*/React.createElement("div", {
     className: "card"
   }, /*#__PURE__*/React.createElement("div", {
@@ -32563,6 +32632,126 @@ function ClassMarksView({
       onClick: () => setMark(st, k)
     }, busy === st.id ? '…' : label)))));
   })))))));
+}
+
+// ── Settings › Modules ─────────────────────────────────────────────────
+// Which scheduler screens this office uses. Not a per-person preference
+// and not a permission: it answers "do we use this", for everybody.
+//
+// Schedule and Settings are drawn locked rather than left out, so the
+// answer to "can I hide that one too" is on the screen instead of in
+// somebody's memory. The database refuses them as well -- see
+// supabase_module_visibility.sql -- because a rule that lives only in
+// JavaScript is one a stray call skips.
+function ModulesPanel({
+  modules,
+  hidden,
+  onSave,
+  canEdit
+}) {
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const off = k => (hidden || []).includes(k);
+  async function toggle(key, nextOn) {
+    setBusy(key);
+    setErr('');
+    const next = nextOn ? (hidden || []).filter(k => k !== key) : [...(hidden || []), key];
+    try {
+      await onSave(next);
+    } catch (e) {
+      setErr(e.message || 'Could not save that.');
+    } finally {
+      setBusy('');
+    }
+  }
+  const rows = [...modules, {
+    key: 'settings',
+    label: 'Settings',
+    icon: '⚙️',
+    mandatory: true
+  }];
+  return /*#__PURE__*/React.createElement("div", {
+    className: "card"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      fontSize: 18,
+      marginBottom: 4
+    }
+  }, "Modules"), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginBottom: 14,
+      maxWidth: 620
+    }
+  }, "Switch off what this centre does not use. Nothing is deleted and no data is touched — the screen simply leaves the navigation, on the desktop bar and on a phone alike. Switch it back on and everything is where it was."), err && /*#__PURE__*/React.createElement("div", {
+    className: "small",
+    style: {
+      color: '#DC2626',
+      fontWeight: 600,
+      marginBottom: 10
+    }
+  }, err), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'grid',
+      gap: 8,
+      maxWidth: 620
+    }
+  }, rows.map(m => {
+    const locked = !!m.mandatory;
+    const on = locked || !off(m.key);
+    return /*#__PURE__*/React.createElement("label", {
+      key: m.key,
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '10px 12px',
+        border: '1px solid var(--border)',
+        borderRadius: 10,
+        background: on ? 'var(--surface)' : '#F8FAFC',
+        opacity: locked ? 0.75 : 1,
+        cursor: locked || !canEdit ? 'default' : 'pointer'
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      checked: on,
+      disabled: locked || !canEdit || busy === m.key,
+      onChange: e => toggle(m.key, e.target.checked),
+      style: {
+        width: 18,
+        height: 18
+      }
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontSize: 18,
+        width: 24,
+        textAlign: 'center'
+      }
+    }, m.icon), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontWeight: 700,
+        minWidth: 110
+      }
+    }, m.label), /*#__PURE__*/React.createElement("span", {
+      className: "small subtle",
+      style: {
+        marginLeft: 'auto',
+        textAlign: 'right'
+      }
+    }, locked ? m.key === 'schedule' ? 'Always on — this is the app' : 'Always on — hiding it would take this switch with it' : busy === m.key ? 'Saving…' : on ? 'Shown' : 'Hidden'));
+  })), !canEdit && /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginTop: 12
+    }
+  }, "Only a sysadmin or the centre owner can change these."), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginTop: 14,
+      maxWidth: 620
+    }
+  }, "On a phone the bottom bar carries the first four that are on, and the rest move into ", /*#__PURE__*/React.createElement("b", null, "More"), " — so switching one off promotes whatever was next rather than leaving a gap."));
 }
 function AttendanceAlertsView({
   alerts,

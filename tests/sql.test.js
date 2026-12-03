@@ -2689,6 +2689,27 @@ const FILES = [
 
       mayCall('attendance_actor_name()');
     } },
+  { file: 'supabase_module_visibility.sql',
+    probe: () => {
+      // The check constraint is the whole point: hiding Settings takes
+      // the switch that hid it with it, on every browser, for everybody.
+      // A rule that lives only in the screen is one a stray call skips.
+      for (const key of ['schedule', 'settings']) {
+        const r = psql(`-d ${DB} -tAc "update module_settings set hidden = array['${key}']"`);
+        if (r.status === 0)
+          throw new Error(key + ' can be hidden, which leaves this office with no '
+            + (key === 'schedule' ? 'app' : 'way back to the switch'));
+      }
+      // Anything else is allowed, and reads back as an array.
+      q(`update module_settings set hidden = array['programme','enroll']`);
+      if (q(`select array_to_string(hidden, ',') from module_settings`) !== 'programme,enroll')
+        throw new Error('the list did not store');
+      // One row, and it stays one row.
+      if (q(`select count(*) from module_settings`) !== '1')
+        throw new Error('the singleton is not a singleton');
+      mayCall('can_set_modules()');
+      q(`update module_settings set hidden = '{}'`);
+    } },
   { file: 'supabase_terms_module.sql',
     probe: () => {
       const doc = q(`select terms_for(null, null)`);

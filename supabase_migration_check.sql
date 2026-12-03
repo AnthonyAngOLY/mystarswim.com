@@ -595,6 +595,10 @@ chk (ord, file, adds, state) as (values
         'a review needs no note, and records who made it',
       case when exists (select 1 from pg_trigger where tgname = 'alerts_stamp_resolver')
              and to_regprocedure('public.attendance_actor_name()') is not null
+           then 'IN' else 'NOT IN' end),
+  (102, 'supabase_module_visibility.sql', 'the office chooses which scheduler modules it uses',
+      case when to_regclass('public.module_settings') is not null
+             and to_regprocedure('public.can_set_modules()') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

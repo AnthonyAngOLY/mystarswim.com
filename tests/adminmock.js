@@ -38,6 +38,9 @@ const DB_TERMS = [
 // only way to see the fallback banner.
 const STATE = { failTerms: false };
 
+// Which scheduler modules are switched off. Empty is the shipped state.
+const MODULES = { hidden: [] };
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -133,6 +136,32 @@ http.createServer((req, res) => {
     DRAFTS.length = ISSUES.length = EDITS.length = VOIDS.length = REGISTER_Q.length = 0;
     return json(res, 200, { reset: true });
   }
+  // Switch modules off for a test. ?hidden=programme,enroll ; ?hidden= clears.
+  if (p === '/__modules') {
+    const h = url.searchParams.get('hidden');
+    if (h !== null) MODULES.hidden = h ? h.split(',').filter(Boolean) : [];
+    return json(res, 200, MODULES);
+  }
+  if (p === '/rest/v1/module_settings') {
+    if (req.method === 'PATCH') {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      return req.on('end', () => {
+        let b = null; try { b = JSON.parse(raw || '{}'); } catch (_e) { b = {}; }
+        // The database refuses these two with a check constraint, so the
+        // mock refuses them the same way. Otherwise a test could prove
+        // the screen hides Settings while the real thing rejects the
+        // write -- green here, locked out there.
+        const bad = (b.hidden || []).filter(k => k === 'schedule' || k === 'settings');
+        if (bad.length) return json(res, 400, { code: '23514',
+          message: 'new row for relation "module_settings" violates check constraint '
+                 + '"module_settings_keeps_the_way_back"' });
+        MODULES.hidden = b.hidden || [];
+        return json(res, 200, [{ id: true, hidden: MODULES.hidden }]);
+      });
+    }
+    return json(res, 200, [{ id: true, hidden: MODULES.hidden }]);
+  }
   if (p === '/__patches') return json(res, 200, PATCHES);
   if (p === '/__inserts') return json(res, 200, INSERTS);
   if (p === '/__usedreset') return json(res, 200, {});
@@ -203,7 +232,13 @@ http.createServer((req, res) => {
         // the admin credential already covers, leaving the Scheduler
         // untested while appearing to test it.
         scheduler: { id: 'u-sched', username: 'scheduler',
-                     displayName: 'Suite Scheduler', role: 'scheduler' }
+                     displayName: 'Suite Scheduler', role: 'scheduler' },
+        // A third seat, because the first two cannot reach Settings:
+        // canUseSettings() is sysadmin and centre owner only, and
+        // defaultSideFor() keeps sysadmin on the schedule side -- which
+        // is the one combination that can open Settings > Modules.
+        owner:     { id: 'u-owner', username: 'owner',
+                     displayName: 'Suite Owner', role: 'sysadmin' }
       };
       const who = WHO[b.username];
       if (!who || b.password !== 'suite-password')

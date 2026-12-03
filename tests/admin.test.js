@@ -146,6 +146,189 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (broken.length) throw new Error(broken.join(' ;; '));
   });
 
+  // ── Modules the office does not use ──────────────────────────────────
+  // Programme and Explore were built and nobody opened them. Switching
+  // one off has to take it out of ALL THREE navigations -- the desktop
+  // row, the phone's bottom bar and the More sheet -- or it is hidden in
+  // one place and reachable in another, which is worse than leaving it.
+  const setModules = (hidden) =>
+    page.request.get(BASE + '/__modules?hidden=' + encodeURIComponent(hidden.join(',')));
+  const navNames = () => page.evaluate(() =>
+    [...document.querySelectorAll('.main-nav .nav-btn .nav-label')]
+      .map(e => e.textContent.trim()));
+  // The setting is a round trip, so the bar can be read before it lands.
+  // Waiting on the expected state rather than on a fixed pause: a sleep
+  // long enough to be safe here is a sleep paid on every run.
+  const navSettles = (gone) => page.waitForFunction((names) => {
+    const got = [...document.querySelectorAll('.main-nav .nav-btn .nav-label')]
+                  .map(e => e.textContent.trim());
+    return got.length > 0 && names.every(n => !got.includes(n));
+  }, gone, { timeout: 8000 });
+  // And the other direction. The bar is seeded from the LAST answer in
+  // localStorage so a hidden module does not flash up on every load --
+  // which means a module switched back ON also arrives a beat late, and
+  // reading the bar the instant the app renders catches the cache rather
+  // than the setting.
+  const navHas = (names) => page.waitForFunction((want) => {
+    const got = [...document.querySelectorAll('.main-nav .nav-btn .nav-label')]
+                  .map(e => e.textContent.trim());
+    return want.every(n => got.includes(n));
+  }, names, { timeout: 8000 });
+
+  await step('switching a module off takes it out of the desktop bar', async () => {
+    await setModules([]);
+    await signInAs('scheduler');
+    await navHas(['Schedule', 'Programme', 'Explore']);
+    await setModules(['programme', 'enroll']);
+    await signInAs('scheduler');
+    await navSettles(['Programme', 'Explore']);
+    const after = await navNames();
+    if (after.includes('Programme') || after.includes('Explore'))
+      throw new Error('a module switched off is still in the bar: ' + JSON.stringify(after));
+    // And nothing else went with it.
+    for (const want of ['Schedule', 'Accounts', 'Shop', 'Messages']) {
+      if (!after.includes(want))
+        throw new Error('hiding two modules took ' + want + ' too: ' + JSON.stringify(after));
+    }
+  });
+
+  await step('Schedule is drawn even if the stored list says to hide it', async () => {
+    // THE LIST IS SET STRAIGHT ON THE SERVER HERE, past the client's own
+    // filter. The first version of this test hid the other five and
+    // checked Schedule survived -- which it would have done anyway,
+    // because it was never asked to go. It passed with the mandatory
+    // rule deleted.
+    //
+    // The database refuses 'schedule' with a check constraint, so this
+    // state should be unreachable. "Should be" is the reason to test it:
+    // a legacy row, a hand-written PATCH or a future screen that forgets
+    // must not be able to leave this office with no app.
+    await setModules(['schedule', 'programme', 'accounts', 'shop', 'messages', 'enroll']);
+    await signInAs('scheduler');
+    await navSettles(['Programme', 'Accounts', 'Shop', 'Messages', 'Explore']);
+    const only = await navNames();
+    if (!only.includes('Schedule'))
+      throw new Error('a stored list naming schedule took the app away: '
+        + JSON.stringify(only));
+
+    // AND ON THE PHONE, which is where the mandatory rule actually bears
+    // weight: the desktop row draws Schedule outside the loop, so it
+    // survives there however the list is filtered. The bottom bar takes
+    // the first four of whatever the filter returns, so deleting the
+    // rule leaves a phone with no Schedule tab and no way back to it.
+    try {
+      await page.setViewportSize({ width: 412, height: 915 });
+      await page.waitForTimeout(500);
+      const tabs = await page.evaluate(() =>
+        [...document.querySelectorAll('.mobile-tabbar .mtab')].map(e => e.textContent.trim()));
+      if (!tabs.length) throw new Error('no phone bar at 412px');
+      if (!tabs.some(t => /Schedule/.test(t)))
+        throw new Error('the phone bar lost Schedule, so there is no way back to the '
+          + 'app on a phone: ' + JSON.stringify(tabs));
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 1000 });
+    }
+  });
+
+  await step('switching one off in Settings takes it out of the bar there and then', async () => {
+    // The real path, and the one worth holding: an owner opens Settings,
+    // unticks a module, and the bar changes without a reload. The
+    // previous version of this step reloaded the page first -- which
+    // resets the view to Schedule on its own, so it passed with the
+    // live-update code deleted.
+    await setModules([]);
+    // The OWNER seat: canUseSettings() is sysadmin and centre owner only,
+    // so the scheduler this file signs in as elsewhere has no Settings
+    // button to click.
+    await signInAs('owner');
+    await navHas(['Explore', 'Settings']);
+
+    await page.locator('.main-nav .nav-btn').filter({ hasText: 'Settings' }).first().click();
+    await page.waitForTimeout(500);
+    await page.locator('button, a').filter({ hasText: /^Modules$/ }).first().click();
+    await page.waitForTimeout(500);
+
+    const row = page.locator('label').filter({ hasText: 'Explore' }).first();
+    if (!(await row.count())) throw new Error('the Modules panel has no Explore row');
+    // click(), not uncheck(). uncheck() verifies the state after its
+    // click and clicks again if it does not like what it sees -- and a
+    // controlled React checkbox re-renders between the two, so the
+    // second click put it straight back and the step reported that
+    // clicking changed nothing.
+    await row.locator('input[type=checkbox]').click();
+    await navSettles(['Explore']);
+
+    const after = await navNames();
+    if (after.includes('Explore'))
+      throw new Error('unticking it in Settings did not change the bar: '
+        + JSON.stringify(after));
+    // And it really was saved, not only hidden on screen.
+    const stored = await (await page.request.get(BASE + '/__modules')).json();
+    if (!(stored.hidden || []).includes('enroll'))
+      throw new Error('the bar changed but nothing was saved: ' + JSON.stringify(stored));
+  });
+
+  await step('Schedule and Settings are shown locked, not left out', async () => {
+    // So the answer to "can I hide that one too" is on the screen rather
+    // than in somebody's memory.
+    const r = await page.evaluate(() => {
+      const out = {};
+      for (const l of document.querySelectorAll('label')) {
+        const cb = l.querySelector('input[type=checkbox]');
+        if (!cb) continue;
+        const t = l.textContent;
+        if (/Schedule/.test(t)) out.schedule = { checked: cb.checked, disabled: cb.disabled };
+        if (/Settings/.test(t)) out.settings = { checked: cb.checked, disabled: cb.disabled };
+      }
+      return out;
+    });
+    for (const k of ['schedule', 'settings']) {
+      if (!r[k]) throw new Error(k + ' is not listed in the Modules panel at all');
+      if (!r[k].checked || !r[k].disabled)
+        throw new Error(k + ' is offered as something you could switch off: '
+          + JSON.stringify(r[k]));
+    }
+  });
+
+  await step('the phone bar promotes whatever is next, rather than leaving a gap', async () => {
+    try {
+    await setModules(['programme']);
+    await page.setViewportSize({ width: 412, height: 915 });
+    await signInAs('scheduler');
+    await page.waitForFunction(() => {
+      const t = [...document.querySelectorAll('.mobile-tabbar .mtab')].map(e => e.textContent);
+      return t.length > 0 && !t.some(x => /Programme/.test(x));
+    }, null, { timeout: 8000 });
+    const tabs = await page.evaluate(() =>
+      [...document.querySelectorAll('.mobile-tabbar .mtab')].map(e => e.textContent.trim()));
+    if (!tabs.length) throw new Error('no phone bar at 412px');
+    if (tabs.some(t => /Programme/.test(t)))
+      throw new Error('the phone bar still carries a module that is off: ' + JSON.stringify(tabs));
+    // Four slots: Schedule, Accounts, Shop, then whatever moved up.
+    if (!tabs.some(t => /Messages/.test(t)))
+      throw new Error('the bar left a gap instead of promoting the next module: '
+        + JSON.stringify(tabs));
+    // And the one that moved up must not ALSO still be in More.
+    await page.locator('.mobile-tabbar .mtab').filter({ hasText: 'More' }).click();
+    await page.waitForTimeout(400);
+    const more = await page.evaluate(() =>
+      [...document.querySelectorAll('.more-sheet .more-item')].map(e => e.textContent.trim()));
+    if (more.some(t => /Messages/.test(t)))
+      throw new Error('Messages is in the bar AND in More: ' + JSON.stringify(more));
+    if (more.some(t => /Programme/.test(t)))
+      throw new Error('a module switched off is still in More: ' + JSON.stringify(more));
+    } finally {
+      // Always, even when an assertion above threw: the More sheet's
+      // backdrop covers the whole screen, and a later step that measures
+      // a row reads it through that. One failure here used to produce two.
+      await page.evaluate(() => {
+        document.querySelectorAll('.more-sheet-backdrop').forEach(e => e.remove());
+      });
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await setModules([]);
+    }
+  });
+
   // PUT THE PAGE BACK. Everything below was written against a freshly
   // loaded, signed-OUT app, and several steps mount a view into their own
   // host node. Leaving the real shell rendered on top of it made eight of
@@ -3904,10 +4087,27 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     // App's OWN bindings only: exactly two spaces of indent. Anything
     // deeper belongs to a nested function and has its own scope, which
     // is what made a whole-file version of this cry wolf over `options`.
+    //
+    // BOTH SHAPES. The first version matched only `const name =` and so
+    // missed `const [side, setSide] = useState(...)` -- which is how
+    // almost every binding in this file is written. It passed clean on a
+    // bundle that crashed on sign-in with "Cannot access 'side' before
+    // initialization"; the browser test caught that one, and this did
+    // not. A guard that misses the common case is worse than none,
+    // because it is quoted as having checked.
     const declaredAt = new Map();
+    const note = (name, i) => { if (name && !declaredAt.has(name)) declaredAt.set(name, i + 1); };
     for (let i = start; i < end; i++) {
-      const m = /^  (?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/.exec(lines[i]);
-      if (m && !declaredAt.has(m[1])) declaredAt.set(m[1], i + 1);
+      const plain = /^  (?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/.exec(lines[i]);
+      if (plain) { note(plain[1], i); continue; }
+      // const [a, b] = ... and const { a, b } = ...
+      const destr = /^  (?:const|let)\s*[[{]([^\]}]*)[\]}]\s*=/.exec(lines[i]);
+      if (destr) {
+        for (const raw of destr[1].split(',')) {
+          const nm = raw.split(':').pop().trim().replace(/^\.\.\./, '');
+          if (/^[A-Za-z_$][\w$]*$/.test(nm)) note(nm, i);
+        }
+      }
     }
 
     const body = lines.slice(start, end).join('\n');
