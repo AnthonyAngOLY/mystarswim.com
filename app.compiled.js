@@ -10349,6 +10349,67 @@ const CERT_LIFT = 0.9; // how far above the rule the text sits, in % of page hei
 const CERT_DATE_LIFT = 1.5;
 const CERT_SERIAL_LIFT = 0.35;
 const CERT_FONT = "'Century Gothic','URW Gothic','Avant Garde','Trebuchet MS',system-ui,sans-serif";
+
+// ── The printed name fits the rule it sits on ──────────────────────────
+// It was one fixed size for every name, which is two faults at once:
+// "Nur Adriana Batrisyia binti Mohd" ran off both ends of the rule, and
+// "Ali" sat in the middle looking lost.
+//
+// So: the biggest size that fits, never larger than CERT_NAME_MAX and
+// never smaller than CERT_NAME_MIN. The maximum matters as much as the
+// fitting -- a four-letter name stretched to fill the rule would be
+// enormous, which is the opposite mistake and a worse-looking one.
+//
+// Sizes here are a PERCENTAGE OF PAGE HEIGHT, because that is the unit
+// the sheet is built in: `.sheet` is 210mm tall with font-size:210mm,
+// so a field at 3.8% is 7.98mm. The width to fit into is a fraction of
+// page WIDTH (297mm), so the two have to be converted through mm rather
+// than compared directly.
+const CERT_NAME_MAX = 3.8; // what every name used to be, now the ceiling
+const CERT_NAME_MIN = 1.7; // below this it stops being legible across a hall
+// Of page WIDTH. Measured off the artwork: the ruled line under the name
+// runs about 0.33 to 0.67, so 0.34 is the rule itself. A layout may carry
+// its own `name.w` and override this, which is the way out when one of
+// the eleven pages rules a shorter line than the rest.
+const CERT_NAME_W = 0.34;
+
+// Measured with a canvas rather than by rendering and reading back: the
+// print window is written with document.write and cannot be measured
+// before it is written, and the preview would have to lay out twice.
+// One hidden canvas, reused.
+let certMeasureCtx = null;
+function certTextWidthAt100(text, font, weight) {
+  try {
+    if (!certMeasureCtx) {
+      const c = document.createElement('canvas');
+      certMeasureCtx = c.getContext('2d');
+    }
+    if (!certMeasureCtx) return null;
+    certMeasureCtx.font = `${weight || 700} 100px ${font || CERT_FONT}`;
+    const w = certMeasureCtx.measureText(String(text || '')).width;
+    return w > 0 && isFinite(w) ? w : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+// The size, in % of page height, at which `text` fits CERT_NAME_W of the
+// page width. Falls back to the old fixed size where a canvas is not
+// available -- a certificate that prints at the size it always did is a
+// far better failure than one that does not print.
+function certNameSize(text, layout) {
+  const w100 = certTextWidthAt100(text, CERT_FONT, 700);
+  if (!w100) return CERT_NAME_MAX;
+  // mm of text per mm of font size.
+  const perMM = w100 / 100;
+  const widthFrac = Number(((layout || {}).name || {}).w) || CERT_NAME_W;
+  const availableMM = widthFrac * 297;
+  const fitMM = availableMM / perMM;
+  const maxMM = CERT_NAME_MAX / 100 * 210;
+  const minMM = CERT_NAME_MIN / 100 * 210;
+  const chosenMM = Math.max(minMM, Math.min(maxMM, fitMM));
+  return Math.round(chosenMM / 210 * 100 * 1000) / 1000;
+}
 // The examiner line is a SIGNATURE line. It is the one field a person
 // would have written by hand, so it is set larger and in a script face.
 //
@@ -10410,10 +10471,17 @@ function certificateFields(layout, values, plain) {
       anchor: 'baseline'
     });
   };
-  put('name', values.printed_name, 3.8, 700);
-  // Larger than the date beside it, and lifted a little further off the
-  // rule: a script face sits low on its line and would otherwise touch.
-  put('examiner', values.examiner_name, 4.0, 600, null, CERT_SIGN_FONT);
+  // Sized to the name, not to a constant. See certNameSize above.
+  put('name', values.printed_name, certNameSize(values.printed_name, layout), 700);
+  // Still larger than the date beside it, and lifted a little further
+  // off the rule: a script face sits low on its line and would otherwise
+  // touch.
+  //
+  // 3.0, down from 4.0 -- a quarter off, on Anthony's reading of the
+  // printed sheets. Caveat runs large for its nominal size, so the
+  // signature was the loudest thing on a certificate whose subject is
+  // the child's name.
+  put('examiner', values.examiner_name, 3.0, 600, null, CERT_SIGN_FONT);
   put('date', values.issued_on_text, 2.0, 500);
   // Dead centre, below the two labels, inside the pale roundel. Small
   // and grey: it is a reference number on the document, not part of it,
@@ -10530,6 +10598,40 @@ function CertificatePrinter({
       localStorage.setItem('ss.cert.plain', v ? '1' : '0');
     } catch (_e) {/* private window */}
   };
+  // ── THE PREVIEW HAS TO BE THE SAME SIZE AS THE PAPER ──────────────────
+  // Every field on this certificate is a percentage of its container's
+  // font-size, and the printed sheet sets that to 210mm -- the page
+  // height -- so a field at 3.8% is 7.98mm on paper.
+  //
+  // The preview set it from the VIEWPORT instead:
+  //   font-size: min(calc(96vw*210/297), 686px)
+  // which is the height the preview would have if it were 96% of the
+  // window wide. Inside a modal it is not: measured at a 1280px window
+  // the box was 464px tall and its font-size was 686px, so everything
+  // on screen was drawn 1.48x larger than it prints.
+  //
+  // Proportions were right -- every field was out by the same factor --
+  // so judgements like "the signature is too big NEXT TO the name" still
+  // hold. Absolute ones did not, and neither did any attempt to fit text
+  // to the width of a rule, which is what sent this looking.
+  //
+  // Measured rather than computed: the element knows its own height, and
+  // aspect-ratio keeps it honest. A ResizeObserver because a modal is
+  // resized by the window, by the keyboard on a phone, and by its own
+  // content loading.
+  const prevRef = React.useRef(null);
+  useEffect(() => {
+    const el = prevRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = () => {
+      const h = el.clientHeight;
+      if (h > 0) el.style.fontSize = h + 'px';
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const isDirty = useDirtySnapshot({
     name,
     exam,
@@ -10654,6 +10756,7 @@ function CertificatePrinter({
   }, !layout || !layout.img ? /*#__PURE__*/React.createElement("div", {
     className: "cert-nolayout"
   }, /*#__PURE__*/React.createElement("b", null, "No certificate artwork for this level."), " The passport carries pages for Learn to Swim 1–6, stages A and B, and the three named awards. A level outside those has nothing to print on — mark it issued from the list if a certificate was handed over on paper of its own.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    ref: prevRef,
     className: `cert-preview${plain ? ' is-plain' : ''}`
   }, /*#__PURE__*/React.createElement("img", {
     src: layout.img,

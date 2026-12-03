@@ -1510,6 +1510,93 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // function from one set of numbers. Two code paths would mean a name
   // centred on screen and sitting left of the rule on paper, and nobody
   // would find out until a family was holding it.
+  await step('the printed name shrinks to fit, and a short one is not blown up', async () => {
+    const r = await page.evaluate(() => {
+      const L = { img:'/x.png', name:{cx:0.5,y:0.52}, examiner:{cx:0.42,y:0.67},
+                  date:{cx:0.61,y:0.67}, serial:{cx:0.61,y:0.67} };
+      const size = (nm) => {
+        const f = certificateFields(L, { printed_name: nm, examiner_name:'Coach Sally',
+          issued_on_text:'4 Mar 2026', serial:'2603-SSP0001' }, false);
+        return (f.find(x => x.key === 'name') || {}).size;
+      };
+      return { short: size('Ali'), normal: size('Mira Kwan'),
+               long: size('Nur Adriana Batrisyia binti Mohd Faizal'),
+               max: (typeof CERT_NAME_MAX !== 'undefined') ? CERT_NAME_MAX : null,
+               min: (typeof CERT_NAME_MIN !== 'undefined') ? CERT_NAME_MIN : null };
+    });
+    if (!r.max) throw new Error('there is no ceiling on the name size');
+    // THE CEILING MATTERS AS MUCH AS THE FITTING. A four-letter name
+    // stretched across the whole rule is the opposite mistake, and a
+    // worse-looking one.
+    if (r.short !== r.max)
+      throw new Error('a short name is not held at the maximum: ' + r.short + ' vs ' + r.max);
+    if (!(r.long < r.normal && r.normal <= r.max))
+      throw new Error('the name does not shrink as it gets longer: ' + JSON.stringify(r));
+    if (r.long < r.min)
+      throw new Error('a long name shrank below the floor and stops being legible: ' + r.long);
+  });
+
+  await step('the examiner signature is three quarters of what it was', async () => {
+    const r = await page.evaluate(() => {
+      const L = { img:'/x.png', name:{cx:0.5,y:0.52}, examiner:{cx:0.42,y:0.67},
+                  date:{cx:0.61,y:0.67}, serial:{cx:0.61,y:0.67} };
+      const f = certificateFields(L, { printed_name:'Mira Kwan', examiner_name:'Coach Sally',
+        issued_on_text:'4 Mar 2026', serial:'2603-SSP0001' }, false);
+      return (f.find(x => x.key === 'examiner') || {}).size;
+    });
+    // 4.0 was the old size; Anthony asked for a quarter off.
+    if (Math.abs(r - 3.0) > 0.001)
+      throw new Error('the signature is ' + r + ', not 3.0');
+  });
+
+  await step('the preview is the same size as the paper, not half again bigger', async () => {
+    // EVERY FIELD IS A PERCENTAGE OF ITS CONTAINER'S FONT-SIZE, and the
+    // printed sheet sets that to the page height. The preview set it
+    // from the VIEWPORT -- min(calc(96vw*210/297), 686px) -- which is
+    // the height it would have if it were 96% of the window wide. In a
+    // modal it is not: measured at a 1280px window the box was 464px
+    // tall with a font-size of 686px, so everything on screen was drawn
+    // 1.48x larger than it printed. Fitting a name to a rule is
+    // impossible while the ruler is wrong.
+    const r = await page.evaluate(() => {
+      let host = document.getElementById('cp-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'cp-host';
+      document.body.appendChild(host);
+      const L = { img:'/x.png', name:{cx:0.5,y:0.52}, examiner:{cx:0.42,y:0.67},
+                  date:{cx:0.61,y:0.67}, serial:{cx:0.61,y:0.67} };
+      ReactDOM.createRoot(host).render(React.createElement(CertificatePrinter, {
+        draft: { ok:true, printed_name:'Mira Kwan', title:'Tortoise',
+                 program_name:'Swim Passport', layout:L, issued_on:'2026-03-04',
+                 examiner_name:'Coach Sally', earned:true, certificate:null },
+        onClose(){}, onIssued: async()=>{} }));
+      return true;
+    });
+    if (!r) throw new Error('could not mount the printer');
+    try {
+      await page.waitForTimeout(1500);
+      const m = await page.evaluate(() => {
+        const el = document.querySelector('#cp-host .cert-preview');
+        if (!el) return null;
+        return { h: el.clientHeight, f: parseFloat(getComputedStyle(el).fontSize) };
+      });
+      if (!m || !m.h) throw new Error('no preview to measure');
+      const ratio = m.f / m.h;
+      if (Math.abs(ratio - 1) > 0.02)
+        throw new Error('the preview draws at ' + ratio.toFixed(3) + 'x what it prints '
+          + '(box ' + m.h + 'px tall, font-size ' + m.f + 'px), so what the office '
+          + 'approves on screen is not what comes out of the printer');
+    } finally {
+      // ALWAYS. A mounted printer left in the page is a second
+      // "Issue & print" button, and the two cert steps after this one
+      // then fail on a strict-mode violation -- one fault reported as
+      // three, with the two innocents named.
+      await page.evaluate(() => {
+        const h = document.getElementById('cp-host'); if (h) h.remove();
+      });
+    }
+  });
+
   await step('the preview and the printed sheet place the fields identically', async () => {
     const r = await page.evaluate(() => {
       const layout = {
