@@ -17,7 +17,7 @@ printed passport. Where those disagree, the printed passport wins — see
 | File | What it is | Use it for |
 |---|---|---|
 | `logo.png` | The circular SS monogram: two blues split by a wave, two white stars | Anything. This is the mark. |
-| `badges/star-swim-mark.png` | The StarSwim wordmark | Beside the logo where a name is needed |
+| `badges/star-swim-mark.png` | **The same monogram as `logo.png`**, smaller | Where the mark is needed at badge size |
 | `badges/ss-*.png` | Stage roundels — Swim Starters A–B, Learn to Swim 1–6 | Showing progression |
 | `badges/mas-*.png` | MAS BADGES roundels, Starfish to Dolphin | The other syllabus |
 | `badges/ms-*.png` | The three award shields | Milestones, not stages |
@@ -26,6 +26,18 @@ printed passport. Where those disagree, the printed passport wins — see
 The logo is a circle. Do not put it in a square, do not crop it, do not
 re-colour it, and do not set it on a mid-blue background where the top
 half disappears.
+
+**THERE IS NO WORDMARK FILE.** This table said `star-swim-mark.png` was
+one, and it is not — it is the same circular monogram as `logo.png` at a
+smaller size. The error cost real work: a poster was built with both,
+which drew the same mark twice side by side, and nobody could see why it
+looked wrong until the two files were opened next to each other.
+
+The "StarSwim" lettering exists only as part of the passport artwork
+(`STAR_SWIM_PASSPORT_SYLLABUS.pdf` — it is on the certificates and on the
+progression chart). It has never been exported on its own. Until it is,
+a layout that needs the name next to the mark sets **Star Swim** in type,
+or carries the mark alone.
 
 ## The colours
 
