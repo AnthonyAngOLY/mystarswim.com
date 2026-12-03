@@ -7446,11 +7446,18 @@ function CertificatesPanel({ onIssued }){
       <div className="tabs" style={{gap:2,padding:2}}>
         <button className={`tab ${tab==='issue'?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
                 onClick={()=>setTab('issue')}>To issue ({waiting.length})</button>
-        {/* The register replaces what used to be an "Issued" list. One
-            is a tally, the other is the record somebody comes back to
-            with a serial in their hand. */}
+        {/* "Issued", not "Register". This was called Register for a
+            while, to say that it is the record somebody comes back to
+            with a serial in their hand rather than a tally of what went
+            out -- which it still is, and the search box at the top of it
+            says so better than the tab ever did.
+            What the word actually did was read as an instruction: the
+            office saw a button called Register beside one called
+            "To issue" and reasonably took it for the thing that
+            registers a certificate. A label that has to be explained is
+            the wrong label. */}
         <button className={`tab ${tab==='reg'?'active':''}`} style={{padding:'4px 10px',fontSize:11}}
-                onClick={()=>setTab('reg')}>Register</button>
+                onClick={()=>setTab('reg')}>Issued</button>
       </div>
       {tab==='issue' && <button className="btn btn-ghost small" onClick={load}>Refresh</button>}
     </div>
@@ -7738,8 +7745,9 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, packages, 
         places to look and one of them out of date. */}
     <div className="card" style={{marginBottom:12}}>
       <div className="small subtle">🏅 Certificates — issuing, printing and the
-        register are under <b>Accounts → Certificates</b>, so the counter can
-        reach them. This page is where a level is told to carry one.</div>
+        record of what has gone out are under <b>Accounts → Certificates</b>, so
+        the counter can reach them. This page is where a level is told to carry
+        one.</div>
     </div>
 
     <div className="card" style={{marginBottom:12}}>

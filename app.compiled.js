@@ -11212,7 +11212,7 @@ function CertificatesPanel({
       fontSize: 11
     },
     onClick: () => setTab('reg')
-  }, "Register")), tab === 'issue' && /*#__PURE__*/React.createElement("button", {
+  }, "Issued")), tab === 'issue' && /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     onClick: load
   }, "Refresh")), err && /*#__PURE__*/React.createElement("div", {
@@ -11590,7 +11590,7 @@ function GradingAdminView({
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "small subtle"
-  }, "🏅 Certificates — issuing, printing and the register are under ", /*#__PURE__*/React.createElement("b", null, "Accounts → Certificates"), ", so the counter can reach them. This page is where a level is told to carry one.")), /*#__PURE__*/React.createElement("div", {
+  }, "🏅 Certificates — issuing, printing and the record of what has gone out are under ", /*#__PURE__*/React.createElement("b", null, "Accounts → Certificates"), ", so the counter can reach them. This page is where a level is told to carry one.")), /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       marginBottom: 12

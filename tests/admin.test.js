@@ -1822,7 +1822,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // ── The register ──────────────────────────────────────────────────────
   await step('the register lists what has gone out, with its serial', async () => {
     await page.waitForTimeout(400);
-    await page.locator('#ct-host button').filter({ hasText: /^Register$/ }).click();
+    await page.locator('#ct-host button').filter({ hasText: /^Issued$/ }).click();
     await page.waitForTimeout(700);
     const t = await page.locator('#ct-host').innerText();
     if (!/2603-SSP0001/.test(t))
