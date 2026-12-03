@@ -92,9 +92,22 @@ cnt as (
       ('syl_starters', case when to_regclass('public.grading_programs') is null then 'select 0 as c'
          else 'select count(*) as c from grading_programs where name = ''Swim Starters''' end),
       -- The passport's own wording, as the 30 November book prints it.
+      --
+      -- THIS MARKER WAS WRONG AND READ "IN" ON A DATABASE THAT HAD NEVER
+      -- RUN THE FILE. It looked for 'Back float assisted, head on
+      -- shoulder', which is stage A line 4 -- a line the original seed
+      -- and the aligned version spell IDENTICALLY. A phrase that does
+      -- not change cannot tell the two apart, so entry 87 reported IN
+      -- off the seed alone, and the thirteen corrections the file makes
+      -- were never checked by anything.
+      --
+      -- It now looks for a phrase ONLY the aligned version produces:
+      -- stage 3 line 2, raised from 10 metres to 15 meters. Both the
+      -- distance and the spelling change on that line, so the seed
+      -- cannot satisfy it by accident.
       ('syl_wording', case when to_regclass('public.grading_tasks') is null then 'select 0 as c'
          else 'select count(*) as c from grading_tasks
-                where name = ''Back float assisted, head on shoulder''' end),
+                where name = ''Swim on front 15 meters''' end),
       -- The wording the passport NO LONGER uses. This one is right when
       -- it is ZERO, which is why it is counted rather than looked for.
       ('syl_parent_left', case when to_regclass('public.grading_tasks') is null then 'select 0 as c'

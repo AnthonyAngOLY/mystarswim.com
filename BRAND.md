@@ -27,7 +27,7 @@ The logo is a circle. Do not put it in a square, do not crop it, do not
 re-colour it, and do not set it on a mid-blue background where the top
 half disappears.
 
-**THERE IS NO WORDMARK FILE.** This table said `star-swim-mark.png` was
+**THERE IS NO WORDMARK ARTWORK.** This table said `star-swim-mark.png` was
 one, and it is not — it is the same circular monogram as `logo.png` at a
 smaller size. The error cost real work: a poster was built with both,
 which drew the same mark twice side by side, and nobody could see why it
@@ -38,6 +38,12 @@ The "StarSwim" lettering exists only as part of the passport artwork
 progression chart). It has never been exported on its own. Until it is,
 a layout that needs the name next to the mark sets **Star Swim** in type,
 or carries the mark alone.
+
+`print/star-swim-wordmark.png` is not it either. That file is the words
+"Star Swim" set in a plain bold sans and coloured blue — type somebody
+generated, not the passport's lettering. Using it is the same as setting
+the name yourself, with the drawback that it cannot be resized, recoloured
+or re-kerned.
 
 ## The colours
 

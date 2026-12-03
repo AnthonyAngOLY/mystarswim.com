@@ -2964,6 +2964,44 @@ function q(sql) {
     if (back.status !== 0) throw new Error('could not reinstate it');
   });
 
+  // A MARKER THAT CANNOT TELL THE TWO STATES APART IS NOT A CHECK.
+  // Entry 87 looked for 'Back float assisted, head on shoulder' -- stage
+  // A line 4, which the original seed and the aligned version spell the
+  // same. So it read IN off the seed alone, and the thirteen corrections
+  // supabase_swim_passport_wording.sql makes to match the printed book
+  // were never checked by anything. It cost nothing in the database,
+  // because the file had in fact been run; it cost an afternoon of
+  // arguing about whether the syllabus was aligned, on the strength of a
+  // green row that could not have gone red.
+  //
+  // So: undo the one line the file is now marked on, and the check must
+  // say NOT IN. Reverting a single task name is enough -- if that does
+  // not flip it, the marker is reading something the file did not do.
+  step('the passport wording marker can actually go red', () => {
+    // The one task id the marker now reads, found once so that both the
+    // break and the repair address exactly the same row.
+    const id = q(`select t.id from grading_tasks t
+                    join grading_milestones m on m.id = t.milestone_id
+                    join grading_programs  p on p.id = m.program_id
+                   where p.name = 'Swim Passport' and m.label = '3'
+                     and t.sort_order = 2`);
+    if (!id) throw new Error('stage 3 line 2 is not there to test with');
+
+    q(`update grading_tasks set name = 'Swim on front 10 metres' where id = '${id}'`);
+    const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${path.join(WORK, 'supabase_migration_check.sql')}`);
+    // Repair FIRST, assert second: a failure here must not leave the
+    // ladder carrying pre-alignment wording for every step after it.
+    q(`update grading_tasks set name = 'Swim on front 15 meters' where id = '${id}'`);
+    if (q(`select name from grading_tasks where id = '${id}'`) !== 'Swim on front 15 meters')
+      throw new Error('could not put the book\'s wording back');
+
+    const row = (r.stdout || '').split('\n').find(l => /supabase_swim_passport_wording/.test(l)) || '';
+    if (!row) throw new Error('the check never mentioned the wording file');
+    if (!/NOT IN/.test(row))
+      throw new Error('one line reverted to the pre-alignment seed and the check still '
+        + 'reads IN -- the marker is not testing what the file changes: ' + row);
+  });
+
   // THIS TEST USED TO ASSERT THE OPPOSITE: that an archived family and a
   // stranger read identically, so that trying numbers one at a time told
   // you nothing. supabase_parent_archived_message.sql reverses that, and
