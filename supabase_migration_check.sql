@@ -102,9 +102,13 @@ cnt as (
       -- were never checked by anything.
       --
       -- It now looks for a phrase ONLY the aligned version produces:
-      -- stage 3 line 2, raised from 10 metres to 15 meters. Both the
-      -- distance and the spelling change on that line, so the seed
+      -- the second task on level 3, raised from 10 metres to 15 meters.
+      -- Both the distance and the spelling change on it, so the seed
       -- cannot satisfy it by accident.
+      --
+      -- (Levels carry the numbers -- A, B, 1 to 6. The tasks under them
+      -- are an unnumbered list, so a task is named by its words and by
+      -- the level it sits on, never by a number of its own.)
       ('syl_wording', case when to_regclass('public.grading_tasks') is null then 'select 0 as c'
          else 'select count(*) as c from grading_tasks
                 where name = ''Swim on front 15 meters''' end),

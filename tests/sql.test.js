@@ -2978,14 +2978,19 @@ function q(sql) {
   // say NOT IN. Reverting a single task name is enough -- if that does
   // not flip it, the marker is reading something the file did not do.
   step('the passport wording marker can actually go red', () => {
-    // The one task id the marker now reads, found once so that both the
-    // break and the repair address exactly the same row.
+    // LEVELS ARE NUMBERED; TASKS ARE NOT. The number belongs to the
+    // level -- A, B, 1 to 6 -- and the tasks are an unnumbered list
+    // nested under it. sort_order is the order they are printed in, not
+    // a number anybody reads. So this is "the second task on level 3",
+    // never "task 2".
+    //
+    // Found once, so that the break and the repair address one row.
     const id = q(`select t.id from grading_tasks t
                     join grading_milestones m on m.id = t.milestone_id
                     join grading_programs  p on p.id = m.program_id
                    where p.name = 'Swim Passport' and m.label = '3'
                      and t.sort_order = 2`);
-    if (!id) throw new Error('stage 3 line 2 is not there to test with');
+    if (!id) throw new Error('level 3 has no second task to test with');
 
     q(`update grading_tasks set name = 'Swim on front 10 metres' where id = '${id}'`);
     const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${path.join(WORK, 'supabase_migration_check.sql')}`);
@@ -2998,7 +3003,7 @@ function q(sql) {
     const row = (r.stdout || '').split('\n').find(l => /supabase_swim_passport_wording/.test(l)) || '';
     if (!row) throw new Error('the check never mentioned the wording file');
     if (!/NOT IN/.test(row))
-      throw new Error('one line reverted to the pre-alignment seed and the check still '
+      throw new Error('one task reverted to the pre-alignment seed and the check still '
         + 'reads IN -- the marker is not testing what the file changes: ' + row);
   });
 
