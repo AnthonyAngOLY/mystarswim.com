@@ -220,6 +220,20 @@ cannot be undone. Save As → Adobe PDF, Compatibility **Acrobat 5 (PDF
 1.4)** or higher. `PDF/X-1a:2001` and `Acrobat 4 (PDF 1.3)` force
 flattening and grey the option out.
 
+### Water Explorer. Settled.
+
+Stage B is **Water Explorer**. The certificates say it, the database
+says it, the stickers say it, `tests/sql.test.js` fails if a level is
+ever named "Water Exploration", and `supabase_swim_passport_split.sql`
+renames it away if one turns up.
+
+The progression chart prints "Water Exploration" in one place. That is
+the exception, not the rule, and Anthony has ruled on it: Explorer is
+correct and the chart's wording is a known blemish on one page of
+artwork. It is **not an open question, not a discrepancy, and not a
+finding.** Do not raise it, do not list it as outstanding, and do not
+offer to reconcile it. It has been raised once too often already.
+
 ### NO MORE KURENANG
 
 The passport, the stickers and the certificates were originally another
