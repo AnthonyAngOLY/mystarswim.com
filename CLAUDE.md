@@ -192,6 +192,70 @@ mistake. He has said this each time he re-uploads.
 it is print-ready. A certificate or a badge invented in HTML because it
 was quicker to draw than to look up is wasted work and wrong.
 
+### Every syllabus question goes to the PDF. Always.
+
+Any task that touches the syllabus — wording, levels, tasks, distances,
+certificates, charts, flyers, poolside tools, a sentence in an app —
+resolves against **`STAR_SWIM_PASSPORT_SYLLABUS.pdf`** and nothing else.
+Open it. Render the page. Read it.
+
+**If it is not in the container, ask for it.** A fresh session does not
+carry uploads. The right move is to say so and ask Anthony to re-send
+it. The wrong move, and the one that has already cost an afternoon, is
+to find something in the repository that looks authoritative and use
+that instead.
+
+**A `supabase_*.sql` file is history, not state.** It records one change
+made on one day. The seed, `supabase_swim_passport_syllabus.sql`, is the
+*oldest* statement about every level and it still carries pre-alignment
+distances — 10 metres where the book says 15. It is not wrong; it is
+simply over. `supabase_swim_passport_wording.sql` is what corrected it.
+Grepping the repo for a level name and taking the first list that comes
+back is how a set of A2 poolside cards got printed with four wrong
+distances on level 3.
+
+Where the live database is the question, `tests/sql.test.js` already
+asserts fourteen specific tasks against the book on every run. That is
+the check. Do not invent a query to re-prove it and hand it to Anthony
+to run.
+
+### Levels are numbered. Tasks are not — except on teaching tools.
+
+The number belongs to the level: A, B, 1 to 6. The tasks beneath it are
+an unnumbered list, and nothing in the coach app or the parent app shows
+a task number — `sort_order` is print order, not something anybody
+reads. So in the repo, in a commit message, in a hand-off: **"the second
+task on level 3"**, never "task 2".
+
+**On a teaching tool, numbering is fine and Anthony has said so.** A
+poolside card, a flip chart, a worksheet — "Task 1", "Task 2", "3 of 8"
+— because a coach calling across a pool needs something to call. Use it
+where it helps. Just never let it leak back into the database, the apps,
+or the way a level's contents are described.
+
+### Settled is settled. Do not manufacture outstanding items.
+
+A decision Anthony has made is closed. It does not come back as a
+"finding", an "open item", a "flag" or a line in a summary table,
+however carefully worded. Re-reporting a closed matter is not
+diligence — it reads as the work being unfinished when it is not, and
+it buries the two or three things that genuinely are open.
+
+Before writing that something is outstanding, three questions:
+
+1. **Has it been decided?** If Anthony has ruled, it is finished. See
+   Water Explorer above — raised three times after it was settled.
+2. **Did I check, or did I infer?** A difference between two files is
+   not a defect until the authoritative one has been read. Two of the
+   "discrepancies" reported in one afternoon were between a stale seed
+   and the printed book, and the book had won months earlier.
+3. **Is the control already there?** A test, a constraint or a migration
+   that enforces it means there is nothing to report. Look first.
+
+What *does* belong in a hand-off: something broken right now, something
+Anthony must run or decide, and a question that blocks the next step.
+Nothing else.
+
 ### If the art looks wrong, measure the file before blaming the art
 
 The 28 November upload drew the background's stripes and dots *over*
