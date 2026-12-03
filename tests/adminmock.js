@@ -238,7 +238,14 @@ http.createServer((req, res) => {
         // defaultSideFor() keeps sysadmin on the schedule side -- which
         // is the one combination that can open Settings > Modules.
         owner:     { id: 'u-owner', username: 'owner',
-                     displayName: 'Suite Owner', role: 'sysadmin' }
+                     displayName: 'Suite Owner', role: 'sysadmin' },
+        // A seat that may use the scheduler but may NOT issue a
+        // certificate. canIssueCertificates() allows sysadmin, centre
+        // owner, administrator and scheduler -- customer_service is the
+        // one left out, and without it the privilege gate on the
+        // Certificates module could be deleted with every test green.
+        counter:   { id: 'u-counter', username: 'counter',
+                     displayName: 'Suite Counter', role: 'customer_service' }
       };
       const who = WHO[b.username];
       if (!who || b.password !== 'suite-password')

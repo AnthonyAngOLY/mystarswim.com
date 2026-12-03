@@ -642,15 +642,29 @@ function App({ currentUser, onLogout }){
   // THE ORDER OF THE BAR lives here, once, so the desktop row, the phone
   // tab bar and the More sheet cannot disagree about what exists or what
   // comes first. mandatory ones are drawn whatever the setting says.
+  // Swimmers and Certificates STAND ON THEIR OWN. Both were items in
+  // the Accounts side nav, which is a reasonable place for neither:
+  // Swimmers is where a coach or the counter spends half their day, and
+  // Certificates is a thing somebody walks up and asks for. Burying a
+  // counter task one level inside a screen called Accounts costs a click
+  // every time and is the reason nobody found them.
+  //
+  // They are modules like the rest, so a centre that does not hand out
+  // certificates can switch that one off.
   const SCHED_MODULES = [
-    { key:'schedule',  label:'Schedule',  icon:'📅', mandatory:true },
-    { key:'programme', label:'Programme', icon:'📋' },
-    { key:'accounts',  label:'Accounts',  icon:'👤' },
-    { key:'shop',      label:'Shop',      icon:'🛒' },
-    { key:'messages',  label:'Messages',  icon:'✉️' },
-    { key:'enroll',    label:'Explore',   icon:'🔍' }
+    { key:'schedule',     label:'Schedule',     icon:'📅', mandatory:true },
+    { key:'programme',    label:'Programme',    icon:'📋' },
+    { key:'accounts',     label:'Accounts',     icon:'👤' },
+    { key:'swimmers',     label:'Swimmers',     icon:'🏊' },
+    { key:'certificates', label:'Certificates', icon:'🏅', needs:'certs' },
+    { key:'shop',         label:'Shop',         icon:'🛒' },
+    { key:'messages',     label:'Messages',     icon:'✉️' },
+    { key:'enroll',       label:'Explore',      icon:'🔍' }
   ];
-  const visibleModules = SCHED_MODULES.filter(m => m.mandatory || moduleOn(m.key));
+  const moduleAllowed = (m) => m.needs !== 'certs' || canCerts;
+  const visibleModules = SCHED_MODULES
+    .filter(m => m.mandatory || moduleOn(m.key))
+    .filter(moduleAllowed);
 
   // Somebody standing on a module that has just been switched off -- by
   // them, or by a colleague while they were on it -- is put back on
@@ -4933,13 +4947,17 @@ function App({ currentUser, onLogout }){
                              if(m.key==='programme') setProgrammeSection('week');
                              if(m.key==='accounts')  setAccountSection('accounts'); }}
               title={m.label}
-              style={m.key==='messages'?{position:'relative'}:undefined}>
+              style={(m.key==='messages'||m.key==='certificates')?{position:'relative'}:undefined}>
               {m.icon} <span className="nav-label">{m.label}</span>
-              {m.key==='messages' && newMsgCount>0 &&
-                <span style={{position:'absolute',top:2,right:2,background:'#EF4444',color:'#fff',
+              {(() => {
+                const n = m.key==='messages' ? newMsgCount
+                        : m.key==='certificates' ? certsToIssue : 0;
+                if(!n) return null;
+                return <span style={{position:'absolute',top:2,right:2,background:'#EF4444',color:'#fff',
                   fontSize:10,fontWeight:800,borderRadius:999,minWidth:16,height:16,
                   lineHeight:'16px',padding:'0 4px',textAlign:'center'}}>
-                  {newMsgCount>99?'99+':newMsgCount}</span>}
+                  {n>99?'99+':n}</span>;
+              })()}
             </button>)}
           {canSettings && <button className={`nav-btn ${view==='settings'?'active':''}`} onClick={()=>{ setView('settings'); setAdminSection('pools'); }} title="Settings">⚙️ <span className="nav-label">Settings</span></button>}
           </>}
@@ -5376,16 +5394,19 @@ function App({ currentUser, onLogout }){
                  // that look finished, so it is only there when there is
                  // something to do.
                  ['activity','Active & dormant', dormantCount || null],
-                 ['familyGroups','Groups'],['swimmers','Swimmers'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],
+                 // Swimmers and Certificates left this list for the top
+                 // bar -- see SCHED_MODULES. Listing them here as well
+                 // would be two places to look and one of them wrong the
+                 // first time somebody changes something.
+                 ['familyGroups','Groups'],['invoices','Invoices'],['receipts','Receipts'],['pendingCredits','Pending Credits'],['replacements','Replacements'],['aging','Aging'],['codes','Discounts'],['signin','Sign-in codes'],
                  // Its own item, with the number on it. It used to live
                  // inside Settings → Syllabus, which only the owner can
                  // open -- so the one person who could print a
                  // certificate was the one person least likely to be at
                  // the counter when a family asked for it.
-                 ...(canCerts?[['certificates','Certificates', certsToIssue || null]]:[]),
                  ...(canSystem?[['reports','Reports']]:[])]} />
         <div className="side-content">
-          {['accounts','familyGroups','swimmers','invoices','receipts'].includes(accountSection) && <div style={{marginBottom:12,maxWidth:440}}>
+          {['accounts','familyGroups','invoices','receipts'].includes(accountSection) && <div style={{marginBottom:12,maxWidth:440}}>
             <input className="input" value={accountSearchQ} onChange={e=>setAccountSearchQ(e.target.value)}
               placeholder={accountSection==='swimmers' ? 'Search swimmer, parent, phone…'
                          : accountSection==='invoices' ? 'Search invoice # or account…'
@@ -5440,7 +5461,14 @@ function App({ currentUser, onLogout }){
         onJumpToSession={jumpToSession}
         setView={setView}
       />}
-      {!loading && view==='accounts' && accountSection==='swimmers' && <StudentsView
+      {/* SWIMMERS, on its own. It carries its own search box now: the
+          one it used to borrow lives inside the Accounts shell. */}
+      {!loading && view==='swimmers' && <div style={{marginBottom:12,maxWidth:440}}>
+        <input className="input" value={accountSearchQ}
+          onChange={e=>setAccountSearchQ(e.target.value)}
+          placeholder="Search swimmer, parent, phone…" />
+      </div>}
+      {!loading && view==='swimmers' && <StudentsView
         externalSearchQ={accountSearchQ}
         students={currentBranchId && currentBranchId !== 'all'
           ? students.filter(s => !s.branchId || s.branchId === currentBranchId)
@@ -5458,7 +5486,10 @@ function App({ currentUser, onLogout }){
         cancelSubscription={cancelSubscription} adjustBalanceTo={adjustBalanceTo}
         addStudent={addStudent} updateStudent={updateStudent} deleteStudent={deleteStudent} deleteAccount={deleteAccount}
       />}
-      {!loading && view==='accounts' && accountSection==='certificates' && canCerts &&
+      {/* CERTIFICATES, on its own. canCerts is still the gate: a module
+          switched on is not a privilege granted, and a seat that may not
+          issue one must not be handed the screen. */}
+      {!loading && view==='certificates' && canCerts &&
         <CertificatesPanel onIssued={loadGrading} />}
       {!loading && view==='accounts' && accountSection==='invoices' && <InvoicesView
         externalSearchQ={accountSearchQ}

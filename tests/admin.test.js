@@ -304,17 +304,23 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!tabs.length) throw new Error('no phone bar at 412px');
     if (tabs.some(t => /Programme/.test(t)))
       throw new Error('the phone bar still carries a module that is off: ' + JSON.stringify(tabs));
-    // Four slots: Schedule, Accounts, Shop, then whatever moved up.
-    if (!tabs.some(t => /Messages/.test(t)))
+    // FOUR MODULE SLOTS PLUS "More", filled from what is actually on --
+    // asserted as the invariant rather than by naming the module that
+    // happens to be fourth. The first version named Messages, and broke
+    // the day Swimmers and Certificates became modules: the bar was
+    // behaving correctly and the test said otherwise.
+    const mods = tabs.filter(t => !/More/.test(t));
+    if (mods.length !== 4)
       throw new Error('the bar left a gap instead of promoting the next module: '
         + JSON.stringify(tabs));
-    // And the one that moved up must not ALSO still be in More.
+    // And nothing in the bar may ALSO be in More.
     await page.locator('.mobile-tabbar .mtab').filter({ hasText: 'More' }).click();
     await page.waitForTimeout(400);
     const more = await page.evaluate(() =>
       [...document.querySelectorAll('.more-sheet .more-item')].map(e => e.textContent.trim()));
-    if (more.some(t => /Messages/.test(t)))
-      throw new Error('Messages is in the bar AND in More: ' + JSON.stringify(more));
+    const dup = mods.filter(t => more.some(m => m.includes(t.replace(/^[^A-Za-z]+/, ''))));
+    if (dup.length)
+      throw new Error('in the bar AND in More: ' + JSON.stringify(dup));
     if (more.some(t => /Programme/.test(t)))
       throw new Error('a module switched off is still in More: ' + JSON.stringify(more));
     } finally {
@@ -326,6 +332,107 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       });
       await page.setViewportSize({ width: 1280, height: 1000 });
       await setModules([]);
+    }
+  });
+
+  await step('Swimmers and Certificates are modules of their own now', async () => {
+    await setModules([]);
+    await signInAs('owner');
+    await navHas(['Swimmers', 'Certificates']);
+
+    // And they have LEFT the Accounts side nav. Listing them in both
+    // places is two places to look and one of them wrong the first time
+    // somebody changes something.
+    await page.locator('.main-nav .nav-btn').filter({ hasText: 'Accounts' }).first().click();
+    await page.waitForTimeout(700);
+    const side = await page.evaluate(() =>
+      [...document.querySelectorAll('.side-nav .side-nav-btn')].map(e => e.textContent.trim()));
+    if (!side.length) throw new Error('no Accounts side nav to read');
+    for (const gone of ['Swimmers', 'Certificates']) {
+      if (side.some(t => t.startsWith(gone)))
+        throw new Error(gone + ' is still in the Accounts side nav as well: '
+          + JSON.stringify(side));
+    }
+  });
+
+  await step('and either can be switched off like any other module', async () => {
+    await setModules(['certificates']);
+    await signInAs('owner');
+    await navSettles(['Certificates']);
+    const names = await navNames();
+    if (names.includes('Certificates'))
+      throw new Error('Certificates survived being switched off: ' + JSON.stringify(names));
+    if (!names.includes('Swimmers'))
+      throw new Error('switching one off took the other with it: ' + JSON.stringify(names));
+    await setModules([]);
+  });
+
+  await step('a seat that may not issue one is not handed the Certificates tab', async () => {
+    // SWITCHED ON IS NOT ALLOWED. The office chooses which modules
+    // exist; canIssueCertificates() decides who may reach this one, and
+    // the two are different questions. Without this the privilege check
+    // could be deleted and every other test stayed green, because every
+    // other seat in this file happens to be allowed.
+    await setModules([]);
+    await signInAs('counter');
+    await navHas(['Schedule']);
+    await navSettles(['Certificates']);
+    const names = await navNames();
+    if (names.includes('Certificates'))
+      throw new Error('a customer-service seat was offered Certificates: '
+        + JSON.stringify(names));
+    // And the rest of the bar is untouched for them.
+    if (!names.includes('Swimmers'))
+      throw new Error('the privilege gate took Swimmers with it: ' + JSON.stringify(names));
+  });
+
+  await step('a count beside a side-nav item is a pill, not welded to the word', async () => {
+    // It read "Certificates5" and "Active & dormant9". SectionNav emits
+    // <span>label</span><span class="count">n</span> and nothing laid
+    // them out, so the number ran straight into the word.
+    //
+    // Mounted directly rather than driven through a screen: the bug is
+    // in SectionNav and its stylesheet, and whether today's fixture
+    // happens to produce a non-zero count is beside the point.
+    const r = await page.evaluate(() => {
+      let host = document.getElementById('sn-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'sn-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(SectionNav, {
+        ariaLabel: 'Test', value: 'a', onChange(){},
+        items: [['a','Accounts'], ['b','Active & dormant', 9], ['c','Certificates', 5]]
+      }));
+      return true;
+    });
+    if (!r) throw new Error('could not mount the nav');
+    try {
+      await page.waitForTimeout(600);
+      const m = await page.evaluate(() => {
+        const btn = [...document.querySelectorAll('#sn-host .side-nav-btn')]
+                      .find(b => b.querySelector('.count'));
+        if (!btn) return { none: true, text: document.getElementById('sn-host').textContent };
+        const label = btn.querySelector('span:not(.count)');
+        const count = btn.querySelector('.count');
+        const lb = label.getBoundingClientRect(), cb = count.getBoundingClientRect();
+        const cs = getComputedStyle(count);
+        return { gap: Math.round(cb.left - lb.right),
+                 radius: parseFloat(cs.borderTopLeftRadius),
+                 padded: parseFloat(cs.paddingLeft),
+                 text: btn.textContent };
+      });
+      if (m.none)
+        throw new Error('the nav drew no count at all: ' + m.text);
+      // Welded means the number begins where the word ends.
+      if (!(m.gap > 6))
+        throw new Error('the count sits ' + m.gap + 'px from the label, so it reads as '
+          + 'part of it — "' + m.text + '"');
+      if (!(m.radius > 6) || !(m.padded > 2))
+        throw new Error('the count is not drawn as a pill: ' + JSON.stringify(m));
+    } finally {
+      await page.evaluate(() => {
+        const h = document.getElementById('sn-host'); if (h) h.remove();
+      });
     }
   });
 
