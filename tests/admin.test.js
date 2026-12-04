@@ -3148,6 +3148,233 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
 
+  // ── Days, weeks and the month: what payroll is actually signed off on ──
+  //
+  // The report counted SESSIONS, which is not what anybody is paid on. An
+  // instructor works several shifts in a day; salary is paid per DAY, and
+  // the Employment Act's limits are stated per day and per week.
+  //
+  // The rule that makes a day countable is not "did they turn up" but
+  // "what did the office decide". Minutes late are a matter for the
+  // review; a settled no-deduction session is worth its full rostered
+  // hours, a half deduction half, a full deduction nothing. These read
+  // that back out of the workbook the component actually wrote.
+  const PAY = await (async () => {
+    return page.evaluate(async () => {
+      const A = 'd1aaaaaa-0000-0000-0000-000000000001';
+      const B = 'd2aaaaaa-0000-0000-0000-000000000002';
+      const sh = (crew, date, start, end, extra) => Object.assign(
+        { id: crew + date + start, crew_id: crew, category_id: 'cat1', shift_date: date,
+          start_time: start, end_time: end, status: 'on_time', late_min: 0, early_min: 0,
+          is_unpaid_leave: false, is_void: false, location_id: 'loc1',
+          pay_treatment: null }, extra || {});
+      const al = (shift_id, status, pay) => ({
+        id: 'al' + shift_id, shift_id, crew_id: A, type: 'late', status,
+        pay_treatment: pay, worker_reason: 'Traffic', worker_reason_code: 'transport',
+        remark: null, resolved_at: status === 'resolved' ? '2026-11-09T00:00:00Z' : null
+      });
+
+      const props = {
+        employees: [{ id: A, full_name: 'Ani Binti Osman', emp_no: 'C010' },
+                    { id: B, full_name: 'Baha Lim',        emp_no: 'C011' }],
+        categories: [{ id: 'cat1', name: 'Regular' }],
+        locations: [{ id: 'loc1', name: 'Main Pool' }],
+        leaveTypes: [], leaveRequests: [],
+        shifts: [
+          // Mon: two clean sessions, 3.5h each. The baseline full day.
+          sh(A, '2026-11-02', '09:00', '12:30'),
+          sh(A, '2026-11-02', '14:00', '17:30'),
+          // Tue: ten minutes late, SETTLED with no deduction. Still a full
+          // day and still 7 hours -- this is the whole point of the rule.
+          sh(A, '2026-11-03', '09:00', '12:30', { status: 'late', late_min: 10 }),
+          sh(A, '2026-11-03', '14:00', '17:30'),
+          // Wed: one session lost outright. Half the day's hours, half a day.
+          sh(A, '2026-11-04', '09:00', '12:30', { status: 'absent' }),
+          sh(A, '2026-11-04', '14:00', '17:30'),
+          // Thu: flagged and NOBODY HAS LOOKED. Not a full day yet.
+          sh(A, '2026-11-05', '09:00', '13:00', { status: 'early_leave', early_min: 20 }),
+          // Fri: nine hours rostered in one go, which the Act does not allow.
+          sh(A, '2026-11-06', '09:00', '18:00'),
+          // Baha is rostered nine hours every day: 45 in the week.
+          sh(B, '2026-11-02', '09:00', '18:00'),
+          sh(B, '2026-11-03', '09:00', '18:00'),
+          sh(B, '2026-11-04', '09:00', '18:00'),
+          sh(B, '2026-11-05', '09:00', '18:00'),
+          sh(B, '2026-11-06', '09:00', '18:00')
+        ],
+        alerts: [
+          al(A + '2026-11-0309:00', 'resolved', 'none'),   // forgiven
+          al(A + '2026-11-0409:00', 'resolved', 'full'),   // lost
+          al(A + '2026-11-0509:00', 'open',      null)     // undecided
+        ],
+        mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
+        rangeLabel: 'November 2026', from: '2026-11-01', to: '2026-11-30'
+      };
+
+      const host = document.createElement('div');
+      host.id = '__pay-host';
+      document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(AttendanceReportView, props));
+      await new Promise(r => setTimeout(r, 300));
+
+      // The guide is a <details>, and innerText leaves a collapsed one out
+      // -- which is exactly right, and means the test has to open it the
+      // way a person would rather than read through the fold.
+      const det = host.querySelector('details');
+      if (det) det.open = true;
+      const screen = host.innerText;
+      let wb = null;
+      const real = XLSX.writeFile;
+      XLSX.writeFile = (w) => { wb = w; };
+      const btn = [...host.querySelectorAll('button')].find(b => /Excel/.test(b.textContent));
+      if (!btn) { XLSX.writeFile = real; return { error: 'no Excel button' }; }
+      btn.click();
+      XLSX.writeFile = real;
+      if (!wb) return { error: 'nothing written' };
+
+      const obj = {};
+      wb.SheetNames.forEach(n => { obj[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '' }); });
+      const aoa = {};
+      wb.SheetNames.forEach(n => {
+        aoa[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', blankrows: true });
+      });
+      root.unmount(); host.remove();
+      return { names: wb.SheetNames, sheets: obj, aoa, screen };
+    });
+  })();
+
+  const payDay = (date) => (PAY.sheets['By day'] || [])
+    .filter(r => r.Worker === 'Ani Binti Osman' && r.Date === date)[0];
+
+  await step('the workbook carries the day, the week and the period', async () => {
+    if (PAY.error) throw new Error(PAY.error);
+    for (const n of ['By day', 'By week', 'Month total', 'How to read']) {
+      if (!PAY.names.includes(n))
+        throw new Error('no "' + n + '" sheet: ' + PAY.names.join(', '));
+    }
+  });
+
+  await step('a clean day of two sessions is 7 of 7 hours and a whole day', async () => {
+    const d = payDay('2026-11-02');
+    if (!d) throw new Error('no row for the clean day');
+    if (d['Rostered hours'] !== 7 || d['Credited hours'] !== 7)
+      throw new Error('7 rostered hours did not credit 7: ' + JSON.stringify(d));
+    if (d['Day credit'] !== 1) throw new Error('not counted as a whole day: ' + d['Day credit']);
+  });
+
+  // THE RULE ANTHONY ASKED FOR, STATED AS A TEST. Ten minutes late and
+  // settled without a deduction is worth exactly what it was rostered
+  // for. Paying somebody 6.83 hours because they were ten minutes late
+  // is the behaviour this forbids.
+  await step('late but settled without deduction is still the full rostered day', async () => {
+    const d = payDay('2026-11-03');
+    if (!d) throw new Error('no row for the settled-late day');
+    if (d['Credited hours'] !== 7)
+      throw new Error('a settled no-deduction day credited ' + d['Credited hours']
+        + ' hours instead of its rostered 7 -- the stopwatch is being paid on');
+    if (d['Day credit'] !== 1)
+      throw new Error('a settled no-deduction day is not a whole day: ' + d['Day credit']);
+    if (d.Standing !== 'Full day') throw new Error('standing reads ' + d.Standing);
+  });
+
+  await step('a session deducted in full takes its hours and half the day', async () => {
+    const d = payDay('2026-11-04');
+    if (!d) throw new Error('no row for the deducted day');
+    if (d['Credited hours'] !== 3.5)
+      throw new Error('3.5 of 7 hours should survive a full deduction on one of two '
+        + 'equal sessions, got ' + d['Credited hours']);
+    if (d['Day credit'] !== 0.5)
+      throw new Error('the day is not half a day: ' + d['Day credit']);
+    if (d.Standing !== 'Part day') throw new Error('standing reads ' + d.Standing);
+  });
+
+  // A SESSION NOBODY HAS REVIEWED IS NOT "FINE". Counting it quietly is
+  // how a month gets signed off with decisions still outstanding.
+  await step('a flagged session nobody has reviewed holds its day open', async () => {
+    const d = payDay('2026-11-05');
+    if (!d) throw new Error('no row for the unreviewed day');
+    if (d.Standing !== 'Awaiting review')
+      throw new Error('an unreviewed flag was treated as settled: ' + d.Standing);
+    if (d['Pending hours'] !== 4)
+      throw new Error('its hours are not listed as pending: ' + JSON.stringify(d));
+  });
+
+  await step('a nine-hour day is flagged against the eight-hour limit', async () => {
+    const d = payDay('2026-11-06');
+    if (!d) throw new Error('no row for the long day');
+    if (d['Over 8h'] !== 'YES')
+      throw new Error('nine rostered hours in a day was not flagged: ' + JSON.stringify(d));
+  });
+
+  await step('the week says days worked over days rostered, and the hours under it', async () => {
+    const w = (PAY.sheets['By week'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (!w) throw new Error('no week row');
+    if (w['Days rostered'] !== 5)
+      throw new Error('five rostered days read as ' + w['Days rostered']);
+    // 1 + 1 + 0.5 + 1 + 1
+    if (w['Days worked'] !== 4.5)
+      throw new Error('days worked is ' + w['Days worked'] + ', not 4.5 -- the half '
+        + 'day from the deduction is not reaching the week');
+    if (w['Rostered hours'] !== 34 || w['Credited hours'] !== 30.5)
+      throw new Error('week hours are ' + w['Rostered hours'] + '/' + w['Credited hours']
+        + ', expected 34/30.5');
+    if (w['Days awaiting review'] !== 1)
+      throw new Error('the week does not carry the unreviewed day');
+  });
+
+  await step('a 45-hour week is flagged against the 43-hour limit', async () => {
+    const w = (PAY.sheets['By week'] || []).filter(r => r.Worker === 'Baha Lim')[0];
+    if (!w) throw new Error('no week row for the long week');
+    if (w['Rostered hours'] !== 45) throw new Error('rostered ' + w['Rostered hours']);
+    if (w['Over 43h week'] !== 'YES')
+      throw new Error('45 rostered hours in a week was not flagged: ' + JSON.stringify(w));
+  });
+
+  await step('the month says days worked, days off, and days in the month', async () => {
+    const m = (PAY.sheets['Month total'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (!m) throw new Error('no month row');
+    if (m['Days worked'] !== 4.5) throw new Error('days worked ' + m['Days worked']);
+    if (m['Days rostered'] !== 5) throw new Error('days rostered ' + m['Days rostered']);
+    if (m['Days in period'] !== 30) throw new Error('November is not 30 days here: '
+      + m['Days in period']);
+    // Everything that is neither worked nor leave has to be accounted for,
+    // or the month does not add up and somebody has to go and find out why.
+    if (m['Days worked'] > m['Days rostered'])
+      throw new Error('more days worked than rostered');
+    if (m['Days rostered'] + m['Days on leave'] + m['Days not rostered'] !== m['Days in period'])
+      throw new Error('the month does not add up: ' + JSON.stringify(m));
+  });
+
+  await step('a month with a decision outstanding is not clear to pay', async () => {
+    const m = (PAY.sheets['Month total'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (m['Clear to pay'] !== 'NO')
+      throw new Error('a month holding an unreviewed session was marked clear to pay');
+    const b = (PAY.sheets['Month total'] || []).filter(r => r.Worker === 'Baha Lim')[0];
+    if (b['Clear to pay'] !== 'YES')
+      throw new Error('a month with nothing outstanding was not cleared: '
+        + JSON.stringify(b));
+  });
+
+  // A FIGURE NOBODY CAN RECONSTRUCT IS A FIGURE NOBODY WILL DEFEND. The
+  // workbook leaves the office and is opened by people who never saw the
+  // screen it came from.
+  await step('the workbook explains its own arithmetic', async () => {
+    const text = (PAY.aoa['How to read'] || []).map(r => r.join(' ')).join('\n');
+    for (const phrase of ['ROSTERED hours', 'no deduction', 'PENDING', 'DAY CREDIT',
+                          'DAYS WORKED', '8 hours a day', '43 hours a week']) {
+      if (!text.includes(phrase))
+        throw new Error('the guide never mentions ' + phrase);
+    }
+  });
+
+  await step('and the screen explains it too', async () => {
+    if (!/How to read this report/.test(PAY.screen))
+      throw new Error('the screen offers no guide at all');
+    if (!/Days worked is what salary is calculated from/.test(PAY.screen))
+      throw new Error('the screen does not say which number payroll uses');
+  });
+
   // ── Escape closes the top pop-up ──────────────────────────────────────
   // Twenty-eight dialogs had grown up in this bundle and three of them
   // handled Escape; the rest trapped you until you found the ✕. The hook

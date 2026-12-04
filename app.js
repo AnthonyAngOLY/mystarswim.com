@@ -18316,6 +18316,170 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
       .sort((a,b)=> a.date.localeCompare(b.date) || a.worker.localeCompare(b.worker));
   }, [shifts, alerts, locations, empById]);
 
+  // ══ DAYS, WEEKS AND MONTHS ═══════════════════════════════════════════
+  // The table above counts SESSIONS, which is not what anybody is paid on.
+  // An instructor works several shifts in a day; payroll asks how many
+  // DAYS they worked, and the labour limits are stated per day and per
+  // week. So the same shifts are rolled up three more times.
+  //
+  // WHAT COUNTS AS WORKED, AND WHY IT IS NOT "DID THEY TURN UP"
+  // A session is credited at its ROSTERED hours -- not at the stopwatch.
+  // Ten minutes late and a quarter hour early are matters for the review,
+  // not the payslip, and once the office has settled one with "no
+  // deduction" the session is worth exactly what it was rostered for.
+  // What moves the number is the DECISION:
+  //
+  //   no deduction   -> the whole session counts   (factor 1)
+  //   half           -> half of it counts          (factor 0.5)
+  //   full           -> none of it counts          (factor 0)
+  //
+  // which is attendance_pay_factor() in the database, by the same numbers.
+  //
+  // AND A SESSION NOBODY HAS REVIEWED IS NOT "FINE". It is pending, and a
+  // day holding one cannot be called a full day yet -- so it is shown as
+  // pending rather than quietly credited. That is the one number an office
+  // must clear before a payroll run, and burying it would be the whole
+  // point of this screen missed.
+  const DAY_MAX_H  = 8;        // per day, break included
+  const WEEK_MAX_H = 43;       // Employment Act 1955, s.60A
+  const payFactor = t => t==='full' ? 0 : t==='half' ? 0.5 : 1;
+
+  const alertsByShift = useMemo(()=>{
+    const m={}; (alerts||[]).forEach(a=>{ (m[a.shift_id]=m[a.shift_id]||[]).push(a); }); return m;
+  }, [alerts]);
+
+  function sessionFacts(s){
+    const rostered = hoursOf(s);
+    const as = alertsByShift[s.id] || [];
+    const open = as.some(a=>a.status==='open');
+    // The WORST decision on the session wins. Two alerts on one shift --
+    // late in, no check-out -- can be settled differently, and a half
+    // deduction does not undo a full one sitting beside it.
+    const calls = [s.pay_treatment].concat(as.map(a=>a.pay_treatment)).filter(Boolean);
+    const factor = calls.length ? Math.min.apply(null, calls.map(payFactor)) : 1;
+    const flagged = s.status==='absent' || s.status==='incomplete'
+                 || s.late_min>0 || s.early_min>0;
+
+    if(s.status==='on_leave')
+      return { rostered, credited:0, pending:0, leave:rostered, kind:'leave' };
+    if(!flagged)
+      return { rostered, credited:rostered, pending:0, leave:0, kind:'clean' };
+    if(open)
+      // Not yet anybody's to credit. An absence still counts nothing while
+      // it waits -- crediting hours to a session nobody attended, on the
+      // grounds that the office has not got round to it, is the one error
+      // here that costs real money.
+      return { rostered, credited: s.status==='absent' ? 0 : rostered,
+               pending: rostered, leave:0, kind:'pending' };
+    return { rostered, credited: rostered*factor, pending:0, leave:0,
+             kind: factor===1 ? 'settled' : factor===0 ? 'lost' : 'part' };
+  }
+
+  // One row per worker per DAY.
+  const dayRows = useMemo(()=>{
+    const acc={};
+    (shifts||[]).forEach(s=>{
+      const key = s.crew_id+'|'+s.shift_date;
+      const d = acc[key] = acc[key] || {
+        key, crew_id:s.crew_id, date:s.shift_date,
+        worker:(empById[s.crew_id]||{}).full_name || 'Unknown worker',
+        sessions:0, done:0, rostered:0, credited:0, pending:0, leaveH:0,
+        leaveSessions:0, pendingSessions:0, lostSessions:0
+      };
+      const f = sessionFacts(s);
+      d.sessions += 1;
+      d.rostered += f.kind==='leave' ? 0 : f.rostered;
+      d.credited += f.credited;
+      d.pending  += f.pending;
+      d.leaveH   += f.leave;
+      if(f.kind==='leave')   d.leaveSessions += 1;
+      if(f.kind==='pending') d.pendingSessions += 1;
+      if(f.kind==='lost')    d.lostSessions += 1;
+      if(f.credited > 0)     d.done += 1;
+    });
+    return Object.values(acc).map(d=>{
+      // THE DAY'S CREDIT IS DERIVED, NOT TYPED. It is the share of the
+      // day's rostered hours that survived the office's decisions -- so
+      // "half day" is what a half deduction on half a day's sessions
+      // actually produces, rather than a word somebody picked. Reversing a
+      // deduction on the session is how an admin puts a day back to whole;
+      // there is no separate day-level override to get out of step with it.
+      const credit = d.rostered > 0 ? d.credited / d.rostered : 0;
+      const state = d.leaveSessions===d.sessions ? 'leave'
+                  : d.pendingSessions > 0        ? 'pending'
+                  : credit >= 0.999              ? 'full'
+                  : credit <= 0.001              ? 'none'
+                  :                                'partial';
+      return Object.assign(d, { credit, state, overDay: d.rostered > DAY_MAX_H });
+    }).sort((a,b)=> a.worker.localeCompare(b.worker) || a.date.localeCompare(b.date));
+  }, [shifts, empById, alertsByShift]);
+
+  // One row per worker per WEEK. Monday-start, to match the roster.
+  const weekRows = useMemo(()=>{
+    const acc={};
+    dayRows.forEach(d=>{
+      const ws = weekStartStr(d.date);
+      const key = d.crew_id+'|'+ws;
+      const w = acc[key] = acc[key] || {
+        key, crew_id:d.crew_id, worker:d.worker, weekStart:ws,
+        daysScheduled:0, daysWorked:0, daysLeave:0, daysPending:0,
+        rostered:0, credited:0, pending:0, overDays:0
+      };
+      if(d.state==='leave'){ w.daysLeave += 1; return; }
+      w.daysScheduled += 1;
+      w.daysWorked    += d.credit;
+      w.rostered      += d.rostered;
+      w.credited      += d.credited;
+      w.pending       += d.pending;
+      if(d.state==='pending') w.daysPending += 1;
+      if(d.overDay)           w.overDays += 1;
+      return;
+    });
+    return Object.values(acc).map(w=>
+      Object.assign(w, { overWeek: w.rostered > WEEK_MAX_H })
+    ).sort((a,b)=> a.worker.localeCompare(b.worker) || a.weekStart.localeCompare(b.weekStart));
+  }, [dayRows]);
+
+  // One row per worker for the whole period, which in Month mode is the
+  // month. Days NOT worked is the half payroll forgets: a month is only
+  // explained when worked + leave + off adds up to every day in it.
+  const periodDays = useMemo(()=>{
+    let n=0; for(let k=from; k<=to && n<400; k=addDays(k,1)) n++; return n;
+  }, [from, to]);
+
+  const monthRows = useMemo(()=>{
+    const acc={};
+    dayRows.forEach(d=>{
+      const m = acc[d.crew_id] = acc[d.crew_id] || {
+        crew_id:d.crew_id, worker:d.worker, daysScheduled:0, daysWorked:0,
+        daysLeave:0, daysPending:0, rostered:0, credited:0, pending:0
+      };
+      if(d.state==='leave'){ m.daysLeave += 1; return; }
+      m.daysScheduled += 1;
+      m.daysWorked    += d.credit;
+      m.rostered      += d.rostered;
+      m.credited      += d.credited;
+      m.pending       += d.pending;
+      if(d.state==='pending') m.daysPending += 1;
+    });
+    return Object.values(acc).map(m=>Object.assign(m, {
+      // Everything the worker was not rostered for. Rest days and public
+      // holidays are not told apart here -- nothing in this database
+      // records which is which -- so it is named for what it is.
+      daysOff: Math.max(0, periodDays - m.daysScheduled - m.daysLeave),
+      daysInPeriod: periodDays
+    })).sort((a,b)=>a.worker.localeCompare(b.worker));
+  }, [dayRows, periodDays]);
+
+  // 1, ½, ¼ and the like read instantly; 0.5 reads as a measurement.
+  const creditText = c =>
+    c >= 0.999 ? '1' : c <= 0.001 ? '0'
+    : Math.abs(c-0.5) < 0.01 ? '½'
+    : Math.abs(c-0.25) < 0.01 ? '¼'
+    : Math.abs(c-0.75) < 0.01 ? '¾'
+    : c.toFixed(2).replace(/0$/,'');
+  const d1 = n => (Math.round(n*10)/10).toFixed(1);
+
   const FIELDS = [
     ['worker','Worker'],['category','Category'],['scheduled','Scheduled'],
     ['attended','Attended'],['absent','Absent'],['lateCount','Late'],
@@ -18330,14 +18494,95 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     const head = FIELDS.map(f=>f[1]);
     const esc = v => { const t=String(v??''); return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
     let csv = [head.join(',')].concat(exportRows().map(o=>head.map(h=>esc(o[h])).join(','))).join('\n');
+    const block = (title, head, data) => {
+      if(!data.length) return '';
+      return '\n\n' + title + '\n' + head.join(',') + '\n'
+           + data.map(o=>head.map(h=>esc(o[h])).join(',')).join('\n');
+    };
+    csv += block('BY DAY', DAY_HEAD, dayExport());
+    csv += block('BY WEEK', WEEK_HEAD, weekExport());
+    csv += block(mode==='week' ? 'WEEK TOTAL' : 'MONTH TOTAL', PERIOD_HEAD, periodExport());
     if(exceptions.length){
       csv += '\n\nEXCEPTIONS\n' + EXC_HEAD.join(',') + '\n'
            + excRows().map(o=>EXC_HEAD.map(h=>esc(o[h])).join(',')).join('\n');
     }
+    csv += '\n\n' + HOW_TO_READ.map(r=>esc(r[0]||'')).join('\n');
     const blob = new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
     a.download=`attendance_${from}_to_${to}.csv`; a.click(); URL.revokeObjectURL(a.href);
   }
+  // THE ROLLUPS GO OUT WITH THE FILE, ALL OF THEM. The screen shows only
+  // the days that need a decision in Month mode, because a month of clean
+  // days is 150 rows nobody reads -- but an export is evidence, and
+  // evidence with the uneventful rows left out is an argument waiting to
+  // happen. The file carries every day.
+  const DAY_HEAD = ['Date','Worker','Sessions done','Sessions rostered',
+                    'Rostered hours','Credited hours','Pending hours',
+                    'Day credit','Standing','Over 8h'];
+  const DAY_STATE = { full:'Full day', partial:'Part day', none:'Not worked',
+                      pending:'Awaiting review', leave:'Approved leave' };
+  const dayExport = () => dayRows.map(d=>({
+    'Date':d.date, 'Worker':d.worker,
+    'Sessions done':d.done, 'Sessions rostered':d.sessions,
+    'Rostered hours':Number(d.rostered.toFixed(2)),
+    'Credited hours':Number(d.credited.toFixed(2)),
+    'Pending hours':Number(d.pending.toFixed(2)),
+    'Day credit': d.state==='leave' ? '' : Number(d.credit.toFixed(3)),
+    'Standing':DAY_STATE[d.state] || d.state,
+    'Over 8h': d.overDay ? 'YES' : ''
+  }));
+  const WEEK_HEAD = ['Week from','Worker','Days worked','Days rostered','Days on leave',
+                     'Rostered hours','Credited hours','Pending hours',
+                     'Days awaiting review','Days over 8h','Over 43h week'];
+  const weekExport = () => weekRows.map(w=>({
+    'Week from':w.weekStart, 'Worker':w.worker,
+    'Days worked':Number(w.daysWorked.toFixed(2)), 'Days rostered':w.daysScheduled,
+    'Days on leave':w.daysLeave,
+    'Rostered hours':Number(w.rostered.toFixed(2)),
+    'Credited hours':Number(w.credited.toFixed(2)),
+    'Pending hours':Number(w.pending.toFixed(2)),
+    'Days awaiting review':w.daysPending, 'Days over 8h':w.overDays,
+    'Over 43h week': w.overWeek ? 'YES' : ''
+  }));
+  const PERIOD_HEAD = ['Worker','Days worked','Days rostered','Days on leave',
+                       'Days not rostered','Days in period','Rostered hours',
+                       'Credited hours','Days awaiting review','Clear to pay'];
+  const periodExport = () => monthRows.map(m=>({
+    'Worker':m.worker, 'Days worked':Number(m.daysWorked.toFixed(2)),
+    'Days rostered':m.daysScheduled, 'Days on leave':m.daysLeave,
+    'Days not rostered':m.daysOff, 'Days in period':m.daysInPeriod,
+    'Rostered hours':Number(m.rostered.toFixed(2)),
+    'Credited hours':Number(m.credited.toFixed(2)),
+    'Days awaiting review':m.daysPending,
+    'Clear to pay': m.daysPending ? 'NO' : 'YES'
+  }));
+  // The same words as the screen's panel. A spreadsheet that leaves the
+  // office is read by somebody who never saw the screen.
+  const HOW_TO_READ = [
+    ['How to read this file'],
+    [],
+    ['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or early are'],
+    ['a matter for the review, not the payslip. What moves the number is the decision made on it:'],
+    ['   no deduction  = the whole session counts'],
+    ['   half          = half of it counts'],
+    ['   full          = none of it counts'],
+    [],
+    ['A session nobody has reviewed yet is PENDING, not fine. Its day reads "Awaiting review" and'],
+    ['its hours are listed under Pending. Clear those before paying anybody.'],
+    [],
+    ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the decisions. A full'],
+    ['deduction on one of two equal sessions leaves half a day. To put a day back to whole, reverse'],
+    ['the deduction on the session itself \u2014 there is no day-level override, so the two cannot disagree.'],
+    [],
+    ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence under it.'],
+    [],
+    ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'],
+    ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'],
+    [],
+    ['DAYS NOT ROSTERED is every day in the period with no session given: rest days and public'],
+    ['holidays together, because nothing in this system records which is which.']
+  ];
+
   const EXC_HEAD = ['Date','Worker','What happened','Location','Reason given','Admin note','Decision'];
   const excRows = () => exceptions.map(x=>({
     'Date':x.date, 'Worker':x.worker, 'What happened':x.what, 'Location':x.location,
@@ -18537,6 +18782,19 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     ws2['!cols'] = head.map(h=>({wch:Math.max(11,h.length+2)}));
     XLSX.utils.book_append_sheet(wb, ws2, 'Totals');
 
+    // The three rollups payroll actually signs off, each on its own tab,
+    // in the order somebody reads them: the period first, because that is
+    // the answer, then the weeks and days it was built from.
+    const addSheet = (name, head, data, wide) => {
+      if(!data.length) return;
+      const w = XLSX.utils.json_to_sheet(data, { header: head });
+      w['!cols'] = head.map(h=>({ wch: Math.max(wide===h ? 24 : 11, h.length + 2) }));
+      XLSX.utils.book_append_sheet(wb, w, name);
+    };
+    addSheet(mode==='week' ? 'Week total' : 'Month total', PERIOD_HEAD, periodExport());
+    addSheet('By week', WEEK_HEAD, weekExport());
+    addSheet('By day',  DAY_HEAD,  dayExport(), 'Worker');
+
     // Exceptions ride along as their own sheet — the totals say how much,
     // this says why, and payroll needs both in the same file.
     if(exceptions.length){
@@ -18544,6 +18802,14 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
       ws3['!cols'] = EXC_HEAD.map(h=>({wch:h==='Reason given'?38:Math.max(12,h.length+2)}));
       XLSX.utils.book_append_sheet(wb, ws3, 'Exceptions');
     }
+
+    // Last tab, first thing anybody should read. A workbook that leaves
+    // the office is opened by people who never saw the screen it came
+    // from, and a figure nobody can reconstruct is a figure nobody will
+    // defend to the coach who disputes it.
+    const wsHow = XLSX.utils.aoa_to_sheet(HOW_TO_READ);
+    wsHow['!cols'] = [{ wch: 104 }];
+    XLSX.utils.book_append_sheet(wb, wsHow, 'How to read');
 
     // ── One timesheet per worker, each on its own tab ──────────────────
     // The grid above is the office's copy: every name, one page, posted
@@ -18715,6 +18981,171 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
           <td style={{textAlign:'right'}}>{tot('unpaidLeave')||'—'}</td>
         </tr></tfoot>
       </table></div>
+
+      {/* ── Days ────────────────────────────────────────────────────── */}
+      <div style={{fontWeight:800,margin:'26px 0 8px'}}>
+        {mode==='week' ? 'By day' : 'Days that need a decision'}
+        <span className="small subtle" style={{fontWeight:400}}>
+          {mode==='week'
+            ? ' — hours rostered against hours credited, and what the day is worth'
+            : ' — only the days that are not a clean full day; the rest are in the export'}
+        </span>
+      </div>
+      <div className="table-wrap"><table className="table">
+        <thead><tr>
+          <th style={{width:95}}>Date</th><th>Worker</th>
+          <th className="num" style={{textAlign:'right'}}>Sessions</th>
+          <th className="num" style={{textAlign:'right'}}>Rostered</th>
+          <th className="num" style={{textAlign:'right'}}>Credited</th>
+          <th className="num" style={{textAlign:'right'}}>Day</th>
+          <th style={{width:150}}>Standing</th>
+        </tr></thead>
+        <tbody>{(mode==='week' ? dayRows
+                 : dayRows.filter(d=>d.state!=='full')).map(d=>{
+          const tone = d.state==='pending' ? {background:'#FFFBEB'}
+                     : d.state==='full' || d.state==='leave' ? undefined
+                     : {background:'#FFF7F7'};
+          return <tr key={d.key} style={tone}>
+            <td className="small">{d.date}</td>
+            <td style={{fontWeight:600}}>{d.worker}</td>
+            <td style={{textAlign:'right'}}>{d.done}/{d.sessions}</td>
+            <td style={{textAlign:'right'}}>
+              {d1(d.rostered)}
+              {d.overDay && <> <Chip tone="red">over {DAY_MAX_H}h</Chip></>}
+            </td>
+            <td style={{textAlign:'right',fontWeight:700}}>{d1(d.credited)}</td>
+            <td style={{textAlign:'right',fontWeight:800}}>
+              {d.state==='leave' ? '—' : creditText(d.credit)}</td>
+            <td className="small">
+              {d.state==='full'    && <span style={{color:'#047857',fontWeight:700}}>Full day</span>}
+              {d.state==='partial' && <Chip tone="red">Part day · {creditText(d.credit)}</Chip>}
+              {d.state==='none'    && <Chip tone="red">Not worked</Chip>}
+              {d.state==='pending' && <Chip tone="amber">{d.pendingSessions} awaiting review</Chip>}
+              {d.state==='leave'   && <span className="subtle">Approved leave</span>}
+            </td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+      {mode==='month' && !dayRows.some(d=>d.state!=='full') &&
+        <div className="small subtle" style={{padding:'6px 2px'}}>
+          Every rostered day in this month is a clean full day.
+        </div>}
+
+      {/* ── Weeks ───────────────────────────────────────────────────── */}
+      <div style={{fontWeight:800,margin:'26px 0 8px'}}>
+        By week <span className="small subtle" style={{fontWeight:400}}>
+          — days worked out of days rostered, and the hours behind them</span>
+      </div>
+      <div className="table-wrap"><table className="table">
+        <thead><tr>
+          <th style={{width:110}}>Week from</th><th>Worker</th>
+          <th className="num" style={{textAlign:'right'}}>Days</th>
+          <th className="num" style={{textAlign:'right'}}>Rostered h</th>
+          <th className="num" style={{textAlign:'right'}}>Credited h</th>
+          <th className="num" style={{textAlign:'right'}}>Leave</th>
+          <th style={{width:190}}>Watch</th>
+        </tr></thead>
+        <tbody>{weekRows.map(w=>
+          <tr key={w.key} style={(w.overWeek||w.daysPending)?{background:'#FFFBEB'}:undefined}>
+            <td className="small">{w.weekStart}</td>
+            <td style={{fontWeight:600}}>{w.worker}</td>
+            <td style={{textAlign:'right',fontWeight:800}}>
+              {Math.round(w.daysWorked*100)/100}/{w.daysScheduled}</td>
+            <td style={{textAlign:'right'}}>{d1(w.rostered)}</td>
+            <td style={{textAlign:'right',fontWeight:700}}>{d1(w.credited)}</td>
+            <td style={{textAlign:'right'}} className="small subtle">{w.daysLeave||'—'}</td>
+            <td className="small">
+              {w.overWeek   && <Chip tone="red">over {WEEK_MAX_H}h</Chip>}
+              {!!w.overDays && <> <Chip tone="red">{w.overDays} day over {DAY_MAX_H}h</Chip></>}
+              {!!w.daysPending && <> <Chip tone="amber">{w.daysPending} awaiting review</Chip></>}
+              {!w.overWeek && !w.overDays && !w.daysPending &&
+                <span className="subtle">—</span>}
+            </td>
+          </tr>)}</tbody>
+      </table></div>
+
+      {/* ── The period, which is what payroll signs ──────────────────── */}
+      <div style={{fontWeight:800,margin:'26px 0 8px'}}>
+        {mode==='week' ? 'This week in total' : 'This month in total'}
+        <span className="small subtle" style={{fontWeight:400}}>
+          {' '}— days worked against every day in the period
+        </span>
+      </div>
+      <div className="table-wrap"><table className="table">
+        <thead><tr>
+          <th>Worker</th>
+          <th className="num" style={{textAlign:'right'}}>Days worked</th>
+          <th className="num" style={{textAlign:'right'}}>Rostered days</th>
+          <th className="num" style={{textAlign:'right'}}>Leave</th>
+          <th className="num" style={{textAlign:'right'}}>Not rostered</th>
+          <th className="num" style={{textAlign:'right'}}>Days in period</th>
+          <th className="num" style={{textAlign:'right'}}>Credited h</th>
+          <th style={{width:150}}>Clear to pay?</th>
+        </tr></thead>
+        <tbody>{monthRows.map(m=>
+          <tr key={m.crew_id} style={m.daysPending?{background:'#FFFBEB'}:undefined}>
+            <td style={{fontWeight:600}}>{m.worker}</td>
+            <td style={{textAlign:'right',fontWeight:800}}>
+              {Math.round(m.daysWorked*100)/100}</td>
+            <td style={{textAlign:'right'}}>{m.daysScheduled}</td>
+            <td style={{textAlign:'right'}} className="small subtle">{m.daysLeave||'—'}</td>
+            <td style={{textAlign:'right'}} className="small subtle">{m.daysOff}</td>
+            <td style={{textAlign:'right'}} className="small subtle">{m.daysInPeriod}</td>
+            <td style={{textAlign:'right',fontWeight:700}}>{d1(m.credited)}</td>
+            <td className="small">{m.daysPending
+              ? <Chip tone="amber">{m.daysPending} day{m.daysPending===1?'':'s'} pending</Chip>
+              : <span style={{color:'#047857',fontWeight:700}}>Yes</span>}</td>
+          </tr>)}</tbody>
+      </table></div>
+
+      {/* ── How to read it ──────────────────────────────────────────── */}
+      {/* Written down because it has been asked three times and because a
+          number nobody can reconstruct is a number nobody will defend in
+          front of a coach who disagrees with it. */}
+      <details style={{margin:'22px 0 0'}}>
+        <summary style={{cursor:'pointer',fontWeight:800}}>
+          How to read this report
+        </summary>
+        <div className="small" style={{marginTop:10,lineHeight:1.65,maxWidth:760}}>
+          <p style={{margin:'0 0 10px'}}>
+            <b>A session is credited at its rostered hours, not at the stopwatch.</b>{' '}
+            Ten minutes late or a quarter hour early is a matter for the review,
+            not the payslip. What moves the number is the decision the office
+            makes on it: <b>no deduction</b> credits the whole session,
+            <b> half</b> credits half of it, <b>full</b> credits none.
+          </p>
+          <p style={{margin:'0 0 10px'}}>
+            <b>A session nobody has reviewed yet is pending, not fine.</b>{' '}
+            Its day shows as awaiting review rather than being quietly counted,
+            and the period total says how many are outstanding. Clear those before
+            a payroll run.
+          </p>
+          <p style={{margin:'0 0 10px'}}>
+            <b>The day is the unit people are paid on.</b> Its credit is the
+            share of that day&rsquo;s rostered hours that survived — so a full
+            deduction on one of two equal sessions leaves half a day. To put a
+            day back to whole, reverse the deduction on the session in{' '}
+            <b>Alerts</b>; there is no separate day override, deliberately, so
+            the two can never disagree.
+          </p>
+          <p style={{margin:'0 0 10px'}}>
+            <b>Days worked is what salary is calculated from.</b> Sessions and
+            hours are the evidence underneath it. &ldquo;6/6&rdquo; means six
+            rostered days, all six credited in full.
+          </p>
+          <p style={{margin:'0 0 10px'}}>
+            <b>The limits are the Employment Act&rsquo;s.</b> {DAY_MAX_H} hours
+            a day with the break inside it, and {WEEK_MAX_H} hours a week. A
+            roster over either is flagged here, on rostered hours — the limit
+            applies to what was asked of somebody, not to what they managed.
+          </p>
+          <p style={{margin:0}}>
+            <b>Not rostered</b> is every day in the period the worker was not
+            given a session: rest days and public holidays together, because
+            nothing in this system records which is which.
+          </p>
+        </div>
+      </details>
 
       {!!exceptions.length && <>
         <div style={{fontWeight:800,margin:'22px 0 8px'}}>
