@@ -1251,6 +1251,35 @@ function App({
     });
     await Promise.all([loadLieu(), loadLeave()]);
   }
+  // What was left unused in the year BEFORE the one on screen. Year-end
+  // is run looking back, so the screen shows last year and writes into
+  // this one.
+  const [unusedRows, setUnusedRows] = useState([]);
+  async function loadUnused() {
+    try {
+      const rows = await rest('rpc/leave_unused', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_year: leaveYear - 1
+        })
+      });
+      setUnusedRows(Array.isArray(rows) ? rows : []);
+    } catch (_) {
+      setUnusedRows(null);
+    }
+  }
+  async function carryForward(crewId, typeId, fromYear, days) {
+    await rpcCall('carry_leave_forward', {
+      p_crew: crewId,
+      p_leave_type_id: typeId,
+      p_from_year: fromYear,
+      p_days: Number(days)
+    });
+    await Promise.all([loadUnused(), loadLeave()]);
+  }
+  useEffect(() => {
+    if (view === 'leave') loadUnused();
+  }, [view, leaveYear]);
   useEffect(() => {
     if (view === 'leave') loadLieu();
   }, [view, leaveYear]);
@@ -7822,6 +7851,8 @@ function App({
     lieuRows: lieuRows,
     grantLieu: grantLieu,
     revokeLieu: revokeLieu,
+    unusedRows: unusedRows,
+    carryForward: carryForward,
     leaveYear: leaveYear,
     canDecide: canApproveLeave(currentUser?.role)
   }), !loading && side === 'system' && view === 'attendance' && canSystem && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
@@ -37169,6 +37200,159 @@ function LieuPanel({
     }
   }))), /*#__PURE__*/React.createElement("tbody", null, owed.map(r => line(r, false)), showDone && done.map(r => line(r, true))))));
 }
+
+// ── Year-end: what was left, and how much of it comes forward ───────────
+// The amount is OFFERED, not asked for. A year-end is run from a
+// spreadsheet open beside the screen, and typing a number that nobody
+// checked against the balance is how a company invents entitlement it
+// never granted. The database refuses more than was unused; this puts
+// the right number in the box to begin with.
+function CarryPanel({
+  rows,
+  employees,
+  year,
+  carry,
+  canDecide
+}) {
+  const fromYear = year - 1;
+  const [draft, setDraft] = useState({});
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [open, setOpen] = useState(false);
+  const empById = useMemo(() => {
+    const m = {};
+    (employees || []).forEach(e => {
+      m[e.id] = e;
+    });
+    return m;
+  }, [employees]);
+  if (rows === null) return null; // LieuPanel already says the file is missing
+  const live = (rows || []).filter(r => Number(r.unused || 0) > 0 || Number(r.carried_already || 0) > 0);
+  if (!live.length) return null;
+  const key = r => r.crew_id + '|' + r.leave_type_id;
+  return /*#__PURE__*/React.createElement("div", {
+    className: "card",
+    style: {
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 10,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800
+    }
+  }, "Carry forward — ", fromYear, " into ", year), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, live.length, " with days left"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    style: {
+      marginLeft: 'auto'
+    },
+    onClick: () => setOpen(v => !v)
+  }, open ? 'Hide' : 'Open')), open && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      margin: '8px 0'
+    }
+  }, "Unused is read off ", fromYear, "’s balance, never typed — the allowance it ended with, less everything taken in it. More than that is refused by the database. Running this twice corrects the first run rather than adding to it, which is what a year-end needs: a late application lands and somebody runs it again."), err && /*#__PURE__*/React.createElement("div", {
+    className: "note err small",
+    style: {
+      marginBottom: 8
+    }
+  }, err), /*#__PURE__*/React.createElement("div", {
+    className: "table-wrap"
+  }, /*#__PURE__*/React.createElement("table", {
+    className: "table"
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Worker"), /*#__PURE__*/React.createElement("th", null, "Leave"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 80,
+      textAlign: 'right'
+    }
+  }, "Unused"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 90,
+      textAlign: 'right'
+    }
+  }, "Carry"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 120
+    }
+  }))), /*#__PURE__*/React.createElement("tbody", null, live.map(r => {
+    const k = key(r);
+    const unused = Number(r.unused || 0);
+    const already = Number(r.carried_already || 0);
+    const val = draft[k] !== undefined ? draft[k] : already > 0 ? already : unused;
+    return /*#__PURE__*/React.createElement("tr", {
+      key: k
+    }, /*#__PURE__*/React.createElement("td", {
+      style: {
+        fontWeight: 600
+      }
+    }, (empById[r.crew_id] || {}).full_name || 'Unknown'), /*#__PURE__*/React.createElement("td", {
+      className: "small"
+    }, r.label), /*#__PURE__*/React.createElement("td", {
+      style: {
+        textAlign: 'right',
+        fontWeight: 700
+      }
+    }, unused.toFixed(1)), /*#__PURE__*/React.createElement("td", {
+      style: {
+        textAlign: 'right'
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      type: "number",
+      min: "0",
+      step: "0.5",
+      max: unused,
+      style: {
+        width: 76,
+        textAlign: 'right',
+        padding: '4px 6px',
+        fontSize: 13
+      },
+      value: val,
+      disabled: !canDecide || busy === k,
+      onChange: e => setDraft(d => ({
+        ...d,
+        [k]: e.target.value
+      }))
+    })), /*#__PURE__*/React.createElement("td", {
+      style: {
+        textAlign: 'right'
+      }
+    }, already > 0 && /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        color: '#1D4ED8',
+        fontWeight: 700
+      }
+    }, already.toFixed(1), " carried"), canDecide && /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      disabled: busy === k,
+      onClick: async () => {
+        setErr('');
+        setBusy(k);
+        try {
+          await carry(r.crew_id, r.leave_type_id, fromYear, val);
+          setDraft(d => ({
+            ...d,
+            [k]: undefined
+          }));
+        } catch (e) {
+          setErr(String(e.message || e));
+        } finally {
+          setBusy('');
+        }
+      }
+    }, busy === k ? 'Saving…' : already > 0 ? 'Change' : 'Carry')));
+  }))))));
+}
 function AdminLeaveView({
   requests,
   types,
@@ -37182,6 +37366,8 @@ function AdminLeaveView({
   lieuRows,
   grantLieu,
   revokeLieu,
+  unusedRows,
+  carryForward,
   leaveYear
 }) {
   const [modal, setModal] = useState(null);
@@ -37294,6 +37480,12 @@ function AdminLeaveView({
     year: leaveYear,
     grant: grantLieu,
     revoke: revokeLieu,
+    canDecide: canDecide
+  }), /*#__PURE__*/React.createElement(CarryPanel, {
+    rows: unusedRows,
+    employees: employees,
+    year: leaveYear,
+    carry: carryForward,
     canDecide: canDecide
   }), rows.length === 0 ? /*#__PURE__*/React.createElement("div", {
     className: "empty",

@@ -226,6 +226,18 @@ end $$;
 -- worked, with what the day was worth and whether the day back has been
 -- granted. Credited the same way the report credits a day -- a session
 -- deducted in full is not a day worked, so it earns nothing.
+--
+-- "WORKED" IS A LIST OF STATUSES, NOT "NOT ABSENT". The first version of
+-- this said `status not in ('absent','on_leave')`, which lets SCHEDULED
+-- through -- so every session rostered on a future holiday read as a day
+-- already worked. Run on 4 December it reported three days owed for
+-- Christmas, three weeks away, and an office working down that list
+-- would have granted leave for days nobody had worked yet and that any
+-- of them might still be taken off.
+--
+-- The four below are the statuses that mean somebody was actually there.
+-- A date guard sits beside them because a status is a thing a person can
+-- set by hand, and a day that has not finished cannot have been worked.
 create or replace function holidays_worked(p_from date, p_to date)
 returns table (
   crew_id      uuid,
@@ -242,10 +254,12 @@ as $$
            sum(extract(epoch from (s.end_time - s.start_time))) as rostered,
            sum(extract(epoch from (s.end_time - s.start_time))
                * attendance_pay_factor(s.pay_treatment))
-             filter (where s.status not in ('absent','on_leave'))        as credited
+             filter (where s.status in ('on_time','late','early_leave','incomplete'))
+                                                                         as credited
       from shifts s
      where not s.is_void
        and s.shift_date between p_from and p_to
+       and s.shift_date <= current_date
      group by s.crew_id, s.shift_date
   )
   select d.crew_id, d.shift_date, h.name, h.kind,
@@ -309,6 +323,121 @@ as $$
                       and a.kind <> 'holiday_in_lieu'), 0)::numeric as days_adjusted
     from leave_types t
    where coalesce(t.is_active, true)
+   order by t.sort_order, t.label;
+$$;
+
+
+-- ─── Carrying days forward ──────────────────────────────────────────────
+-- The same ledger, a different reason. Worth its own function rather
+-- than a hand-written insert, for three things a hand-written insert
+-- forgets: the gate, the audit of who did it, and the ceiling.
+--
+-- THE CEILING IS THE POINT. Carrying forward more than was left is not
+-- a generous mistake, it is an invented entitlement -- and it is the
+-- error a year-end does make, because the number is typed from a
+-- spreadsheet beside the screen rather than read off the balance. So
+-- the function works out what was actually unused and refuses more.
+--
+-- ONE CARRY PER PERSON PER TYPE PER YEAR, replaceable. Year-end is run
+-- twice as often as not: somebody does it in December, a late leave
+-- application lands, and it is run again. The second run must correct
+-- the first rather than add to it.
+create or replace function carry_leave_forward(
+  p_crew          uuid,
+  p_leave_type_id uuid,
+  p_from_year     integer,
+  p_days          numeric,
+  p_note          text default null
+)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_left  numeric;
+  v_to    integer := p_from_year + 1;
+  v_label text;
+  v_had   numeric;
+begin
+  if not attendance_is_admin() then
+    raise exception 'Only an admin, the centre owner or a sysadmin may carry leave '
+      'forward.';
+  end if;
+  if coalesce(p_days, 0) <= 0 then
+    raise exception 'Carry forward a positive number of days, or nothing at all.';
+  end if;
+
+  select label into v_label from leave_types where id = p_leave_type_id;
+  if v_label is null then raise exception 'No such leave type.'; end if;
+
+  -- What was actually left at the end of that year: the allowance it
+  -- ended with, less everything taken in it. Read, never typed.
+  select leave_days_allowed(p_crew, p_leave_type_id, p_from_year)
+       - coalesce((select days_taken_before from leave_entitlements
+                    where crew_id = p_crew and leave_type_id = p_leave_type_id
+                      and year = p_from_year), 0)
+       - coalesce((select sum(r.days) from leave_requests r
+                    where r.crew_id = p_crew
+                      and r.leave_type_id = p_leave_type_id
+                      and r.status = 'approved'
+                      and extract(year from r.start_date) = p_from_year), 0)
+    into v_left;
+
+  if p_days > coalesce(v_left, 0) then
+    raise exception 'Only % day(s) of % were left unused in %. Carrying % forward '
+      'would invent entitlement nobody earned.',
+      coalesce(v_left, 0), v_label, p_from_year, p_days;
+  end if;
+
+  -- Replace, do not add. Year-end gets run twice.
+  select sum(days) into v_had from leave_adjustments
+   where crew_id = p_crew and leave_type_id = p_leave_type_id
+     and year = v_to and kind = 'carry_forward';
+  delete from leave_adjustments
+   where crew_id = p_crew and leave_type_id = p_leave_type_id
+     and year = v_to and kind = 'carry_forward';
+
+  insert into leave_adjustments
+    (crew_id, leave_type_id, year, days, kind, source_date, note,
+     created_by, created_by_name)
+  values (p_crew, p_leave_type_id, v_to, p_days, 'carry_forward', null,
+          coalesce(nullif(btrim(coalesce(p_note, '')), ''),
+                   'Carried forward from ' || p_from_year),
+          auth.uid(), attendance_actor_name());
+
+  return jsonb_build_object('ok', true, 'days', p_days, 'into_year', v_to,
+                            'unused_in_source_year', coalesce(v_left, 0),
+                            'replaced', coalesce(v_had, 0));
+end $$;
+
+-- What is left unused, per person, so the screen can offer the number
+-- rather than ask somebody to work it out.
+create or replace function leave_unused(p_year integer)
+returns table (crew_id uuid, leave_type_id uuid, code text, label text,
+               allowed numeric, used numeric, unused numeric,
+               carried_already numeric)
+language sql stable security definer set search_path = public
+as $$
+  select e.crew_id, t.id, t.code, t.label,
+         leave_days_allowed(e.crew_id, t.id, p_year) as allowed,
+         (e.days_taken_before + coalesce((
+            select sum(r.days) from leave_requests r
+             where r.crew_id = e.crew_id and r.leave_type_id = t.id
+               and r.status = 'approved'
+               and extract(year from r.start_date) = p_year), 0))::numeric as used,
+         (leave_days_allowed(e.crew_id, t.id, p_year)
+          - e.days_taken_before
+          - coalesce((select sum(r.days) from leave_requests r
+                       where r.crew_id = e.crew_id and r.leave_type_id = t.id
+                         and r.status = 'approved'
+                         and extract(year from r.start_date) = p_year), 0))::numeric
+           as unused,
+         coalesce((select sum(a.days) from leave_adjustments a
+                    where a.crew_id = e.crew_id and a.leave_type_id = t.id
+                      and a.year = p_year + 1 and a.kind = 'carry_forward'), 0)::numeric
+    from leave_entitlements e
+    join leave_types t on t.id = e.leave_type_id
+   where e.year = p_year
+     and coalesce(t.is_active, true)
    order by t.sort_order, t.label;
 $$;
 
@@ -390,6 +519,11 @@ grant insert, update, delete on leave_adjustments to authenticated;
 revoke all on function grant_holiday_in_lieu(uuid, date, numeric, uuid, text) from public, anon;
 revoke all on function revoke_holiday_in_lieu(uuid, date) from public, anon;
 revoke all on function holidays_worked(date, date) from public, anon;
+revoke all on function carry_leave_forward(uuid, uuid, integer, numeric, text) from public, anon;
+revoke all on function leave_unused(integer) from public, anon;
+grant execute on function carry_leave_forward(uuid, uuid, integer, numeric, text)
+  to authenticated, service_role;
+grant execute on function leave_unused(integer) to authenticated, service_role;
 revoke all on function leave_days_allowed(uuid, uuid, integer) from public, anon;
 revoke all on function get_my_leave_balances(integer) from public, anon;
 grant execute on function grant_holiday_in_lieu(uuid, date, numeric, uuid, text)
@@ -433,15 +567,29 @@ select part, item, detail from (
   union all
   select 5, 'owed right now, this year',
          'holidays worked with no day in lieu granted',
+         -- NAMED. The first version listed the holiday once per row, so
+         -- three different people owed a day for the same holiday read
+         -- as the same holiday three times and looked like a bug in the
+         -- query rather than three people.
          coalesce((select count(*)::text || ' day(s): '
-                     || string_agg(to_char(shift_date,'DD Mon') || ' ' || holiday,
-                                   ', ' order by shift_date)
+                     || string_agg(to_char(w.shift_date,'DD Mon') || ' '
+                                   || w.holiday || ' -- '
+                                   || coalesce(e.full_name, 'unknown')
+                                   || ' (' || w.day_credit || ')',
+                                   ';  ' order by w.shift_date, e.full_name)
                      from holidays_worked(
                             make_date(extract(year from current_date)::int,1,1),
-                            make_date(extract(year from current_date)::int,12,31))
-                    where granted_days = 0), 'none')
+                            make_date(extract(year from current_date)::int,12,31)) w
+                     left join admin_employees e on e.id = w.crew_id
+                    where w.granted_days = 0), 'none')
   union all
-  select 6, 'next', 'this file created a table',
+  select 6, 'installed', 'carry days forward at year-end',
+         case when to_regprocedure(
+                'public.carry_leave_forward(uuid,uuid,integer,numeric,text)') is not null
+              then 'yes -- capped at what was actually unused, and re-runnable'
+              else 'MISSING' end
+  union all
+  select 7, 'next', 'this file created a table',
          'Run supabase_rls_guard.sql. Then the admin bundle, which gains '
       || 'Leave -> Days in lieu and a warning on the roster.'
 ) t order by ord;

@@ -3040,7 +3040,15 @@ const FILES = [
     } },
   { file: 'supabase_holiday_in_lieu.sql',
     probe: () => {
-      const y = Number(q(`select extract(year from current_date)`));
+      // A HOLIDAY IN THE PAST, worked out from the clock rather than
+      // typed. A fixed December date passed in January and failed in
+      // December, once holidays_worked learned to ignore days that have
+      // not happened yet -- which is a test that only works for part of
+      // the year, and the part it fails in is the part somebody is
+      // reading it.
+      const hol  = q(`select (current_date - 30)::text`);
+      const hol2 = q(`select (current_date - 29)::text`);
+      const y    = Number(hol.slice(0, 4));
       const emp = q(`select id from admin_employees limit 1`);
       const loc = q(`select id from locations limit 1`);
       const cat = q(`select id from shift_categories limit 1`);
@@ -3048,7 +3056,6 @@ const FILES = [
                      values ('AL','Annual leave', true, 1)
                      on conflict (code) do update set label = excluded.label
                      returning id`);
-      const hol = `${y}-12-21`;
       q(`insert into public_holidays (holiday_date, name, kind)
          values (date '${hol}', 'Company closure day', 'company')
          on conflict (holiday_date) do nothing`);
@@ -3058,7 +3065,7 @@ const FILES = [
          on conflict (crew_id, leave_type_id, year) do update set days_given = 14`);
 
       // ── A holiday nobody worked earns nothing ────────────────────────
-      if (q(`select count(*) from holidays_worked(date '${y}-01-01', date '${y}-12-31')`) !== '0')
+      if (q(`select count(*) from holidays_worked(date '${hol}', date '${hol}')`) !== '0')
         throw new Error('a holiday with no sessions on it is already owed back');
 
       // ── Worked it: two sessions, both credited ───────────────────────
@@ -3077,6 +3084,36 @@ const FILES = [
       if (row.holiday !== 'Company closure day')
         throw new Error('a COMPANY closure does not count, and it must: the office '
           + 'shutting the pool is the same bargain as a gazetted day');
+
+      // ── A HOLIDAY STILL IN THE FUTURE IS NOT A HOLIDAY WORKED ────────
+      // The first version of holidays_worked asked for "not absent", which
+      // lets SCHEDULED through. Run in early December it reported days
+      // owed for Christmas -- three weeks away -- and an office working
+      // down that list would have granted leave for days nobody had
+      // worked yet and that any of them might still be taken off.
+      const future = q(`select (current_date + 30)::text`);
+      q(`insert into public_holidays (holiday_date, name, kind)
+         values (date '${future}', 'A holiday still to come', 'national')
+         on conflict (holiday_date) do nothing`);
+      q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', date '${future}', '09:00', '12:00', '${loc}', '${cat}',
+                  'scheduled')`);
+      if (q(`select count(*) from holidays_worked(date '${future}', date '${future}')`) !== '0')
+        throw new Error('a session merely ROSTERED on a future holiday counts as one '
+          + 'already worked, so the office would grant leave for a day nobody has '
+          + 'worked and that may still be taken off the roster');
+
+      // Nor does one on a past holiday that nobody turned up for.
+      q(`update shifts set status = 'absent' where crew_id = '${emp}'
+          and shift_date = date '${hol}' and start_time = '09:00'`);
+      const only = q(`select round(day_credit,2) from holidays_worked(
+                        date '${y}-01-01', date '${y}-12-31')`);
+      if (Number(only) !== 0.5)
+        throw new Error('with one of two sessions absent the day is half worked, got '
+          + only);
+      q(`update shifts set status = 'on_time' where crew_id = '${emp}'
+          and shift_date = date '${hol}' and start_time = '09:00'`);
 
       // ── Grant it, and grant it again ─────────────────────────────────
       const g1 = JSON.parse(q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${hol}')`));
@@ -3159,7 +3196,6 @@ const FILES = [
       // and reversed, which is the right shape for testing those and the
       // wrong one for testing arithmetic. Start this part from zero.
       q(`delete from leave_adjustments where crew_id = '${emp}'`);
-      const hol2 = `${y}-12-22`;
       q(`insert into public_holidays (holiday_date, name, kind)
          values (date '${hol2}', 'Second closure day', 'company')
          on conflict (holiday_date) do nothing`);
@@ -3180,7 +3216,48 @@ const FILES = [
         throw new Error('nothing has been taken, so 15 should be left: '
           + JSON.stringify(v));
 
+      // ── CARRY-FORWARD IS CAPPED AT WHAT WAS ACTUALLY UNUSED ──────────
+      // The number is typed from a spreadsheet beside the screen, which
+      // is exactly how a year-end invents entitlement nobody earned.
+      q(`delete from leave_adjustments where crew_id = '${emp}'`);
+      q(`delete from leave_requests where crew_id = '${emp}'`);
+      q(`insert into leave_requests (crew_id, leave_type_id, start_date, end_date,
+                                     days, status)
+         values ('${emp}','${al}', date '${y}-02-03', date '${y}-02-06', 4, 'approved')`);
+      const un = JSON.parse(q(`select row_to_json(x) from (
+        select unused, used, allowed from leave_unused(${y})
+         where crew_id = '${emp}' and leave_type_id = '${al}') x`));
+      if (Number(un.unused) !== 10)
+        throw new Error('14 given less 4 taken is 10 unused, got ' + JSON.stringify(un));
+
+      let capped = false;
+      try { q(`select carry_leave_forward('${emp}'::uuid,'${al}'::uuid,${y},12)`); }
+      catch (e) { capped = /would invent entitlement/.test(String(e.message)); }
+      if (!capped)
+        throw new Error('12 days were carried forward out of 10 unused');
+
+      const cf = JSON.parse(q(`select carry_leave_forward('${emp}'::uuid,'${al}'::uuid,${y},5)`));
+      if (cf.into_year !== y + 1) throw new Error('carried into ' + cf.into_year);
+      if (Number(q(`select leave_days_allowed('${emp}'::uuid,'${al}'::uuid,${y+1})`)) !== 5)
+        throw new Error('next year does not carry the 5 days');
+
+      // RE-RUNNABLE. Year-end gets run twice as often as not: somebody
+      // does it in December, a late application lands, it runs again.
+      // The second run must correct the first, not add to it.
+      q(`select carry_leave_forward('${emp}'::uuid,'${al}'::uuid,${y},3)`);
+      if (Number(q(`select leave_days_allowed('${emp}'::uuid,'${al}'::uuid,${y+1})`)) !== 3)
+        throw new Error('running year-end twice stacked two carry-forwards');
+      if (q(`select count(*) from leave_adjustments
+               where crew_id = '${emp}' and kind = 'carry_forward'`) !== '1')
+        throw new Error('two carry-forward rows for one year');
+      // A regex literal does not interpolate, so this has to be built.
+      if (!new RegExp('Carried forward from ' + y).test(
+            q(`select note from leave_adjustments
+                where crew_id = '${emp}' and kind = 'carry_forward'`)))
+        throw new Error('the carried days do not say where they came from');
+
       callableByWorkerNotPublic('grant_holiday_in_lieu(uuid, date, numeric, uuid, text)');
+      callableByWorkerNotPublic('carry_leave_forward(uuid, uuid, integer, numeric, text)');
       callableByWorkerNotPublic('get_my_leave_balances(integer)');
     } },
   { file: 'supabase_module_visibility.sql',

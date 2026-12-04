@@ -3727,6 +3727,107 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'owed anything": ' + LIEU.missingText.slice(0, 160));
   });
 
+  // ── Year-end carry-forward ────────────────────────────────────────────
+  //
+  // The amount has to be OFFERED, not asked for. A year-end is run from a
+  // spreadsheet open beside the screen, and a number typed without being
+  // checked against the balance is how a company invents entitlement it
+  // never granted. The database caps it; this puts the right figure in
+  // the box to begin with.
+  const CARRY = await page.evaluate(async () => {
+    const C = 'a9aaaaaa-0000-0000-0000-000000000001';
+    const D = 'a9aaaaaa-0000-0000-0000-000000000002';
+    const sent = [];
+    const props = {
+      employees: [{ id: C, full_name: 'Ani Binti Osman' },
+                  { id: D, full_name: 'Baha Lim' }],
+      year: 2027, canDecide: true,
+      rows: [
+        { crew_id: C, leave_type_id: 'lt-al', code: 'AL', label: 'Annual leave',
+          allowed: 14, used: 4, unused: 10, carried_already: 0 },
+        // Nothing left, and nothing carried: not worth a row.
+        { crew_id: D, leave_type_id: 'lt-al', code: 'AL', label: 'Annual leave',
+          allowed: 14, used: 14, unused: 0, carried_already: 0 }
+      ],
+      carry: async (crew, type, fromYear, days) => {
+        sent.push({ crew, type, fromYear, days }); }
+    };
+    const host = document.createElement('div');
+    host.id = '__carry-host';
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    root.render(React.createElement(CarryPanel, props));
+    await new Promise(r => setTimeout(r, 220));
+    const out = { headline: host.innerText.slice(0, 160) };
+
+    const btn = (re) => [...host.querySelectorAll('button')]
+      .find(b => re.test(b.textContent || ''));
+    btn(/Open/).click();
+    await new Promise(r => setTimeout(r, 180));
+    out.rows = host.querySelectorAll('tbody tr').length;
+    const box = host.querySelector('tbody input[type="number"]');
+    out.prefilled = box && box.value;
+    out.max = box && box.getAttribute('max');
+    btn(/^Carry$/).click();
+    await new Promise(r => setTimeout(r, 180));
+    out.sent = sent[0];
+
+    // Somebody who has already had days carried shows it, and the button
+    // offers to change rather than to add.
+    root.render(React.createElement(CarryPanel, Object.assign({}, props, {
+      rows: [{ crew_id: C, leave_type_id: 'lt-al', code: 'AL', label: 'Annual leave',
+               allowed: 14, used: 4, unused: 10, carried_already: 5 }] })));
+    await new Promise(r => setTimeout(r, 200));
+    // The panel is the same component type, so it was not remounted and
+    // its open/closed state survived: the toggle now reads "Hide".
+    const toggle2 = [...host.querySelectorAll('button')]
+      .find(b => /^(Open|Hide)$/.test(b.textContent.trim()));
+    if (toggle2 && /Open/.test(toggle2.textContent)) {
+      toggle2.click(); await new Promise(r => setTimeout(r, 180));
+    }
+    out.againText = host.innerText;
+    out.againValue = host.querySelector('tbody input[type="number"]').value;
+
+    root.unmount(); host.remove();
+    return out;
+  });
+
+  await step('year-end offers the days that were actually left', async () => {
+    if (!/Carry forward — 2026 into 2027/.test(CARRY.headline))
+      throw new Error('the panel does not say which year goes where: ' + CARRY.headline);
+    if (CARRY.rows !== 1)
+      throw new Error('somebody with nothing left and nothing carried was listed: '
+        + CARRY.rows + ' rows');
+    if (CARRY.prefilled !== '10')
+      throw new Error('the box was not filled with the unused days: ' + CARRY.prefilled);
+    // The database refuses more than was unused; the box should not invite
+    // it in the first place.
+    if (CARRY.max !== '10')
+      throw new Error('the box accepts more than was unused: max=' + CARRY.max);
+  });
+
+  await step('and carries from the year before the one on screen', async () => {
+    if (!CARRY.sent) throw new Error('nothing was sent');
+    if (CARRY.sent.fromYear !== 2026)
+      throw new Error('carried from ' + CARRY.sent.fromYear + ', not the year before');
+    if (Number(CARRY.sent.days) !== 10)
+      throw new Error('the amount sent was ' + CARRY.sent.days);
+  });
+
+  // RUN TWICE IS THE NORMAL CASE: somebody does year-end in December, a
+  // late application lands, and it is run again.
+  await step('a year-end already run shows what it did, and offers to change it', async () => {
+    if (!/5\.0 carried/.test(CARRY.againText))
+      throw new Error('the days already carried are not shown: '
+        + CARRY.againText.slice(0, 200));
+    if (!/Change/.test(CARRY.againText))
+      throw new Error('it offers to Carry again rather than to Change, which reads as '
+        + 'adding a second lot');
+    if (CARRY.againValue !== '5')
+      throw new Error('the box does not open on what was already carried: '
+        + CARRY.againValue);
+  });
+
   // ── Escape closes the top pop-up ──────────────────────────────────────
   // Twenty-eight dialogs had grown up in this bundle and three of them
   // handled Escape; the rest trapped you until you found the ✕. The hook
