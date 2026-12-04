@@ -653,6 +653,12 @@ chk (ord, file, adds, state) as (values
         'a day worked on a public holiday comes back as leave, and says why',
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
+           then 'IN' else 'NOT IN' end),
+  (108, 'supabase_alert_leave_kind.sql',
+        'an alert settled as leave names which leave, on its pill',
+      case when exists (select 1 from information_schema.columns
+                         where table_schema = 'public' and table_name = 'alerts'
+                           and column_name = 'leave_type_id')
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

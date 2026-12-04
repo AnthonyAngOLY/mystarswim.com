@@ -207,6 +207,7 @@ const ALERTS = [
     raised_at: addDays(TODAY, -6) + 'T02:00:00Z',
     worker_reason: null, worker_reason_code: null,
     resolution_action: 'marked_as_leave', pay_treatment: 'none',
+    leave_type_id: 'lt-mc', leave_types: { label: 'Medical leave' },
     remark: 'Marked as Medical leave.', resolved_at: addDays(TODAY, -6) + 'T08:00:00Z',
     resolved_by_name: 'Sally Lim Sze Nee',
     shift_snapshot: { shift_date: addDays(TODAY, -6), start_time: '09:00:00',

@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 37;
+  var BUILD = 38;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -575,7 +575,8 @@
     if (!scope) return Promise.resolve([]);
     return api('/rest/v1/alerts?select=id,shift_id,type,status,worker_reason,'
       + 'worker_reason_code,worker_reason_at,pay_treatment,resolution_action,'
-      + 'resolved_at,remark,resolved_by_name' + scope + '&order=raised_at.desc&limit=200')
+      + 'resolved_at,remark,resolved_by_name,leave_type_id,leave_types(label)'
+      + scope + '&order=raised_at.desc&limit=200')
       .then(function (r) { return r.ok ? r.json() : []; })
       .catch(function () { return []; });
   }
@@ -777,8 +778,10 @@
     var leave = list.filter(function (a) {
       return a.resolution_action === 'marked_as_leave'; })[0];
     if (leave) return { state: 'leave', cls: 'o-leave',
-      label: 'Recorded as leave', note: leave.remark || '',
-      by: leave.resolved_by_name || '' };
+      label: 'Recorded as '
+        + ((leave.leave_types && leave.leave_types.label) || 'leave').toLowerCase()
+          .replace(/^./, function (c) { return c.toUpperCase(); }),
+      note: leave.remark || '', by: leave.resolved_by_name || '' };
     var fixed = list.filter(function (a) {
       return a.resolution_action === 'roster_corrected'; })[0];
     if (fixed) return { state: 'fixed', cls: 'o-fixed',
@@ -2622,6 +2625,11 @@
       // without a second read of shifts.
       return api('/rest/v1/alerts?select=id,shift_id,crew_id,type,status,raised_at,'
         + 'worker_reason,worker_reason_code,resolution_action,shift_snapshot,'
+        // Embedded off the foreign key rather than parsed out of the
+        // remark: the remark is free text an office can reword, and a
+        // pill that depends on the wording of a sentence goes blank the
+        // first time somebody rewrites it.
+        + 'leave_type_id,leave_types(label),'
         + 'pay_treatment,remark,resolved_at,resolved_by_name'
         + '&status=eq.' + hrAlertSeg + '&order=raised_at.desc&limit=100')
         .then(function (r) { return r.ok ? r.json() : []; });
@@ -2679,12 +2687,25 @@
           // Tappable only where the database would actually accept the
           // write. Everyone else gets the card exactly as before.
           var canOpen = hrCanSettle && a.status === 'open';
+          // WHAT THE SESSION IS NOW, not what first went wrong with it.
+          // An absence the office turned into medical leave wore a pill
+          // reading "Absent" on every list, with the leave buried in a
+          // sentence underneath -- and the pill is the only part of a
+          // card anybody reads at a glance.
+          var leaveLabel = (a.leave_types && a.leave_types.label) || '';
+          var pillText = leaveLabel && a.resolution_action === 'marked_as_leave'
+            ? leaveLabel
+            : a.resolution_action === 'roster_corrected' ? 'Roster fixed'
+            : (ALERT_NAME[a.type] || a.type);
+          var pillCls = leaveLabel && a.resolution_action === 'marked_as_leave' ? 'p-leave'
+            : a.resolution_action === 'roster_corrected' ? 'p-leave'
+            : (a.type === 'late' ? 'late' : 'incomplete');
           return '<div class="al-card s-' + esc(a.type === 'late' ? 'late' : a.type === 'absent' ? 'absent' : 'incomplete') + '"'
             + (canOpen ? ' data-review="' + esc(a.id) + '" role="button" tabindex="0"' : '')
             + '>'
             + '<div class="t1"><span class="who">' + esc(crewName[a.crew_id] || 'Someone') + '</span>'
-            +   '<span class="pill p-' + esc(a.type === 'late' ? 'late' : 'incomplete') + '">'
-            +   esc(ALERT_NAME[a.type] || a.type) + '</span></div>'
+            +   '<span class="pill p-' + esc(pillCls) + '">'
+            +   esc(pillText) + '</span></div>'
             + '<div class="meta">' + (when ? esc(when) : esc(fmtWhen(a.raised_at))) + '</div>'
             + (whereWhat ? '<div class="meta">' + esc(snap.location_name || '')
                 + (snap.category_name

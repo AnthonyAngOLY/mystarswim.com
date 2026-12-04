@@ -1398,10 +1398,40 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (/no deduction/i.test(r.line))
       throw new Error('it still reads as a pay decision, which is true and tells the '
         + 'coach nothing about what happened to their day: ' + r.line);
-    if (!/recorded as leave/i.test(r.line))
-      throw new Error('it does not say the day became leave: ' + r.line);
+    // AND IT NAMES THE LEAVE. "Recorded as leave" is better than a pay
+    // decision and still makes the coach go and look up which kind.
+    if (!/recorded as medical leave/i.test(r.line))
+      throw new Error('it does not name the leave the day became: ' + r.line);
     if (!/o-leave/.test(r.cls))
       throw new Error('it is drawn in the colour of a pay decision: ' + r.cls);
+  });
+
+  // THE PILL IS THE ONLY PART OF A CARD ANYBODY READS AT A GLANCE, and
+  // on an absence the office had already turned into medical leave it
+  // still said "Absent", with the leave buried in a sentence underneath.
+  await step('a settled absence wears the leave on its pill, not "Absent"', async () => {
+    await asUser('?is_hr=1&is_admin=1&db_admin=1');
+    await openAlerts();
+    await page.locator('button[data-seg="resolved"]').first().click();
+    await page.waitForTimeout(900);
+    const r = await page.evaluate(() => {
+      for (const c of document.querySelectorAll('#hrAlertList .al-card')) {
+        if (/Medical leave/i.test(c.textContent)) {
+          const p = c.querySelector('.pill');
+          return { pill: p ? p.textContent.trim() : '', cls: p ? p.className : '' };
+        }
+      }
+      return null;
+    });
+    if (!r) throw new Error('no settled-as-leave alert on the HR list to read');
+    if (/absent/i.test(r.pill))
+      throw new Error('the pill still says what first went wrong, not what the '
+        + 'session became: ' + r.pill);
+    if (!/medical leave/i.test(r.pill))
+      throw new Error('the pill does not name the leave: ' + r.pill);
+    if (!/p-leave/.test(r.cls))
+      throw new Error('it is still drawn in the colour of something that went '
+        + 'wrong: ' + r.cls);
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

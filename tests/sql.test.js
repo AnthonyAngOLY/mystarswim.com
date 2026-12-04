@@ -2985,6 +2985,56 @@ const FILES = [
       callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time)');
       mayCall('mark_sessions_as_leave(uuid[], uuid, text)');
     } },
+  { file: 'supabase_alert_leave_kind.sql',
+    probe: () => {
+      const emp = q(`select id from admin_employees limit 1`);
+      const loc = q(`select id from locations limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      const mc  = q(`select id from leave_types where code = 'MC'`);
+      q(`update _test_state set crew = '${emp}', att_admin = true`);
+      const sh = q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', current_date - 2, '09:00', '12:00', '${loc}', '${cat}',
+                  'absent') returning id`);
+      const al = q(`insert into alerts (shift_id, crew_id, type)
+                    values ('${sh}','${emp}','absent') returning id`);
+      q(`select mark_sessions_as_leave(array['${sh}']::uuid[], '${mc}', null)`);
+
+      // THE KIND IS A COLUMN, NOT A SENTENCE. A pill that reads the
+      // label out of "Marked as Medical leave." works until somebody
+      // rewords the remark, and then goes blank with nothing to say so.
+      if (q(`select leave_type_id from alerts where id = '${al}'`) !== mc)
+        throw new Error('the alert does not record WHICH leave it was settled as');
+      // And the relationship is what both apps embed off.
+      if (q(`select t.label from alerts a join leave_types t on t.id = a.leave_type_id
+              where a.id = '${al}'`) !== 'Medical leave')
+        throw new Error('the label cannot be read off the relationship');
+
+      // Undoing it has to take the pill back too, or a session that is no
+      // longer on leave goes on naming the leave it used to be.
+      q(`select undo_session_leave(array['${sh}']::uuid[])`);
+      if (q(`select coalesce(leave_type_id::text,'') from alerts where id = '${al}'`) !== '')
+        throw new Error('undoing the leave left the alert still naming it');
+
+      // ── THE BACKFILL ─────────────────────────────────────────────────
+      // Alerts settled this way before the column existed are the one
+      // week nobody could explain, so they are matched to the leave that
+      // was actually granted -- not parsed out of the remark.
+      const sh2 = q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', current_date - 3, '09:00', '12:00', '${loc}', '${cat}',
+                  'absent') returning id`);
+      const al2 = q(`insert into alerts (shift_id, crew_id, type)
+                     values ('${sh2}','${emp}','absent') returning id`);
+      q(`select mark_sessions_as_leave(array['${sh2}']::uuid[], '${mc}', null)`);
+      q(`update alerts set leave_type_id = null where id = '${al2}'`);   // as it was before
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_alert_leave_kind.sql')}`);
+      if (q(`select leave_type_id from alerts where id = '${al2}'`) !== mc)
+        throw new Error('an alert settled as leave before the column existed was not '
+          + 'matched to the leave that was granted');
+
+      callableByWorkerNotPublic('mark_sessions_as_leave(uuid[], uuid, text)');
+    } },
   { file: 'supabase_public_holidays.sql',
     probe: () => {
       const y = Number(q(`select extract(year from current_date)`));

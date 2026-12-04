@@ -2082,7 +2082,8 @@ function App({ currentUser, onLogout }){
       // the exception rather than hunting for them in another tab.
       const ids = (rows||[]).map(r=>r.id);
       let al = [];
-      if(ids.length) al = await selectAllRows('alerts','*',`&shift_id=in.(${ids.join(',')})`);
+      if(ids.length) al = await selectAllRows('alerts','*,leave_types(label)',
+        `&shift_id=in.(${ids.join(',')})`);
       setAttReportShifts(rows||[]); setAttReportAlerts(al||[]); setAttBlocked(false);
     } catch(_){ setAttReportShifts([]); setAttReportAlerts([]); setAttBlocked(true); }
     // SEPARATE, AND ALLOWED TO FAIL ON ITS OWN. A database that has not
@@ -2103,7 +2104,7 @@ function App({ currentUser, onLogout }){
 
   async function loadAttendanceAlerts(){
     try{
-      const rows = await selectAllRows('alerts','*',
+      const rows = await selectAllRows('alerts','*,leave_types(label)',
         `&status=eq.${attAlertFilter}&order=raised_at.desc`);
       // Voided sessions still matter here — the alert outlives them.
       const ids = Array.from(new Set((rows||[]).map(a=>a.shift_id)));
@@ -18418,7 +18419,15 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
         const withReason = as.find(a=>a.worker_reason || a.worker_reason_code) || {};
         const resolved   = as.find(a=>a.status==='resolved') || {};
         let what='', tone='red';
-        if(x.status==='absent')            what = 'Absent';
+        // SETTLED AS LEAVE IS NOT AN EXCEPTION ANY MORE, and calling it
+        // "Absent" in a payroll export is how an MC gets argued about
+        // three weeks later. The session keeps its line, because the
+        // alert and the reason are still worth reading, but it says what
+        // it became.
+        const asLeave = as.find(a=>a.resolution_action==='marked_as_leave');
+        const leaveLabel = asLeave && ((asLeave.leave_types||{}).label || 'Leave');
+        if(leaveLabel)                   { what = leaveLabel; tone='amber'; }
+        else if(x.status==='absent')       what = 'Absent';
         else if(x.late_min>0 && x.early_min>0) what = `Late ${x.late_min}m · early ${x.early_min}m`;
         else if(x.late_min>0)              what = `Late ${x.late_min}m`;
         else if(x.early_min>0)             what = `Left ${x.early_min}m early`;
@@ -19845,11 +19854,26 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
           <td style={{fontWeight:600,whiteSpace:'nowrap',
                       borderLeft:`3px solid ${bad?'#DC2626':'#B45309'}`}}>
             {emp.full_name || 'Unknown worker'}</td>
-          <td><span style={{display:'inline-block',padding:'1px 7px',borderRadius:999,
-                 fontWeight:800,fontSize:11.5,whiteSpace:'nowrap',
-                 color:bad?'#DC2626':'#B45309', background:bad?'#FFF1F1':'#FFFBEB',
-                 border:`1px solid ${bad?'#FCA5A5':'#FCD34D'}`}}>
-                 {(LABEL[a.type]||a.type)+mins}</span></td>
+          {/* WHAT THE SESSION IS NOW, not what first went wrong with it.
+              An absence the office turned into medical leave still wore a
+              pill reading "Absent", with the leave buried in a sentence
+              underneath — and the pill is the only part of the row
+              anybody reads at a glance. Blue, because neither of these
+              two outcomes is a pay decision. */}
+          {(()=>{
+            const lv = a.resolution_action==='marked_as_leave'
+              && ((a.leave_types && a.leave_types.label) || '');
+            const fixed = a.resolution_action==='roster_corrected';
+            const text = lv || (fixed ? 'Roster fixed' : (LABEL[a.type]||a.type)+mins);
+            const c = (lv || fixed) ? { fg:'#1D4ED8', bg:'#EFF6FF', bd:'#BFDBFE' }
+                    : bad ? { fg:'#DC2626', bg:'#FFF1F1', bd:'#FCA5A5' }
+                    :       { fg:'#B45309', bg:'#FFFBEB', bd:'#FCD34D' };
+            return <td><span style={{display:'inline-block',padding:'1px 7px',
+                   borderRadius:999, fontWeight:800,fontSize:11.5,whiteSpace:'nowrap',
+                   color:c.fg, background:c.bg, border:`1px solid ${c.bd}`}}
+                   title={lv ? 'Settled by marking the session as ' + lv : undefined}>
+                   {text}</span></td>;
+          })()}
           <td className="small subtle" style={{whiteSpace:'nowrap'}}
               title={sn.shift_date||sh.shift_date||''}>
             {fmtDay(sn.shift_date||sh.shift_date) || '—'}
