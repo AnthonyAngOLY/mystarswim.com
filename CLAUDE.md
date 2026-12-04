@@ -28,9 +28,21 @@ goes first and what breaks if they are swapped.
 
 ## Pushing
 
-Ask before merging to `main` — his instruction, after a stretch where
-work sat on a feature branch that Netlify does not build. Netlify builds
-`main`; a push to the feature branch deploys nothing.
+**Merges to `main` are pre-approved.** Anthony said so on 4 December:
+"all further merges pre-approved." Do not stop and ask. This replaces
+the older rule here, which was to ask first — that rule existed because
+work had sat on a feature branch for a stretch, and asking turned out to
+cause the same delay it was meant to prevent.
+
+Netlify builds `main`; a push to the feature branch deploys nothing. So
+finishing a piece of work means merging it, not leaving it on the branch
+with a question attached.
+
+What still gets said out loud, every time: **what to deploy by hand
+afterwards, and in what order.** A merge publishes the website and the
+browser bundles. It does not run SQL and it does not redeploy an Edge
+Function — those are Anthony's, through the dashboard, and a merge that
+goes quiet about them leaves half the change live.
 
 Develop on `claude/mystarswim-onboarding-9ytsvz`.
 
