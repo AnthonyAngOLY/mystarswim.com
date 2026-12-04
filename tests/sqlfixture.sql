@@ -496,8 +496,27 @@ alter table parent_message_settings add column if not exists quiet_end time;
 -- One-row settings table, exactly as phase 1 declares it: the id is a
 -- boolean so the check constraint can hold it to a single row. Guessing
 -- at a column's type is the same mistake as guessing at its name.
+-- THE REAL TABLE, NOT A STUB WITH ONE COLUMN. Phase 1 creates this with
+-- "create table if not exists", so a fixture that got in first with only
+-- `id` left every threshold column missing for the whole run -- and a
+-- migration that reads grace_min then fails here for a reason that has
+-- nothing to do with the migration. The columns and defaults below are
+-- Phase 1's, copied.
 create table if not exists attendance_settings (
-  id boolean primary key default true,
+  id                    boolean primary key default true,
+  grace_min             integer not null default 5,
+  checkin_window_min    integer not null default 30,
+  no_checkin_alert_min  integer not null default 15,
+  no_checkout_alert_min integer not null default 30,
+  default_radius_m      integer not null default 300,
+  buddy_overlap_min     integer not null default 30,
+  timezone              text    not null default 'Asia/Kuala_Lumpur',
+  retention_days        integer not null default 1095,
+  -- Phase 3b's. Seeded at its original 2 so that the migration which
+  -- raises it to a day is actually exercised, rather than finding the
+  -- answer already there.
+  reason_edit_window_min integer not null default 2,
+  updated_at            timestamptz not null default now(),
   constraint attendance_settings_singleton check (id)
 );
 insert into attendance_settings (id) values (true) on conflict (id) do nothing;

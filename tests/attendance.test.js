@@ -1160,6 +1160,37 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         + JSON.stringify(r));
   });
 
+  // A DAY IS NOT 1440 MINUTES ON A PHONE. The window went from 2 minutes to
+  // a day, and every place that said "minutes" or counted in mm:ss was
+  // written when two minutes was the whole of it. "You can change this for
+  // 1440 minutes" and a countdown reading 1439:58 are both technically
+  // true and neither is readable.
+  await step('the reason window is offered in days, not 1440 minutes', async () => {
+    const hints = await page.evaluate(() =>
+      Array.prototype.map.call(document.querySelectorAll('.explain .hint'),
+                               el => el.textContent));
+    const joined = hints.join(' | ');
+    if (!joined) throw new Error('no reason box on screen to read');
+    if (/1440/.test(joined))
+      throw new Error('the window is quoted in raw minutes: ' + joined);
+    if (!/\bday\b/.test(joined))
+      throw new Error('the window never says how long it actually is: ' + joined);
+  });
+
+  await step('a countdown with hours left is not drawn as mm:ss', async () => {
+    const texts = await page.evaluate(() =>
+      Array.prototype.map.call(document.querySelectorAll('[data-countdown]'),
+                               el => el.textContent.trim()));
+    // Only a countdown with real time left is interesting; a settled or
+    // expired alert draws none at all, which is correct.
+    for (const t of texts) {
+      const mm = /^(\d+):(\d\d)$/.exec(t);
+      if (mm && Number(mm[1]) > 120)
+        throw new Error('a countdown reads "' + t + '", which is minutes past the '
+          + 'point anybody reads them as time');
+    }
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

@@ -163,6 +163,11 @@ Deno.serve(async (req) => {
     ]);
     if (!settings || !loc) return json({ error: "Session is misconfigured — tell your admin." }, 500);
 
+    // Its own setting since supabase_attendance_windows.sql. A database
+    // that has not run that file yet has no column, and the phone keeps
+    // working on the value the office had before the split.
+    const checkoutWindowMin = settings.checkout_window_min ?? settings.no_checkout_alert_min;
+
     const offset  = offsetFor(settings.timezone);
     const startsAt = zonedInstant(shift.shift_date, shift.start_time, offset);
     const endsAt   = zonedInstant(shift.shift_date, shift.end_time, offset);
@@ -183,20 +188,33 @@ Deno.serve(async (req) => {
           opens_at: opensAt.toISOString(),
         }, 409);
       }
+      // A SESSION THE SCAN HAS ALREADY WRITTEN OFF IS NOT ONE TO CHECK INTO.
+      // attendance_scan_alerts() marks a session absent within five minutes
+      // of its end and raises an absence against it. Accepting a check-in
+      // after that used to flip the session to 'late' and leave the absence
+      // alert standing open — two records of the same session saying
+      // opposite things, and nothing that reconciles them. The admin enters
+      // the time instead, which closes the absence as part of the same act.
+      if (shift.status === "absent") {
+        return json({
+          error: "This session is already recorded as missed. Ask your admin to record your time.",
+        }, 409);
+      }
       // After the session has ended there is nothing to check into; the admin
       // enters a missed punch instead (source='admin', remark required).
-      if (now > new Date(endsAt.getTime() + settings.no_checkout_alert_min * 60000)) {
+      if (now > new Date(endsAt.getTime() + checkoutWindowMin * 60000)) {
         return json({ error: "This session has ended. Ask your admin to record your time." }, 409);
       }
     } else {
       if (!hasIn)  return json({ error: "Check in before you check out." }, 409);
       if (hasOut)  return json({ error: "You have already checked out for this session." }, 409);
-      // A check-out records when the tap happened, not when they left. Someone
-      // who finishes at 11:00 and remembers at 14:00 would bank three hours
-      // they did not work — and the geofence waves it through, because they
-      // may well still be at the pool for a later session. Past the grace
-      // window it goes to the admin, same as a missed check-in.
-      if (now > new Date(endsAt.getTime() + settings.no_checkout_alert_min * 60000)) {
+      // A check-out records when the tap happened, not when they left, and
+      // the geofence waves a late one through because they may well still be
+      // at the pool for a later session. It costs nobody a minute of pay —
+      // attended_hours comes from the schedule, and nothing totals punch
+      // timestamps into hours — but a tap hours later is not a record of
+      // anything, so past the window it goes to the admin.
+      if (now > new Date(endsAt.getTime() + checkoutWindowMin * 60000)) {
         return json({
           error: "Too long after the session ended. Ask your admin to record your check-out time.",
         }, 409);

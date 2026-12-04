@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 34;
+  var BUILD = 35;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -372,19 +372,29 @@
   }
 
   // How long a worker has to correct a reason, set by the admin.
-  var reasonWindowMin = 2;
-  var checkoutGraceMin = 30;
+  var reasonWindowMin = 1440;
+  // How long after a session ends the phone still accepts a tap. Its own
+  // setting since supabase_attendance_windows.sql, because the office hears
+  // about a missing check-out sooner than the coach stops being able to fix
+  // it themselves. A database without the column falls back to the alert
+  // threshold, which is what this number used to be.
+  var checkoutWindowMin = 60;
   // What the server counts as finishing early. Taken from the same setting it
-  // uses, so the warning and the record can never disagree.
-  var graceMin = 5;
+  // uses, so the warning and the record can never disagree. The 10 here is
+  // only what is shown before that fetch lands -- but it should be the
+  // number that is actually live, or the first paint tells a different
+  // story from the second.
+  var graceMin = 10;
   function loadSettings() {
-    return api('/rest/v1/attendance_settings?select=grace_min,reason_edit_window_min,no_checkout_alert_min,timezone')
+    return api('/rest/v1/attendance_settings?select=grace_min,reason_edit_window_min,no_checkout_alert_min,checkout_window_min,timezone')
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (rows) {
         if (rows && rows[0]) {
           if (rows[0].grace_min != null) graceMin = rows[0].grace_min;
           if (rows[0].reason_edit_window_min != null) reasonWindowMin = rows[0].reason_edit_window_min;
-          if (rows[0].no_checkout_alert_min != null) checkoutGraceMin = rows[0].no_checkout_alert_min;
+          var w = rows[0].checkout_window_min;
+          if (w == null) w = rows[0].no_checkout_alert_min;
+          if (w != null) checkoutWindowMin = w;
         }
       }).catch(function () {});
   }
@@ -712,6 +722,28 @@
     var m = Math.floor(sec / 60), r = sec % 60;
     return m + ':' + (r < 10 ? '0' : '') + r;
   }
+  // mm:ss was right at two minutes and is nonsense at twenty-four hours --
+  // "1439:58" is not a thing anybody reads as a day. Coarse units until the
+  // last hour, then the seconds matter again.
+  function leftText(sec) {
+    if (sec >= 7200) {
+      var h = Math.round(sec / 3600);
+      return h >= 24 && h % 24 === 0 ? (h / 24) + (h === 24 ? ' day' : ' days')
+                                     : h + ' hours';
+    }
+    if (sec >= 3600) {
+      var hh = Math.floor(sec / 3600), mm = Math.round((sec % 3600) / 60);
+      return hh + 'h ' + mm + 'm';
+    }
+    return mmss(sec);
+  }
+  // The same span said as a length of time rather than a countdown.
+  function windowText() {
+    var m = reasonWindowMin;
+    if (m % 1440 === 0 && m >= 1440) { var d = m / 1440; return d + (d === 1 ? ' day' : ' days'); }
+    if (m % 60 === 0 && m >= 60) { var h = m / 60; return h + (h === 1 ? ' hour' : ' hours'); }
+    return m + ' minutes';
+  }
 
   function explainBox(s) {
     var list = alertsFor(s.id);
@@ -725,8 +757,8 @@
           + reasonChips(a)
           + '<textarea class="reason" rows="2" placeholder="Anything to add? (optional)"></textarea>'
           + '<button class="btn small-btn" data-send="' + esc(a.id) + '">Send reason</button>'
-          + '<div class="hint">You can change this for ' + reasonWindowMin
-          + ' minutes after sending.</div>'
+          + '<div class="hint">You can change this for ' + windowText()
+          + ' after sending \u2014 until your admin reviews it.</div>'
           + '</div>';
       }
 
@@ -741,7 +773,7 @@
         + (left > 0
             ? '<button class="btn small-btn edit" data-edit="' + esc(a.id) + '">Change</button>'
               + '<div class="hint">Locked in <b data-countdown="' + esc(a.id) + '">'
-              + mmss(left) + '</b></div>'
+              + leftText(left) + '</b></div>'
             : '<div class="hint">🔒 Locked in. With your admin now.</div>')
         + '</div>';
     }).join('');
@@ -769,7 +801,7 @@
       + '<textarea class="reason" rows="2"></textarea>'
       + '<button class="btn small-btn" data-send="' + esc(id) + '">Save change</button>'
       + '<div class="hint">Locked in <b data-countdown="' + esc(id) + '">'
-      + mmss(secondsLeft(a)) + '</b></div>';
+      + leftText(secondsLeft(a)) + '</b></div>';
     var ta = box.querySelector('textarea');
     ta.value = a.worker_reason || '';
     ta.focus();
@@ -786,17 +818,25 @@
   function startCountdowns() {
     if (countdownTimer) clearInterval(countdownTimer);
     if (!document.querySelector('[data-countdown]')) return;
+    // Every second only matters near the end of the window. At twenty-four
+    // hours the text does not change for a minute at a time, and a phone in
+    // somebody's pocket should not be repainting it sixty times a minute.
+    var soonest = Infinity;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-countdown]'), function (el) {
+      var a0 = myAlerts.filter(function (x) { return x.id === el.getAttribute('data-countdown'); })[0];
+      if (a0) soonest = Math.min(soonest, secondsLeft(a0));
+    });
     countdownTimer = setInterval(function () {
       var any = false;
       Array.prototype.forEach.call(document.querySelectorAll('[data-countdown]'), function (el) {
         var a = myAlerts.filter(function (x) { return x.id === el.getAttribute('data-countdown'); })[0];
         if (!a) return;
         var left = secondsLeft(a);
-        el.textContent = mmss(left);
+        el.textContent = leftText(left);
         if (left > 0) any = true;
       });
       if (!any) { clearInterval(countdownTimer); countdownTimer = null; loadToday(); }
-    }, 1000);
+    }, soonest > 3600 ? 30000 : 1000);
   }
 
   // ── Leave ──────────────────────────────────────────────────────────────
@@ -2975,7 +3015,7 @@
     var ended = minutesPastEnd(s);
     if (s.status === 'absent') return 'absent';
     if (!p['in'])  return ended > 0 ? 'missed_in' : 'in';
-    if (!p['out']) return ended > checkoutGraceMin ? 'missed_out' : 'out';
+    if (!p['out']) return ended > checkoutWindowMin ? 'missed_out' : 'out';
     return 'done';
   }
   // Say what specifically is closed. "Nothing more to do" reads as a

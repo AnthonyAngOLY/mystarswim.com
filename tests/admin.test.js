@@ -3563,20 +3563,39 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // person at the desk to treat a maybe like a certainty.
   await step('leave applied for and leave approved tint the roster differently', async () => {
     const r = await page.evaluate(() => {
-      const WEEK = '2026-11-30';          // a Monday
+      // NEXT WEEK, WORKED OUT FROM TODAY -- not a date typed into the file.
+      // This read '2026-11-30' with leave on the days after it, and passed
+      // for as long as those days were still ahead. On 4 December the Thursday
+      // became yesterday, the cell stopped offering "Add a session" because
+      // the roster will not book a day that has gone, and the suite reported
+      // that approved leave now refuses a session. Nothing had changed but
+      // the calendar.
+      const iso = (d) => {
+        const x = new Date(d); x.setHours(12, 0, 0, 0);
+        return new Date(x.getTime() - x.getTimezoneOffset() * 60000)
+                 .toISOString().slice(0, 10);
+      };
+      const monday = new Date(); monday.setHours(12, 0, 0, 0);
+      const dow = monday.getDay() === 0 ? 7 : monday.getDay();   // Mon = 1
+      monday.setDate(monday.getDate() + (8 - dow));              // always ahead
+      const day = (n) => {
+        const d = new Date(monday); d.setDate(d.getDate() + n); return iso(d);
+      };
+      const WEEK = iso(monday);
+      window.__lvDays = [0,1,2,3,4,5,6].map(day);
       const rows = [
         { id: 'r1', crew_id: 'e1', leave_type_id: 'lt1', status: 'pending',
-          start_date: '2026-12-01', end_date: '2026-12-01' },
+          start_date: day(1), end_date: day(1) },
         { id: 'r2', crew_id: 'e1', leave_type_id: 'lt1', status: 'approved',
-          start_date: '2026-12-03', end_date: '2026-12-04' },
+          start_date: day(3), end_date: day(4) },
         // Settled the other way: neither of these means anybody is away.
         { id: 'r3', crew_id: 'e1', leave_type_id: 'lt1', status: 'rejected',
-          start_date: '2026-12-05', end_date: '2026-12-05' },
+          start_date: day(5), end_date: day(5) },
         { id: 'r4', crew_id: 'e1', leave_type_id: 'lt1', status: 'cancelled',
-          start_date: '2026-12-06', end_date: '2026-12-06' },
+          start_date: day(6), end_date: day(6) },
         // TWO REQUESTS ON ONE DAY. The approved one is the firmer fact.
         { id: 'r5', crew_id: 'e1', leave_type_id: 'lt1', status: 'pending',
-          start_date: '2026-12-03', end_date: '2026-12-03' }
+          start_date: day(3), end_date: day(3) }
       ];
       let host = document.getElementById('lv-host');
       if (host) host.remove();
@@ -3611,7 +3630,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (cells.length !== 7)
       throw new Error('expected seven day cells, got ' + cells.length);
 
-    // Mon 30 Nov, Tue 1 Dec, Wed 2, Thu 3, Fri 4, Sat 5, Sun 6
+    // Mon none, Tue applied for, Wed none, Thu and Fri approved,
+    // Sat rejected, Sun cancelled.
     const want = ['', 'rost-leave-applied', '', 'rost-leave-approved',
                   'rost-leave-approved', '', ''];
     for (let i = 0; i < 7; i++) {
@@ -3633,8 +3653,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/Annual leave/.test(cells[3].title))
       throw new Error('the tooltip does not name the kind of leave: ' + cells[3].title);
     // A multi-day request says its span; a single day does not need to.
-    if (!/2026-12-03 to 2026-12-04/.test(cells[4].title))
-      throw new Error('a multi-day request does not say how long it runs: ' + cells[4].title);
+    const span = await page.evaluate(() => window.__lvDays[3] + ' to ' + window.__lvDays[4]);
+    if (!cells[4].title.includes(span))
+      throw new Error('a multi-day request does not say how long it runs: wanted "'
+        + span + '" in ' + cells[4].title);
 
     // AND IT STILL TAKES A SESSION. Leave gets cancelled, and an office
     // sometimes rosters against a pending request on purpose.

@@ -19006,6 +19006,28 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
   // entered; the rest need a pay decision.
   const NEEDS_TIME = { no_checkin:'in', no_checkout:'out' };
 
+  // Function declarations, not consts: these are read from JSX above their
+  // own position in the file, and a const read before its line throws at
+  // render -- which is how this app went down on sign-in twice.
+  //
+  // How long a coach still has, roughly. Read from the alert's age rather
+  // than from attendance_settings, because the question here is not "what
+  // is the window" but "is an answer still plausibly coming". Six hours is
+  // a shift and a sleep; past that, nobody is about to type.
+  function alertAgeMin(a){
+    const t = a && (a.raised_at || a.created_at);
+    if(!t) return Infinity;
+    return (Date.now() - new Date(t).getTime()) / 60000;
+  }
+  function reasonStillComing(a){ return alertAgeMin(a) < 360; }
+  function alertAgeText(a){
+    const m = alertAgeMin(a);
+    if(!isFinite(m)) return 'some time';
+    if(m < 90) return Math.max(1, Math.round(m)) + ' min';
+    const h = Math.round(m / 60);
+    return h + (h === 1 ? ' hour' : ' hours');
+  }
+
   const fmt = iso => new Date(iso).toLocaleString('en-GB',
     { day:'numeric', month:'short', hour:'numeric', minute:'2-digit', hour12:true });
   const hhmm = t => String(t||'').slice(0,5);
@@ -19287,6 +19309,22 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
                 {modal.a.worker_reason && <> {modal.a.worker_reason_code ? '— ' : ''}
                   <i>{modal.a.worker_reason}</i></>}
               </div>
+            </div>}
+
+          {/* SETTLING SHUTS THE DOOR ON THEM. set_my_alert_reason refuses
+              anything but an open alert, which is what makes a day-long
+              editing window safe -- but it also means a review made before
+              the coach has typed is the last word, and they have no way
+              left to say what happened. At two minutes that could not
+              really happen. At twenty-four hours it can, so say so while
+              the alert is still young enough that an answer is coming. */}
+          {!modal.a.worker_reason && !modal.a.worker_reason_code && reasonStillComing(modal.a) &&
+            <div className="small" style={{padding:'8px 11px',marginTop:10,borderRadius:8,
+                 background:'var(--amber-bg,#FFFBEB)',border:'1px solid var(--amber-bd,#FCD34D)',
+                 color:'var(--amber-tx,#B45309)'}}>
+              They have not given a reason yet, and this was raised{' '}
+              {alertAgeText(modal.a)} ago. Settling it now locks them out of
+              giving one.
             </div>}
 
           <div className="field"><label>Your note <span className="subtle" style={{fontWeight:400}}>(optional)</span></label>

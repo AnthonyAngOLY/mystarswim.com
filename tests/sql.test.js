@@ -2689,6 +2689,105 @@ const FILES = [
 
       mayCall('attendance_actor_name()');
     } },
+  { file: 'supabase_attendance_windows.sql',
+    probe: () => {
+      // §1 -- the numbers Anthony asked for are on the row, not just in
+      // a column default somebody will read and believe.
+      const set = JSON.parse(q(`select row_to_json(x) from (
+        select grace_min, reason_edit_window_min, checkout_window_min,
+               no_checkout_alert_min from attendance_settings where id) x`));
+      if (set.grace_min !== 10)
+        throw new Error('grace is ' + set.grace_min + ' minutes, not 10');
+      if (set.reason_edit_window_min !== 1440)
+        throw new Error('the reason window is ' + set.reason_edit_window_min
+          + ' minutes, not a day');
+      if (set.checkout_window_min !== 60)
+        throw new Error('the tap window is ' + set.checkout_window_min + ', not 60');
+      // THE SPLIT IS THE POINT. If these two are the same number the file
+      // has not actually separated the tap window from the alert, and an
+      // hour on one is an hour on the other -- which is the thing that
+      // would let a check-in land an hour after a session ended.
+      if (set.checkout_window_min === set.no_checkout_alert_min)
+        throw new Error('the tap window and the alert threshold are still the '
+          + 'same number, so nothing was split');
+
+      // §2 -- a re-run must not walk over a later decision by the office.
+      q(`update attendance_settings set grace_min = 7 where id`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_attendance_windows.sql')}`);
+      if (q(`select grace_min from attendance_settings where id`) !== '7')
+        throw new Error('re-running the file reset a value the office had changed');
+      q(`update attendance_settings set grace_min = 10 where id`);
+
+      // §3 -- the lock that makes a day-long window safe. Signed in as the
+      // worker, because set_my_alert_reason answers to the caller.
+      q(`update _test_state set app_user = coalesce(app_user, gen_random_uuid())`);
+      const uid = q(`select auth.uid()`);
+      const emp = q(`select id from admin_employees limit 1`);
+      q(`update admin_employees set auth_user_id = '${uid}' where id = '${emp}'`);
+      // attendance_my_crew_id() answers from _test_state.crew in this
+      // fixture, so THIS is what "signed in as that coach" means here --
+      // set_my_alert_reason refuses an alert that is not the caller's.
+      q(`update _test_state set crew = '${emp}'`);
+      const sh = q(`insert into shifts (crew_id, shift_date, start_time, end_time,
+                                        location_id, category_id)
+                    select '${emp}', current_date, '09:00', '11:00',
+                           (select id from locations limit 1),
+                           (select id from shift_categories limit 1)
+                    returning id`);
+      const al = q(`insert into alerts (shift_id, crew_id, type)
+                    values ('${sh}', '${emp}', 'late') returning id`);
+
+      q(`select set_my_alert_reason('${al}', 'Bus broke down', 'transport')`);
+      // Still open, so a correction is allowed a day later -- which is the
+      // whole change. Backdated past the OLD two minutes to prove the new
+      // window is what is being read.
+      q(`update alerts set worker_reason_at = now() - interval '40 minutes' where id = '${al}'`);
+      q(`select set_my_alert_reason('${al}', 'Bus broke down on Jalan Sultan', 'transport')`);
+      if (!/Jalan Sultan/.test(q(`select worker_reason from alerts where id = '${al}'`)))
+        throw new Error('a correction 40 minutes later was refused, so the window '
+          + 'is still the old two minutes');
+
+      // §4 -- EVERY save leaves a trail. At two minutes a rewrite was a
+      // typo; across a day it is a changed story.
+      const trail = q(`select count(*) from audit_log
+                        where table_name = 'alerts' and record_id = '${al}'
+                          and action in ('reason_given','reason_changed')`);
+      if (Number(trail) < 2)
+        throw new Error('two saves left ' + trail + ' audit rows; a rewritten reason '
+          + 'has to be recoverable');
+      if (!/Bus broke down$/.test(q(`select before_json->>'worker_reason' from audit_log
+                                      where record_id = '${al}' and action = 'reason_changed'
+                                      order by at desc limit 1`)))
+        throw new Error('the log kept no record of what the reason said before');
+
+      // §5 -- settled is shut, whatever the clock says.
+      q(`update alerts set status = 'resolved' where id = '${al}'`);
+      let shut = false;
+      try { q(`select set_my_alert_reason('${al}', 'Actually I overslept', 'other')`); }
+      catch (e) { shut = /already reviewed/i.test(String(e.message)); }
+      if (!shut)
+        throw new Error('a reviewed alert still took a new reason -- the office can '
+          + 'read one thing and find another, which is what the short window used '
+          + 'to prevent');
+
+      // §6 -- and the refusal when the window really has passed is a
+      // sentence, not "The 1440 minutes ... have passed".
+      const al2 = q(`insert into alerts (shift_id, crew_id, type)
+                     values ('${sh}', '${emp}', 'no_checkout') returning id`);
+      q(`select set_my_alert_reason('${al2}', 'Forgot', 'forgot')`);
+      q(`update alerts set worker_reason_at = now() - interval '2 days' where id = '${al2}'`);
+      let msg = '';
+      try { q(`select set_my_alert_reason('${al2}', 'Changed my mind', 'other')`); }
+      catch (e) { msg = String(e.message); }
+      if (!/passed/.test(msg))
+        throw new Error('an expired window did not refuse: ' + msg);
+      if (/1440/.test(msg))
+        throw new Error('the refusal counts in minutes a day at a time: ' + msg);
+      if (!/1 day/.test(msg))
+        throw new Error('the refusal does not say how long they had: ' + msg);
+
+      callableByWorkerNotPublic('set_my_alert_reason(uuid, text, text)');
+    } },
   { file: 'supabase_module_visibility.sql',
     probe: () => {
       // The check constraint is the whole point: hiding Settings takes
@@ -2836,6 +2935,19 @@ function mayCall(sig) {
   if (q(`select has_function_privilege('service_role', 'public.${sig}', 'execute')`) !== 't')
     throw new Error(sig + ' cannot be called by service_role — the Edge Function '
       + 'would answer "we could not check that just now"');
+}
+
+// The other half of the same question. set_my_alert_reason is called by
+// the COACH'S PHONE with their own JWT, so the role that matters is
+// `authenticated`, not service_role -- and `public` must not have it,
+// because the anon key is printed in every page we serve.
+function callableByWorkerNotPublic(sig) {
+  if (q(`select has_function_privilege('authenticated', 'public.${sig}', 'execute')`) !== 't')
+    throw new Error(sig + ' cannot be called by authenticated — the phone would be '
+      + 'refused by the database on a function written for it');
+  if (q(`select has_function_privilege('public', 'public.${sig}', 'execute')`) === 't')
+    throw new Error(sig + ' is callable by public, which is the anon key printed in '
+      + 'every page we serve');
 }
 
 // One scalar back, trimmed. -tA so there is no table drawing to parse.

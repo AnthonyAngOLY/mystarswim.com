@@ -212,6 +212,118 @@ const FOUND = {
     if (!/at least one swimmer/i.test(r.body.error || '')) throw new Error(r.body.error);
   });
 
+  // ───────────────────────────────────────────────────────────────────────
+  // punch: the windows a tap is accepted in.
+  //
+  // These are the thresholds supabase_attendance_windows.sql moved, and
+  // every one of them is a comparison against a clock in a file nobody can
+  // run by eye. The case that matters most is the last: a session the scan
+  // has already written off as absent must refuse a check-in, because
+  // accepting one flipped the session to "late" while the absence alert
+  // stayed open against it.
+  // ───────────────────────────────────────────────────────────────────────
+  const PUNCH = { fn: 'punch' };
+  const USER  = { id: 'auth-1' };
+  // A session that ran 10:00-11:00 today, at a pool the caller is standing in.
+  const today = new Date().toISOString().slice(0, 10);
+  const POOL  = { id: 'loc-1', name: 'Main Pool', lat: 4.6, lng: 101.1, radius_m: 300 };
+
+  // Minutes from now, as a time-of-day string in the +08:00 zone the
+  // function is configured for. The shift is placed RELATIVE TO NOW so the
+  // suite does not pass in the morning and fail after lunch.
+  const hhmm = (offsetMin) => {
+    const t = new Date(Date.now() + offsetMin * 60000 + 8 * 3600000);
+    return t.toISOString().slice(11, 19);
+  };
+
+  const punchClient = (shift, punches, settings) => stubClient({
+    user: USER,
+    missing: ['crew'],
+    rpc: { roster_week_is_live: async () => ({ data: true, error: null }) },
+    rows: {
+      admin_employees: { data: { id: 'crew-1' }, error: null },
+      shifts: { data: Object.assign({
+        id: 'sh-1', crew_id: 'crew-1', shift_date: today,
+        location_id: 'loc-1', status: 'scheduled',
+        late_min: 0, early_min: 0, is_void: false
+      }, shift), error: null },
+      attendance_settings: { data: Object.assign({
+        grace_min: 10, checkin_window_min: 30,
+        no_checkin_alert_min: 15, no_checkout_alert_min: 30,
+        checkout_window_min: 60, default_radius_m: 300,
+        timezone: 'Asia/Kuala_Lumpur'
+      }, settings || {}), error: null },
+      locations: { data: POOL, error: null },
+      punches: { data: punches || [], error: null }
+    },
+    insert: { punches: { data: { id: 'p-new', punched_at: new Date().toISOString() }, error: null } }
+  });
+
+  const tap = (shift, punches, type, settings) =>
+    post(load(punchClient(shift, punches, settings), ENV, PUNCH),
+         { shift_id: 'sh-1', type, lat: POOL.lat, lng: POOL.lng, accuracy_m: 8 }, 'jwt');
+
+  await step('a check-out 45 minutes after the end is accepted on a 60-minute window', async () => {
+    const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
+                        [{ id: 'p1', type: 'in' }], 'out');
+    if (r.status !== 200) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
+  });
+
+  await step('and refused once the window has passed', async () => {
+    const r = await tap({ start_time: hhmm(-135), end_time: hhmm(-75) },
+                        [{ id: 'p1', type: 'in' }], 'out');
+    if (r.status !== 409) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
+    if (!/ask your admin/i.test(r.body.error || '')) throw new Error(r.body.error);
+  });
+
+  // The split is the point: before it, one setting did both, so an hour on
+  // the tap window was an hour on the alert as well.
+  await step('the tap window is read, not the alert threshold', async () => {
+    const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
+                        [{ id: 'p1', type: 'in' }], 'out',
+                        { no_checkout_alert_min: 30, checkout_window_min: 60 });
+    if (r.status !== 200)
+      throw new Error('a 45-minute-late tap was judged against the 30-minute alert '
+        + 'threshold instead of the 60-minute tap window: ' + JSON.stringify(r.body));
+  });
+
+  await step('a database without the new column still works, on the old number', async () => {
+    const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
+                        [{ id: 'p1', type: 'in' }], 'out',
+                        { checkout_window_min: null });
+    if (r.status !== 409)
+      throw new Error('with no checkout_window_min the function must fall back to '
+        + 'no_checkout_alert_min (30), which a 45-minute-late tap is past: '
+        + JSON.stringify(r.body));
+  });
+
+  await step('a session already recorded absent refuses a check-in', async () => {
+    const r = await tap({ start_time: hhmm(-70), end_time: hhmm(-10), status: 'absent' },
+                        [], 'in');
+    if (r.status !== 409)
+      throw new Error('a check-in landed on an absent session; it would read "late" '
+        + 'while the absence alert stayed open: ' + JSON.stringify(r.body));
+    if (!/already recorded as missed/i.test(r.body.error || '')) throw new Error(r.body.error);
+  });
+
+  await step('a scheduled session in the same minute still accepts one', async () => {
+    const r = await tap({ start_time: hhmm(-70), end_time: hhmm(-10), status: 'scheduled' },
+                        [], 'in');
+    if (r.status !== 200)
+      throw new Error('the absent guard caught a session that is not absent: '
+        + JSON.stringify(r.body));
+  });
+
+  await step('10 minutes of grace: a tap at 9 past is on time, 12 past is late', async () => {
+    const ok = await tap({ start_time: hhmm(-9), end_time: hhmm(51) }, [], 'in');
+    if (ok.body.late_min !== 0)
+      throw new Error('9 minutes in was called late by ' + ok.body.late_min);
+    const late = await tap({ start_time: hhmm(-12), end_time: hhmm(48) }, [], 'in');
+    if (!(late.body.late_min > 0))
+      throw new Error('12 minutes in was not late, so grace is not 10: '
+        + JSON.stringify(late.body));
+  });
+
   console.log(fail ? fail + ' FAILED' : 'all green');
   process.exit(fail ? 1 : 0);
 })();

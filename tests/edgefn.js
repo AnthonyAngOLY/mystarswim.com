@@ -75,10 +75,13 @@ function load(client, env, opts) {
 }
 
 // POST a JSON body and read the JSON back, the way the browser does.
-async function post(handler, body) {
+// `jwt` adds the Authorization header a signed-in caller sends; functions
+// that do not read it are unaffected.
+async function post(handler, body, jwt) {
+  const headers = { 'content-type': 'application/json' };
+  if (jwt) headers['Authorization'] = 'Bearer ' + jwt;
   const res = await handler(new Request('https://x/functions/v1/fn', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body)
+    method: 'POST', headers, body: JSON.stringify(body)
   }));
   let json = null;
   try { json = JSON.parse(await res.text()); } catch (_e) { json = null; }
@@ -93,6 +96,16 @@ function stubClient(opts) {
   const calls = { rpc: [], insert: [], upsert: [], select: [] };
   const client = {
     calls,
+    // Supabase's auth namespace, as much of it as a function uses. A test
+    // that gives no `user` is an unauthenticated caller, which is a case
+    // worth being able to write.
+    auth: {
+      getUser: async (jwt) => {
+        calls.rpc.push(['auth.getUser', jwt]);
+        return o.user ? { data: { user: o.user }, error: null }
+                      : { data: null, error: { message: 'bad jwt' } };
+      }
+    },
     // Returns a THENABLE, not a Promise, because that is what
     // supabase-js returns. PostgrestBuilder implements `then` and
     // nothing else -- no `catch`, no `finally`. Handing back a real
@@ -123,7 +136,17 @@ function stubClient(opts) {
     // after the lookup learned to read students said
     // "db.from(...).select(...).eq(...).neq is not a function".
     from: (table) => {
-      const answer = () => ((o.rows || {})[table]) || { data: [], error: null };
+      const answer = () => {
+        const r = (o.rows || {})[table];
+        if (r) return r;
+        // `missing` names tables this database does not have, so a
+        // function that probes for one (crewTable) takes the branch it
+        // would take in production rather than matching the first name.
+        if ((o.missing || []).indexOf(table) >= 0) {
+          return { data: null, error: { message: 'relation "' + table + '" does not exist' } };
+        }
+        return { data: [], error: null };
+      };
       const q = {
         _table: table, _filters: {},
         select() { calls.select.push([table, q._filters]); return q; },

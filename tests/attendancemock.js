@@ -500,8 +500,14 @@ http.createServer((req, res) => {
     });
   }
   if (p === '/rest/v1/shifts')              return send(res, 200, JSON.stringify(filterShifts(u.searchParams)));
+  // The live values after supabase_attendance_windows.sql: ten minutes of
+  // grace, a day to explain, and a tap window that is NOT the same number
+  // as the alert threshold -- which is the thing the split exists for, so
+  // a mock that made them equal could not catch the phone reading the
+  // wrong one.
   if (p === '/rest/v1/attendance_settings') return send(res, 200, JSON.stringify(
-    [{ grace_min: 5, reason_edit_window_min: 2, no_checkout_alert_min: 30, timezone: TZ }]));
+    [{ grace_min: 10, reason_edit_window_min: 1440, no_checkout_alert_min: 30,
+       checkout_window_min: 60, timezone: TZ }]));
   if (p === '/rest/v1/alerts') {
     if (req.method === 'PATCH') {
       let body = '';

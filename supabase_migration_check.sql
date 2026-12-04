@@ -616,6 +616,18 @@ chk (ord, file, adds, state) as (values
   (102, 'supabase_module_visibility.sql', 'the office chooses which scheduler modules it uses',
       case when to_regclass('public.module_settings') is not null
              and to_regprocedure('public.can_set_modules()') is not null
+           then 'IN' else 'NOT IN' end),
+  -- Marked on the COLUMN, not on the values. grace_min being 10 is a
+  -- setting an office may legitimately change back; checkout_window_min
+  -- existing at all is what this file did, and nothing else adds it.
+  (103, 'supabase_attendance_windows.sql',
+        'an hour to tap out, a day to explain, and the two windows split apart',
+      case when exists (select 1 from information_schema.columns
+                         where table_schema = 'public'
+                           and table_name   = 'attendance_settings'
+                           and column_name  = 'checkout_window_min')
+             and exists (select 1 from fn
+                          where n = 'set_my_alert_reason' and src like '%reason_changed%')
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════
