@@ -1122,9 +1122,19 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         + JSON.stringify(Object.keys(r)));
     if (!/deduction/i.test(r.docked))
       throw new Error('the docked card does not say so: ' + r.docked);
-    if (!r.waiting)
-      throw new Error('a session still waiting on the admin is not drawn amber: '
-        + JSON.stringify(Object.keys(r)));
+    // AMBER IS NOT A HISTORY COLOUR ANY MORE. A session nobody has settled
+    // is not history; it is pinned to Today under "Still open", and that is
+    // where the amber lives. History carrying one too is the duplication
+    // this change exists to remove.
+    if (r.waiting)
+      throw new Error('an unsettled session is still listed in History: ' + r.waiting);
+    await page.locator('#mainNav button[data-view="Today"]').click();
+    await page.waitForTimeout(900);
+    const amber = await page.evaluate(() =>
+      document.querySelectorAll('#openEarlierList .card.o-waiting').length);
+    if (!amber)
+      throw new Error('a session still waiting on the admin is drawn amber nowhere '
+        + '-- not in History, and not on Today either');
   });
 
   await step('a settled alert no longer offers a reason box that cannot work', async () => {
@@ -1147,14 +1157,14 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     // sent. A coach must be able to answer yesterday's alert today, which
     // is the whole reason History carries the box at all.
     const r = await page.evaluate(() => {
-      for (const c of document.querySelectorAll('#historyList .card')) {
+      for (const c of document.querySelectorAll('#openEarlierList .card')) {
         if (c.classList.contains('o-waiting'))
           return { box: !!c.querySelector('.explain'),
                    send: !!c.querySelector('[data-send]') };
       }
       return null;
     });
-    if (!r) throw new Error('no waiting session in History to check');
+    if (!r) throw new Error('no waiting session under "Still open" to check');
     if (!r.box || !r.send)
       throw new Error('an open alert on an earlier day offers no way to explain it: '
         + JSON.stringify(r));
@@ -1189,6 +1199,93 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         throw new Error('a countdown reads "' + t + '", which is minutes past the '
           + 'point anybody reads them as time');
     }
+  });
+
+  // ── Where an unsettled session lives, and why a box is shut ──────────
+  //
+  // Anthony's rule: a reviewed session is history; one nobody has looked at
+  // yet stays in front of the coach with a pill saying so. The banner this
+  // replaces pointed at History, which is a tab nobody opens on the way
+  // into a lesson.
+  await step('an earlier session nobody has settled stays on Today', async () => {
+    // The review steps above settle alerts, and these steps are about what
+    // an UNSETTLED one does. Put the fixture back first, or this reads the
+    // leftovers of somebody else's test.
+    await wrote('?clear=1');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#mainNav button[data-view="Today"]').click();
+    await page.waitForTimeout(900);
+    const r = await page.evaluate(() => {
+      const wrap = document.getElementById('openEarlier');
+      if (!wrap || wrap.classList.contains('hidden')) return null;
+      return Array.prototype.map.call(
+        document.querySelectorAll('#openEarlierList .card'),
+        c => ({ pills: Array.prototype.map.call(c.querySelectorAll('.pill'),
+                                                p => p.textContent.trim()),
+                box: !!c.querySelector('.explain') }));
+    });
+    if (!r || !r.length)
+      throw new Error('nothing is pinned to Today, so an unsettled session is '
+        + 'only reachable from a tab nobody opens');
+    if (!r.some(c => c.box))
+      throw new Error('a pinned session offers no way to answer it');
+  });
+
+  await step('and carries a pill saying which side it waits on', async () => {
+    const pills = await page.evaluate(() =>
+      Array.prototype.map.call(
+        document.querySelectorAll('#openEarlierList .pill'), p => p.textContent.trim()));
+    const joined = pills.join(' | ');
+    if (!/Needs a reason|With your admin/.test(joined))
+      throw new Error('no pill tells the coach whether anything is required of '
+        + 'them: ' + joined);
+  });
+
+  await step('History holds what is finished, and says where the rest went', async () => {
+    await page.locator('#mainNav button[data-view="History"]').click();
+    await page.waitForTimeout(1200);
+    const r = await page.evaluate(() => ({
+      waiting: document.querySelectorAll('#historyList .card.o-waiting').length,
+      note: (document.querySelector('#historyList .note.info') || {}).textContent || ''
+    }));
+    if (r.waiting)
+      throw new Error(r.waiting + ' unsettled session(s) are still listed in History '
+        + 'as well as on Today, so answering one screen leaves the other looking '
+        + 'unanswered');
+    if (!/Still open/.test(r.note))
+      throw new Error('History drops them without saying where they went: ' + r.note);
+  });
+
+  // THE TWO LOCKS ARE NOT THE SAME LOCK, and "with your admin now" was
+  // told to both. One of them is a clock the coach could have beaten.
+  await step('a box shut by the clock says so, in the window it was shut by', async () => {
+    await page.locator('#mainNav button[data-view="Today"]').click();
+    await page.waitForTimeout(900);
+    const hints = await page.evaluate(() =>
+      Array.prototype.map.call(
+        document.querySelectorAll('#openEarlierList .explain.locked .hint'),
+        el => el.textContent.trim()));
+    if (!hints.length)
+      throw new Error('no expired reason box on screen to read');
+    const joined = hints.join(' | ');
+    if (!/\bday\b|\bhour|\bminutes\b/.test(joined))
+      throw new Error('a locked box does not name the window that shut it: ' + joined);
+    if (/reviewed/i.test(joined))
+      throw new Error('a box shut by the clock claims an admin reviewed it, which '
+        + 'nobody has: ' + joined);
+  });
+
+  await step('an unanswered alert urges rather than merely offers', async () => {
+    const urge = await page.evaluate(() => {
+      const el = document.querySelector('.explain.needed .urge');
+      return el ? el.textContent.trim() : '';
+    });
+    if (!urge)
+      throw new Error('an unanswered alert gives no reason to answer it');
+    if (!/admin/i.test(urge))
+      throw new Error('the urging does not say what happens if they say nothing: '
+        + urge);
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

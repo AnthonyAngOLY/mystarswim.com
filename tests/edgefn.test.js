@@ -274,6 +274,23 @@ const FOUND = {
                         [{ id: 'p1', type: 'in' }], 'out');
     if (r.status !== 409) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
     if (!/ask your admin/i.test(r.body.error || '')) throw new Error(r.body.error);
+    // A REFUSAL THAT DOES NOT SAY HOW LONG THEY HAD IS A REFUSAL THEY WILL
+    // ARGUE WITH. "Check-in opens 30 minutes before the session starts"
+    // already names its own parameter a few lines up in the same file;
+    // these two said "too long" and left the coach to guess.
+    if (!/\b60 minutes\b/.test(r.body.error || ''))
+      throw new Error('the refusal does not say what the window was: ' + r.body.error);
+    if (r.body.window_min !== 60)
+      throw new Error('and does not hand the number back for the phone to use: '
+        + JSON.stringify(r.body));
+  });
+
+  await step('a check-in after the window names it too', async () => {
+    const r = await tap({ start_time: hhmm(-135), end_time: hhmm(-75) }, [], 'in');
+    if (r.status !== 409) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
+    if (!/\b60 minutes\b/.test(r.body.error || ''))
+      throw new Error('a refused check-in does not say what the window was: '
+        + r.body.error);
   });
 
   // The split is the point: before it, one setting did both, so an hour on

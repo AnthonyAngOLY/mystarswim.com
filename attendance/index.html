@@ -491,6 +491,13 @@
   .explain.locked .ask{color:var(--slate-tx)}
   .explain.locked .said{color:var(--slate-tx)}
   .explain .ask{font-size:13px; font-weight:700; color:var(--amber-tx)}
+  /* The ask alone reads as a notification. This says what happens if they
+     ignore it, which is the part that makes anybody type. */
+  .explain .urge{font-size:12.5px; margin-top:3px; color:var(--amber-tx); font-weight:600}
+  .explain.needed{border-width:2px}
+  .still-open-h{margin-top:22px}
+  .p-needs{background:var(--amber-bg); color:var(--amber-tx); border-color:var(--amber-bd)}
+  .p-withadmin{background:var(--slate-bg); color:var(--slate-tx); border-color:var(--slate-bd)}
   .explain.done .ask{color:var(--green-tx)}
   .explain .said{font-size:13.5px; margin-top:4px; color:var(--text)}
   .explain .hint{font-size:11.5px; margin-top:4px; opacity:.75}
@@ -725,6 +732,17 @@
       <p class="sub" id="todayDate"></p>
       <div id="punchMsg"></div>
       <div id="todayList"></div>
+      <!-- EARLIER SESSIONS THAT ARE STILL OPEN. They used to be a line of
+           text pointing at History, which is a tab nobody opens on the way
+           into a lesson. A session nobody has reviewed is unfinished
+           business, so it stays on the screen the coach actually looks at
+           until it is settled. -->
+      <div id="openEarlier" class="hidden">
+        <h2 class="still-open-h">Still open</h2>
+        <p class="sub">Earlier sessions nobody has settled yet. They stay here
+          until your admin reviews them.</p>
+        <div id="openEarlierList"></div>
+      </div>
     </div>
 
     <div id="viewClasses" class="hidden">

@@ -69,7 +69,13 @@ const SHIFTS = [
   { id: 'sh-acc', shift_date: addDays(TODAY, -2), start_time: '09:00:00', end_time: '11:00:00',
     status: 'incomplete', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
   { id: 'sh-ded', shift_date: addDays(TODAY, -3), start_time: '09:00:00', end_time: '11:00:00',
-    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } }
+    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
+  // al-2's session. It had no row here at all, so the alert existed with
+  // nothing to draw it against -- fine while the only question was how many
+  // alerts there were, useless now that an unsettled session has to appear
+  // as a card on Today.
+  { id: 'sh-2', shift_date: addDays(TODAY, -4), start_time: '14:00:00', end_time: '16:00:00',
+    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Private' } }
 ];
 
 // Who is on with me, as the database would answer: one row per
@@ -162,11 +168,19 @@ const ALERTS = [
     resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
     shift_snapshot: { shift_date: TODAY, start_time: '09:00:00', end_time: '12:30:00',
                       location_name: 'Main Pool', category_name: 'Teaching' } },
+  // OPEN, ANSWERED, AND THE DAY TO CHANGE IT HAS RUN OUT. The one state
+  // where the app must name which of the two locks it is: nobody has
+  // reviewed this, so "with your admin now" would be a lie, and it is the
+  // clock that shut it. Kept on al-2 rather than added as a third alert --
+  // the admin list asserts how many are open, and a fixture that grows a
+  // row to prove a point breaks the test next door.
   { id: 'al-2', shift_id: 'sh-2', crew_id: ME, type: 'absent', status: 'open',
-    raised_at: TODAY + 'T06:10:00Z', worker_reason: 'Car would not start.',
+    raised_at: addDays(TODAY, -4) + 'T06:10:00Z', worker_reason: 'Car would not start.',
     worker_reason_code: 'transport',
+    worker_reason_at: addDays(TODAY, -3) + 'T06:20:00Z',
     resolution_action: null, pay_treatment: null, remark: null, resolved_at: null,
-    shift_snapshot: { shift_date: TODAY, start_time: '14:00:00', end_time: '16:00:00',
+    shift_snapshot: { shift_date: addDays(TODAY, -4), start_time: '14:00:00',
+                      end_time: '16:00:00',
                       location_name: 'Main Pool', category_name: 'Teaching' } },
   // Already settled, one each way, so the coach side has both colours to
   // draw without the test having to drive the admin flow first.
@@ -356,6 +370,17 @@ function filterShifts(params) {
   let rows = SHIFTS.slice();
   const crew = params.get('crew_id');
   if (crew && crew.startsWith('eq.') && crew.slice(3) !== ME) return [];
+  // id=in.(a,b,c) -- how the app asks for a named handful of sessions.
+  // Ignoring it meant "Still open" was handed EVERY session in the fixture
+  // and looked right for the wrong reason: a test asserting that something
+  // is pinned there cannot tell a correct filter from no filter at all.
+  const id = params.get('id');
+  if (id && id.startsWith('in.(')) {
+    const want = id.slice(4, -1).split(',').map(x => x.replace(/^"|"$/g, ''));
+    rows = rows.filter(r => want.indexOf(r.id) >= 0);
+  } else if (id && id.startsWith('eq.')) {
+    rows = rows.filter(r => r.id === id.slice(3));
+  }
   for (const [k, v] of params) {
     if (k !== 'shift_date') continue;
     if (v.startsWith('gte.')) rows = rows.filter(s => s.shift_date >= v.slice(4));

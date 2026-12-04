@@ -198,12 +198,18 @@ Deno.serve(async (req) => {
       if (shift.status === "absent") {
         return json({
           error: "This session is already recorded as missed. Ask your admin to record your time.",
+          reason: "already_absent",
         }, 409);
       }
       // After the session has ended there is nothing to check into; the admin
       // enters a missed punch instead (source='admin', remark required).
       if (now > new Date(endsAt.getTime() + checkoutWindowMin * 60000)) {
-        return json({ error: "This session has ended. Ask your admin to record your time." }, 409);
+        return json({
+          error: `Check-in closed ${checkoutWindowMin} minutes after this session ended. `
+               + `Ask your admin to record your time.`,
+          reason: "window_closed",
+          window_min: checkoutWindowMin,
+        }, 409);
       }
     } else {
       if (!hasIn)  return json({ error: "Check in before you check out." }, 409);
@@ -216,7 +222,10 @@ Deno.serve(async (req) => {
       // anything, so past the window it goes to the admin.
       if (now > new Date(endsAt.getTime() + checkoutWindowMin * 60000)) {
         return json({
-          error: "Too long after the session ended. Ask your admin to record your check-out time.",
+          error: `Check-out closed ${checkoutWindowMin} minutes after this session ended. `
+               + `Ask your admin to record your check-out time.`,
+          reason: "window_closed",
+          window_min: checkoutWindowMin,
         }, 409);
       }
     }

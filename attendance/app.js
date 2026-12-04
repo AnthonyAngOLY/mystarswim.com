@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 35;
+  var BUILD = 36;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -465,23 +465,27 @@
       todayShifts = res[0] || [];
       var buddies = res[1] || [];
       myAlerts = res[2] || [];
-      // Anything still unexplained that is NOT on today's list — an absence is
-      // almost always yesterday, so without this it would be unreachable.
+      // Anything still OPEN that is not on today's list. Not just the ones
+      // waiting on a reason: an alert nobody has settled is unfinished
+      // whichever side it is waiting on, and a coach should be able to see
+      // that their absence last Tuesday is still hanging rather than
+      // discover it in a pay run.
       var todayIds = todayShifts.map(function (x) { return x.id; });
-      var elsewhere = myAlerts.filter(function (a) {
-        return needsReason(a) && todayIds.indexOf(a.shift_id) === -1;
-      }).length;
+      var earlierIds = [];
+      myAlerts.forEach(function (a) {
+        if (a.status !== 'open' || !ALERT_ASK[a.type]) return;
+        if (todayIds.indexOf(a.shift_id) >= 0) return;
+        if (earlierIds.indexOf(a.shift_id) < 0) earlierIds.push(a.shift_id);
+      });
       // punch() writes its green confirmation here and then calls this, so
       // rebuilding the box blindly wiped it within the second: the worker
       // taps, sees the line flash, and taps again to be sure it took. Carry
       // it over, above whatever else needs saying.
       var confirmed = $('punchMsg').querySelector('.note.ok');
-      $('punchMsg').innerHTML = elsewhere
-        ? '<div class="note info">' + elsewhere + ' earlier session'
-          + (elsewhere === 1 ? '' : 's') + ' still need'
-          + (elsewhere === 1 ? 's' : '') + ' a reason — see <b>History</b>.</div>'
-        : '';
+      $('punchMsg').innerHTML = '';
       if (confirmed) $('punchMsg').insertBefore(confirmed, $('punchMsg').firstChild);
+
+      renderOpenEarlier(earlierIds);
 
       if (!todayShifts.length) {
         $('todayList').innerHTML = '<p class="empty">No sessions scheduled today.</p>';
@@ -492,6 +496,58 @@
     }).catch(function (e) {
       $('todayList').innerHTML = '<div class="note err">' + esc(e.message) + '</div>';
     });
+  }
+
+  // THE PILL IS THE WHOLE POINT OF PINNING THEM. A card that merely
+  // reappears is a card somebody scrolls past; one that says which side it
+  // is waiting on is a card they either act on or stop worrying about.
+  function attentionPill(shiftId) {
+    if (!openAlerts(shiftId)) return '';
+    return needsAction(shiftId)
+      ? '<span class="pill p-needs">Needs a reason</span>'
+      : '<span class="pill p-withadmin">With your admin</span>';
+  }
+
+  // Earlier sessions carrying an open alert, drawn under today's list.
+  // Deliberately NOT the Today card: the punch buttons on that card are
+  // dead for a session whose window shut hours ago, and a dead button is
+  // worse than no button.
+  function renderOpenEarlier(ids) {
+    var wrap = $('openEarlier'), box = $('openEarlierList');
+    if (!wrap || !box) return;
+    if (!ids.length) { wrap.classList.add('hidden'); box.innerHTML = ''; return; }
+    wrap.classList.remove('hidden');
+    box.innerHTML = '<p class="empty">Loading…</p>';
+    api('/rest/v1/shifts?select=id,shift_date,start_time,end_time,status,late_min,'
+        + 'early_min,remark,locations(name)&id=in.(' + ids.join(',') + ')'
+        + '&order=shift_date.desc,start_time.desc')
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        if (!rows.length) { wrap.classList.add('hidden'); box.innerHTML = ''; return; }
+        box.innerHTML = rows.map(openEarlierCard).join('');
+        wireExplain(box);
+        startCountdowns();
+      })
+      .catch(function (e) {
+        box.innerHTML = '<div class="note err">' + esc(e.message) + '</div>';
+      });
+  }
+  function openEarlierCard(s) {
+    var bits = [];
+    if (s.late_min)  bits.push('Late ' + s.late_min + ' min');
+    if (s.early_min) bits.push('Left early ' + s.early_min + ' min');
+    if (s.remark)    bits.push('Admin note: ' + s.remark);
+    return ''
+      + '<div class="card s-' + esc(s.status) + outcomeCls(s.id) + '">'
+      +   '<div class="time">' + esc(prettyDate(s.shift_date)) + '</div>'
+      +   '<div class="loc">' + esc(prettyTime(s.start_time)) + ' \u2013 '
+      +     esc(prettyTime(s.end_time)) + ' \u00b7 '
+      +     esc((s.locations && s.locations.name) || '') + '</div>'
+      +   (bits.length ? '<div class="meta">' + esc(bits.join(' \u00b7 ')) + '</div>' : '')
+      +   '<div style="margin-top:8px"><span class="pill p-' + esc(s.status) + '">'
+      +     esc(statusLabel(s.status)) + '</span> ' + attentionPill(s.id) + '</div>'
+      +   explainBox(s)
+      + '</div>';
   }
 
   // Anything of theirs still awaiting a decision. RLS already limits this to
@@ -667,6 +723,33 @@
       return a.shift_id === shiftId && a.status === 'open' && ALERT_ASK[a.type];
     });
   }
+  // Still waiting on THEM, as opposed to waiting on the office. Drives the
+  // pill on the card and whether an earlier session is pinned to Today.
+  function needsAction(shiftId) {
+    return alertsFor(shiftId).some(needsReason);
+  }
+  function openAlerts(shiftId) {
+    return alertsFor(shiftId).length;
+  }
+
+  // WHY A BOX IS SHUT, IN THE PARAMETER THAT SHUT IT.
+  //
+  // There are exactly two ways to lose the right to write a reason, and a
+  // coach standing at a poolside is owed the real one. "Locked in. With
+  // your admin now." was true of both and explained neither -- somebody
+  // who had been reviewed in ten minutes read it as the clock running
+  // out, and somebody whose day had passed read it as the office having
+  // decided, which nobody had.
+  //
+  // The database raises these as its own two refusals, in the same order:
+  // status <> 'open', then the window. This says the same thing before
+  // they tap rather than after.
+  function lockedBecause(a) {
+    if (a.status !== 'open')
+      return 'Your admin has reviewed this. It is closed.';
+    return 'The ' + windowText() + ' to change your reason has passed. '
+         + 'What you wrote stands, and it is with your admin.';
+  }
 
   // ── What the admin decided, in the colour of the card ──────────────────
   // Anthony's rule, and it is about a coach being able to stop wondering:
@@ -752,13 +835,20 @@
       var ask = esc(ALERT_ASK[a.type] || 'Needs an explanation.');
 
       if (needsReason(a)) {
-        return '<div class="explain" data-alert="' + esc(a.id) + '">'
+        // URGED, not merely offered. Nothing here is refused yet -- a first
+        // reason can be given at any time while the alert is open, however
+        // old it is -- so the only honest pressure is what it costs to say
+        // nothing, which is that the office decides without them.
+        return '<div class="explain needed" data-alert="' + esc(a.id) + '">'
           + '<div class="ask">' + ask + '</div>'
+          + '<div class="urge">Tell us what happened. Until you do, your admin '
+          + 'reviews this without your side of it.</div>'
           + reasonChips(a)
           + '<textarea class="reason" rows="2" placeholder="Anything to add? (optional)"></textarea>'
           + '<button class="btn small-btn" data-send="' + esc(a.id) + '">Send reason</button>'
-          + '<div class="hint">You can change this for ' + windowText()
-          + ' after sending \u2014 until your admin reviews it.</div>'
+          + '<div class="hint">You can change it for ' + windowText()
+          + ' after sending \u2014 or until your admin reviews it, whichever comes '
+          + 'first.</div>'
           + '</div>';
       }
 
@@ -774,7 +864,7 @@
             ? '<button class="btn small-btn edit" data-edit="' + esc(a.id) + '">Change</button>'
               + '<div class="hint">Locked in <b data-countdown="' + esc(a.id) + '">'
               + leftText(left) + '</b></div>'
-            : '<div class="hint">🔒 Locked in. With your admin now.</div>')
+            : '<div class="hint">🔒 ' + esc(lockedBecause(a)) + '</div>')
         + '</div>';
     }).join('');
   }
@@ -3277,8 +3367,25 @@
     ]).then(function (res) {
       var rows = res[0] || [];
       myAlerts = res[1] || [];
-      if (!rows.length) { box.innerHTML = '<p class="empty">Nothing in the last 30 days.</p>'; return; }
-      box.innerHTML = rows.map(function (s) {
+      // HISTORY IS WHAT IS FINISHED. A session with an open alert is not
+      // history, it is unfinished business, and it is on Today under
+      // "Still open" -- so it is not listed twice. Showing it in both
+      // places is how a coach answers the same alert on one screen and
+      // then finds it apparently unanswered on the other.
+      var pinned = rows.filter(function (s) { return openAlerts(s.id); }).length;
+      rows = rows.filter(function (s) { return !openAlerts(s.id); });
+      var pinnedNote = pinned
+        ? '<div class="note info">' + pinned + ' earlier session'
+          + (pinned === 1 ? ' is' : 's are') + ' still open and waiting \u2014 '
+          + (pinned === 1 ? 'it is' : 'they are') + ' on <b>Today</b>, under '
+          + '\u201cStill open\u201d.</div>'
+        : '';
+      if (!rows.length) {
+        box.innerHTML = pinnedNote
+          + '<p class="empty">Nothing settled in the last 30 days.</p>';
+        return;
+      }
+      box.innerHTML = pinnedNote + rows.map(function (s) {
         var bits = [];
         if (s.late_min)  bits.push('Late ' + s.late_min + ' min');
         if (s.early_min) bits.push('Left early ' + s.early_min + ' min');
