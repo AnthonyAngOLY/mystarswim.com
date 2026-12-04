@@ -3449,6 +3449,180 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'until somebody enters them');
   });
 
+  // ── Two outcomes that are not a pay decision ──────────────────────────
+  //
+  // A last-minute MC and a session rostered to the wrong end time were
+  // both settled the same way: "no deduction" and a sentence in the note.
+  // That pays the person and records nothing a report can use -- the MC
+  // is not on their leave record, and the wrong roster still credits the
+  // wrong hours, because hours come from the roster.
+  //
+  // The handlers are props, so the fixture can hold the dialog to WHAT IT
+  // SENT rather than to the dialog closing tidily.
+  const ROUTE = await page.evaluate(async () => {
+    const C = 'e1aaaaaa-0000-0000-0000-000000000001';
+    const sent = { leave: null, roster: null, resolve: null };
+    const sh = (id, date, start, end, status) => ({
+      id, crew_id: C, shift_date: date, start_time: start, end_time: end,
+      status, late_min: 0, early_min: 0, is_void: false,
+      location_id: 'loc1', category_id: 'cat1'
+    });
+    const props = {
+      employees: [{ id: C, full_name: 'Ani Binti Osman' }],
+      categories: [{ id: 'cat1', name: 'Regular' }],
+      locations: [{ id: 'loc1', name: 'Main Pool' }],
+      leaveTypes: [
+        { id: 'lt-al', code: 'AL', label: 'Annual leave', is_active: true },
+        { id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true }
+      ],
+      shifts: [
+        sh('s-am', '2026-07-06', '09:00:00', '12:00:00', 'absent'),
+        sh('s-pm', '2026-07-06', '14:00:00', '17:00:00', 'absent'),
+        // Checked in, never out: they were AT this one, so it must not be
+        // offered as something to mark as leave.
+        sh('s-inc', '2026-07-06', '18:00:00', '20:00:00', 'incomplete'),
+        sh('s-bad', '2026-07-08', '13:00:00', '15:00:00', 'incomplete')
+      ],
+      alerts: [
+        { id: 'a-pm', shift_id: 's-pm', crew_id: C, type: 'absent', status: 'open',
+          raised_at: '2026-07-06T06:00:00Z', worker_reason: null, worker_reason_code: null },
+        { id: 'a-bad', shift_id: 's-bad', crew_id: C, type: 'no_checkout', status: 'open',
+          raised_at: '2026-07-08T09:00:00Z', worker_reason: null, worker_reason_code: null }
+      ],
+      filter: 'open', setFilter: () => {},
+      resolveAlert: async (a, o) => { sent.resolve = { a: a.id, o }; },
+      enterPunch: async () => {},
+      markLeave: async (ids, typeId, note) => { sent.leave = { ids, typeId, note }; },
+      correctTimes: async (id, st, en, why, inAt, outAt) => {
+        sent.roster = { id, st, en, why, inAt, outAt }; },
+      onRefresh: async () => {}
+    };
+
+    const host = document.createElement('div');
+    host.id = '__route-host';
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    root.render(React.createElement(AttendanceAlertsView, props));
+    await new Promise(r => setTimeout(r, 250));
+
+    const click = async (pred) => {
+      const b = [...document.querySelectorAll('button')].find(pred);
+      if (!b) throw new Error('no button matching');
+      b.click();
+      await new Promise(r => setTimeout(r, 180));
+    };
+    const byText = (re) => (b) => re.test(b.textContent || '');
+    const out = {};
+
+    // ── The MC route ────────────────────────────────────────────────
+    const rows = [...host.querySelectorAll('tr')];
+    const pmRow = rows.find(r => /14:00|2:00/.test(r.textContent));
+    const review = pmRow && [...pmRow.querySelectorAll('button')]
+      .find(byText(/Review/));
+    if (!review) { root.unmount(); host.remove(); return { error: 'no Review button' }; }
+    review.click();
+    await new Promise(r => setTimeout(r, 200));
+    out.settleFirst = !!document.querySelector('.modal-card');
+    out.settleText = document.querySelector('.modal-card').innerText.slice(0, 400);
+    out.payVisible = /pay treatment/i.test(out.settleText);   // the label is upper-cased by CSS
+
+    await click(byText(/This was leave/));
+    const card = document.querySelector('.modal-card');
+    out.leaveText = card.innerText;
+    // Default to MC, which is what a last-minute call-in almost always is.
+    const sel = card.querySelector('select');
+    out.defaultLeave = sel && sel.value;
+    // Mark the whole day.
+    const scope = [...card.querySelectorAll('select')][1];
+    scope.value = 'day';
+    scope.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 150));
+    out.dayHint = document.querySelector('.modal-card').innerText;
+    await click(byText(/Mark as leave/));
+    out.leave = sent.leave;
+
+    // ── The roster route ────────────────────────────────────────────
+    const rows2 = [...host.querySelectorAll('tr')];
+    const badRow = rows2.find(r => /13:00|1:00/.test(r.textContent));
+    [...badRow.querySelectorAll('button')].find(byText(/Review/)).click();
+    await new Promise(r => setTimeout(r, 200));
+    await click(byText(/roster was wrong/));
+    const card2 = document.querySelector('.modal-card');
+    const times = [...card2.querySelectorAll('input[type="time"]')];
+    out.prefilled = times.map(i => i.value);
+    // Save with no reason: the database refuses it and so must the screen.
+    await click(byText(/Correct and close/));
+    out.refusedNoReason = /why the times/i.test(document.querySelector('.modal-card').innerText)
+                       && !sent.roster;
+    const why = card2.querySelector('input:not([type="time"])');
+    const setV = window.__setNative || ((el, v) => {
+      const d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+      d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    setV(times[1], '17:00');
+    setV(why, 'Rostered to 15:00 in error; the class runs to 17:00');
+    await new Promise(r => setTimeout(r, 150));
+    await click(byText(/Correct and close/));
+    out.roster = sent.roster;
+
+    root.unmount(); host.remove();
+    return out;
+  });
+
+  await step('the review opens on settling, with both routes offered', async () => {
+    if (ROUTE.error) throw new Error(ROUTE.error);
+    if (!ROUTE.settleFirst) throw new Error('no dialog opened');
+    if (!ROUTE.payVisible)
+      throw new Error('the dialog no longer opens on the pay decision: '
+        + JSON.stringify(ROUTE.settleText));
+    if (!/This was leave/.test(ROUTE.leaveText || '') && !ROUTE.leave)
+      throw new Error('the leave route is not offered');
+  });
+
+  await step('a last-minute MC defaults to MC, not to the first leave type', async () => {
+    if (ROUTE.defaultLeave !== 'lt-mc')
+      throw new Error('the kind defaulted to ' + ROUTE.defaultLeave
+        + ' -- an absence somebody rang in about is almost always MC');
+  });
+
+  // HALF A DAY IS THE ORDINARY CASE, and the session they actually
+  // checked in to must not be swept into it.
+  await step('marking the day sends only the sessions with no check-in', async () => {
+    if (!ROUTE.leave) throw new Error('nothing was sent');
+    if (!ROUTE.leave.ids.includes('s-am') || !ROUTE.leave.ids.includes('s-pm'))
+      throw new Error('the missed sessions were not sent: ' + JSON.stringify(ROUTE.leave));
+    if (ROUTE.leave.ids.includes('s-inc'))
+      throw new Error('a session they checked in to was offered as leave; the database '
+        + 'refuses the whole call for one of those, so the action could only fail');
+    if (ROUTE.leave.typeId !== 'lt-mc')
+      throw new Error('the wrong leave type was sent');
+  });
+
+  await step('the roster route prefills the times it is correcting', async () => {
+    if (!ROUTE.prefilled || ROUTE.prefilled[0] !== '13:00')
+      throw new Error('the current times are not shown to correct: '
+        + JSON.stringify(ROUTE.prefilled));
+  });
+
+  // A PUBLISHED ROSTER THAT CHANGES WITH NO REASON IS WORSE THAN THE
+  // WRONG TIMES. The database refuses it; so must the screen, or the
+  // office meets a raw exception instead of a sentence.
+  await step('a correction with no reason is refused before it is sent', async () => {
+    if (!ROUTE.refusedNoReason)
+      throw new Error('a roster correction with no reason was sent to the database');
+  });
+
+  await step('and a correction carries the new end time and the reason', async () => {
+    if (!ROUTE.roster) throw new Error('nothing was sent');
+    if (ROUTE.roster.en !== '17:00')
+      throw new Error('the corrected end time did not reach the call: '
+        + JSON.stringify(ROUTE.roster));
+    if (!/class runs to 17:00/.test(ROUTE.roster.why || ''))
+      throw new Error('the reason did not reach the call');
+    if (ROUTE.roster.id !== 's-bad')
+      throw new Error('the wrong session was corrected');
+  });
+
   // ── Escape closes the top pop-up ──────────────────────────────────────
   // Twenty-eight dialogs had grown up in this bundle and three of them
   // handled Escape; the rest trapped you until you found the ✕. The hook

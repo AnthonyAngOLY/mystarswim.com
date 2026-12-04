@@ -2090,6 +2090,22 @@ function App({ currentUser, onLogout }){
       punched_at: stamp, source: 'admin', accepted: true, remark
     });
   }
+  // Two outcomes that are NOT a pay decision, so they do not go through
+  // attResolveAlert: the database does the whole job in one call and
+  // closes the alert itself. Doing half of it here and half there is how
+  // a session ends up on leave with its absence alert still open.
+  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note){
+    await rpcCall('mark_sessions_as_leave', {
+      p_shift_ids: shiftIds, p_leave_type_id: leaveTypeId, p_note: note || null });
+    await loadAttendanceAlerts();
+  }
+  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt){
+    await rpcCall('correct_shift_times', {
+      p_shift_id: shiftId, p_start: start, p_end: end, p_reason: reason,
+      p_in_at: inAt || null, p_out_at: outAt || null });
+    await loadAttendanceAlerts();
+  }
+
   async function attResolveAlert(alertRow, out){
     // The alert carries the decision; the session keeps whatever happened.
     await patchRows('alerts',{id:alertRow.id},{
@@ -5386,6 +5402,9 @@ function App({ currentUser, onLogout }){
           filter={attAlertFilter} setFilter={setAttAlertFilter}
           resolveAlert={attResolveAlert}
           enterPunch={attEnterPunch}
+          markLeave={attMarkSessionsAsLeave}
+          correctTimes={attCorrectShiftTimes}
+          leaveTypes={leaveTypes}
           onRefresh={loadAttendanceAlerts}
         />}
         {!attBlocked && attendanceSection==='report' && <AttendanceReportView
@@ -19536,7 +19555,7 @@ function ModulesPanel({ modules, hidden, onSave, canEdit }){
   </div>;
 }
 
-function AttendanceAlertsView({ alerts, shifts, locations, employees, categories, filter, setFilter, resolveAlert, enterPunch, onRefresh }){
+function AttendanceAlertsView({ alerts, shifts, locations, employees, categories, filter, setFilter, resolveAlert, enterPunch, markLeave, correctTimes, leaveTypes, onRefresh }){
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
 
@@ -19625,12 +19644,60 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
       pay_treatment: a.pay_treatment || 'none',
       remark: a.remark || '',
       time: NEEDS_TIME[a.type] === 'in' ? hhmm(snap(a).start_time) : hhmm(snap(a).end_time),
-      markAbsent: false });
+      markAbsent: false,
+      // 'settle' | 'leave' | 'roster'. Always opens on settle: the other
+      // two are deliberate choices somebody makes, not states a dialog
+      // can land in.
+      mode: 'settle', err: '' });
   }
+
+  // Sessions that day with nothing punched against them. 'incomplete'
+  // means they checked in and did not check out, which is a session they
+  // were AT -- the database refuses to mark it as leave, and offering it
+  // here would be an action whose only outcome is an error.
+  function dayCandidates(s){
+    return (shifts||[]).filter(x =>
+      x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void &&
+      ['scheduled','absent','geofence_flag'].indexOf(x.status) >= 0);
+  }
+  // <input type="time"> wants HH:MM; the column is HH:MM:SS.
+  const hhmm24 = t => String(t||'').slice(0,5);
 
   async function submit(){
     const { a, s } = modal;
     const remark = (modal.remark||'').trim();
+
+    if(modal.mode === 'leave'){
+      if(!modal.leaveTypeId){ setModal({...modal,err:'Pick a kind of leave.'}); return; }
+      const ids = modal.scope === 'day'
+        ? dayCandidates(s).map(x=>x.id)
+        : [s.id];
+      if(!ids.length){ setModal({...modal,err:'Nothing on that day can be marked.'}); return; }
+      setBusy(true);
+      try{ await markLeave(ids, modal.leaveTypeId, remark); setModal(null); }
+      catch(ex){ setModal({...modal, err:String(ex && ex.message || 'Could not mark that.')}); }
+      finally{ setBusy(false); }
+      return;
+    }
+
+    if(modal.mode === 'roster'){
+      if(!modal.newStart || !modal.newEnd){
+        setModal({...modal,err:'Both times are needed.'}); return; }
+      if(modal.newEnd <= modal.newStart){
+        setModal({...modal,err:'The session has to end after it starts.'}); return; }
+      if(!String(modal.fixReason||'').trim()){
+        setModal({...modal,err:'Say why the times are being corrected.'}); return; }
+      setBusy(true);
+      try{
+        await correctTimes(s.id, modal.newStart, modal.newEnd,
+                           modal.fixReason.trim(), null, modal.outAt || null);
+        setModal(null);
+      }
+      catch(ex){ setModal({...modal, err:String(ex && ex.message || 'Could not correct that.')}); }
+      finally{ setBusy(false); }
+      return;
+    }
+
     const needsTime = NEEDS_TIME[a.type] && !modal.markAbsent;
     // NO NOTE IS REQUIRED, on any kind, on Anthony's instruction:
     // somebody trusted enough to settle an alert is trusted enough to
@@ -19828,12 +19895,113 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               Pay treatment leads because it is the only field that
               reaches payroll. Everything below it explains it. */}
 
+          {/* ── TWO OUTCOMES THAT ARE NOT A PAY DECISION ──────────────
+              A last-minute MC and a session that was rostered wrong both
+              used to be settled as "no deduction" with a sentence in the
+              note. That pays the person, which is right, and records
+              nothing a report can use: the MC is not on their leave
+              record and the wrong roster still credits the wrong hours.
+
+              Offered first, because reaching for pay treatment is what
+              somebody does when neither of these has occurred to them. */}
+          {modal.mode==='settle' && !!markLeave && <div style={{display:'flex',gap:8,
+            flexWrap:'wrap',marginBottom:14}}>
+            <button className="btn btn-ghost small"
+              onClick={()=>setModal({...modal, mode:'leave', err:'',
+                leaveTypeId: (leaveTypes||[]).find(t=>/^MC$/i.test(t.code||''))?.id
+                           || (leaveTypes||[])[0]?.id || '',
+                scope:'session'})}>
+              This was leave…</button>
+            <button className="btn btn-ghost small"
+              onClick={()=>setModal({...modal, mode:'roster', err:'',
+                newStart: hhmm24(modal.s.start_time), newEnd: hhmm24(modal.s.end_time),
+                fixReason:'', outAt:''})}>
+              The roster was wrong…</button>
+          </div>}
+
+          {/* ── This was leave ─────────────────────────────────────── */}
+          {modal.mode==='leave' && <>
+            <div className="note small" style={{marginBottom:12}}>
+              The session goes on leave, the leave is recorded against this
+              person for that day, and this alert closes. A session they
+              actually checked in to cannot be marked — correct its times
+              instead.
+            </div>
+            <div className="field"><label>Kind of leave</label>
+              <select className="input" value={modal.leaveTypeId}
+                onChange={e=>setModal({...modal,leaveTypeId:e.target.value})}>
+                {(leaveTypes||[]).filter(t=>t.is_active!==false).map(t=>
+                  <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select></div>
+            <div className="field"><label>How much of the day</label>
+              <select className="input" value={modal.scope}
+                onChange={e=>setModal({...modal,scope:e.target.value})}>
+                <option value="session">Just this session</option>
+                <option value="day">Every session they missed that day</option>
+              </select>
+              <div className="small subtle" style={{marginTop:4}}>
+                {modal.scope==='day'
+                  ? dayCandidates(modal.s).length + ' session'
+                    + (dayCandidates(modal.s).length===1?'':'s')
+                    + ' that day have no check-in. Half a day of MC is '
+                    + 'ordinary — mark only what they missed.'
+                  : 'The rest of the day stays as it is.'}
+              </div></div>
+            <div className="field"><label>Note <span className="subtle"
+              style={{fontWeight:400}}>(optional)</span></label>
+              <input className="input" value={modal.remark}
+                placeholder="Called in at noon, MC to follow"
+                onChange={e=>setModal({...modal,remark:e.target.value})} /></div>
+          </>}
+
+          {/* ── The roster was wrong ───────────────────────────────── */}
+          {modal.mode==='roster' && <>
+            <div className="note small" style={{marginBottom:12}}>
+              Hours are credited from the roster, so this is the only thing
+              that actually pays back time somebody worked and was not
+              rostered for. The old times are kept, and the reason is not
+              optional.
+            </div>
+            <div style={{display:'flex',gap:10}}>
+              <div className="field" style={{flex:1}}><label>Starts</label>
+                <input className="input" type="time" value={modal.newStart}
+                  onChange={e=>setModal({...modal,newStart:e.target.value})} /></div>
+              <div className="field" style={{flex:1}}><label>Ends</label>
+                <input className="input" type="time" value={modal.newEnd}
+                  onChange={e=>setModal({...modal,newEnd:e.target.value})} /></div>
+            </div>
+            <div className="small subtle" style={{margin:'-4px 0 12px'}}>
+              Rostered {hhmm(modal.s.start_time)}–{hhmm(modal.s.end_time)}.
+            </div>
+            {modal.a.type==='no_checkout' && <div className="field">
+              <label>Check-out time <span className="subtle"
+                style={{fontWeight:400}}>(optional)</span></label>
+              <input className="input" type="time" value={modal.outAt}
+                onChange={e=>setModal({...modal,outAt:e.target.value})} />
+              <div className="small subtle" style={{marginTop:4}}>
+                They could not tap out because the window had closed against
+                the wrong end time. Record it here and the session is
+                finished in one go.
+              </div></div>}
+            <div className="field"><label>Why</label>
+              <input className="input" value={modal.fixReason} autoFocus
+                placeholder="Rostered to 3pm in error; the class runs to 5pm"
+                onChange={e=>setModal({...modal,fixReason:e.target.value})} />
+              <div className="small subtle" style={{marginTop:4}}>
+                Kept with the old times. A published roster that changes with
+                no reason recorded is worse than the wrong times were.
+              </div></div>
+          </>}
+
+          {modal.err && <div className="note err small"
+            style={{marginBottom:12}}>{modal.err}</div>}
+
           {/* Shown for every kind, absences included. An absence IS a pay
               decision and nothing else — the question "was this unpaid
               leave" does not belong here, because unpaid leave is asked for
               in advance and approved in Leave, not decided after the fact
               by whoever clears the alert. */}
-          <div className="field"><label>Pay treatment</label>
+          {modal.mode==='settle' && <div className="field"><label>Pay treatment</label>
             <select className="input" value={modal.pay_treatment}
               onChange={e=>setModal({...modal,pay_treatment:e.target.value})}>
               <option value="none">No deduction</option>
@@ -19844,17 +20012,17 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               {isAbsence
                 ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.'
                 : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.'}
-            </div></div>
+            </div></div>}
 
           {/* The two fields only a missed punch has. Below the pay
               decision now, not above it. */}
-          {NEEDS_TIME[t] && <label className="small" style={{display:'flex',alignItems:'center',gap:8,margin:'12px 0'}}>
+          {modal.mode==='settle' && NEEDS_TIME[t] && <label className="small" style={{display:'flex',alignItems:'center',gap:8,margin:'12px 0'}}>
             <input type="checkbox" checked={modal.markAbsent}
               onChange={e=>setModal({...modal,markAbsent:e.target.checked})} />
             They did not work this session — mark absent instead
           </label>}
 
-          {needsTime && <div className="field"><label>
+          {modal.mode==='settle' && needsTime && <div className="field"><label>
             {NEEDS_TIME[t]==='in' ? 'Check-in time' : 'Check-out time'}
           </label>
             <input className="input" type="time" value={modal.time}
@@ -19891,18 +20059,24 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               giving one.
             </div>}
 
-          <div className="field"><label>Your note <span className="subtle" style={{fontWeight:400}}>(optional)</span></label>
+          {modal.mode==='settle' && <div className="field"><label>Your note <span className="subtle" style={{fontWeight:400}}>(optional)</span></label>
             <input className="input" value={modal.remark} autoFocus
               placeholder={modal.a.worker_reason ? 'Accepted, or why not' : 'What you found out'}
               onChange={e=>setModal({...modal,remark:e.target.value})} />
             <div className="small subtle" style={{marginTop:4}}>
               Kept alongside their reason, never replacing it.
-            </div></div>
+            </div></div>}
 
           <div style={{display:'flex',gap:8,marginTop:16}}>
             <button className="btn btn-primary" disabled={busy} onClick={submit}>
-              {busy?'Saving…':'Resolve'}</button>
-            <button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button>
+              {busy ? 'Saving…'
+                : modal.mode==='leave'  ? 'Mark as leave'
+                : modal.mode==='roster' ? 'Correct and close'
+                : 'Resolve'}</button>
+            {modal.mode!=='settle'
+              ? <button className="btn btn-ghost" disabled={busy}
+                  onClick={()=>setModal({...modal,mode:'settle',err:''})}>Back</button>
+              : <button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button>}
           </div>
         </div>
       </div></div>;

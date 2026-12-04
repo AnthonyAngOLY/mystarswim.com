@@ -2848,6 +2848,143 @@ const FILES = [
         throw new Error('grace was raised past the alert threshold without complaint, '
           + 'which is exactly how this happened the first time');
     } },
+  { file: 'supabase_attendance_corrections.sql',
+    probe: () => {
+      const emp = q(`select id from admin_employees limit 1`);
+      const loc = q(`select id from locations limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      const mc  = q(`insert into leave_types (code, label, is_paid)
+                     values ('MC','Medical leave', true)
+                     on conflict (code) do update set label = excluded.label
+                     returning id`);
+      const mk = (d, st, en) => q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', date '${d}', '${st}', '${en}', '${loc}', '${cat}', 'absent')
+          returning id`);
+      // Signed in as somebody the gate lets through.
+      q(`update _test_state set app_user = coalesce(app_user, gen_random_uuid())`);
+      q(`update _test_state set crew = '${emp}'`);
+      q(`update admin_employees set auth_user_id = (select auth.uid()) where id = '${emp}'`);
+
+      // ── HALF A DAY OF MC. Two equal sessions, one marked. ────────────
+      const am = mk('2026-07-06','09:00','12:00');
+      const pm = mk('2026-07-06','14:00','17:00');
+      q(`insert into alerts (shift_id, crew_id, type) values ('${pm}','${emp}','absent')`);
+      const out = JSON.parse(q(`select mark_sessions_as_leave(array['${pm}']::uuid[],
+                                 '${mc}', 'Called in at noon')`));
+      if (out.sessions !== 1) throw new Error('marked ' + out.sessions + ' sessions');
+      if (Number(out.days) !== 0.5)
+        throw new Error('one of two equal sessions is half a day, got ' + out.days);
+      if (q(`select status from shifts where id = '${pm}'`) !== 'on_leave')
+        throw new Error('the marked session is not on leave');
+      if (q(`select status from shifts where id = '${am}'`) !== 'absent')
+        throw new Error('marking the afternoon also moved the morning, which is the '
+          + 'whole reason this works per session');
+      const lr = JSON.parse(q(`select row_to_json(x) from (
+        select days, status, source, start_date, end_date from leave_requests
+         where crew_id = '${emp}' and leave_type_id = '${mc}'
+         order by applied_at desc limit 1) x`));
+      if (Number(lr.days) !== 0.5 || lr.status !== 'approved' || lr.source !== 'office_correction')
+        throw new Error('the leave record is wrong: ' + JSON.stringify(lr));
+      if (lr.start_date !== lr.end_date)
+        throw new Error('a single day of MC was recorded as a range');
+      // THE ALERT IS CLOSED, NOT DELETED. The log still shows nobody tapped in.
+      const resolved = JSON.parse(q(`select row_to_json(x) from (
+        select status, resolution_action from alerts where shift_id = '${pm}') x`));
+      if (resolved.status !== 'resolved' || resolved.resolution_action !== 'marked_as_leave')
+        throw new Error('the absence alert was not closed as leave: '
+          + JSON.stringify(resolved));
+
+      // ── A SESSION THAT WAS WORKED IS NOT LEAVE ───────────────────────
+      const worked = mk('2026-07-07','09:00','12:00');
+      q(`insert into punches (shift_id, crew_id, type, source, accepted)
+         values ('${worked}','${emp}','in','worker', true)`);
+      let refused = false;
+      try { q(`select mark_sessions_as_leave(array['${worked}']::uuid[],'${mc}', null)`); }
+      catch (e) { refused = /have a check-in/.test(String(e.message)); }
+      if (!refused)
+        throw new Error('a session somebody checked in to was marked as leave, which '
+          + 'would sweep a morning they taught into the afternoon they missed');
+
+      // ── UNDO: VOID, DO NOT DELETE ────────────────────────────────────
+      const undone = JSON.parse(q(`select undo_session_leave(array['${pm}']::uuid[])`));
+      if (undone.sessions !== 1) throw new Error('nothing was undone');
+      if (q(`select status from shifts where id = '${pm}'`) !== 'scheduled')
+        throw new Error('the session did not go back to scheduled, so the scan will '
+          + 'never look at it again');
+      if (q(`select status from leave_requests where crew_id = '${emp}'
+               and source = 'office_correction' order by applied_at desc limit 1`)
+          !== 'cancelled')
+        throw new Error('the leave record was left standing, or deleted');
+
+      // ── A SESSION ROSTERED WRONG ─────────────────────────────────────
+      // Rostered 13:00-15:00, actually worked to 17:00. The tap-out window
+      // shut at 16:00 so there is no check-out, and the hours credited are
+      // two instead of four.
+      const bad = q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', date '2026-07-08', '13:00', '15:00', '${loc}', '${cat}',
+                  'incomplete') returning id`);
+      q(`insert into punches (shift_id, crew_id, type, source, accepted, punched_at)
+         values ('${bad}','${emp}','in','worker', true,
+                 (date '2026-07-08' + time '13:00') at time zone 'Asia/Kuala_Lumpur')`);
+      q(`insert into alerts (shift_id, crew_id, type) values ('${bad}','${emp}','no_checkout')`);
+
+      let noReason = false;
+      try { q(`select correct_shift_times('${bad}'::uuid, '13:00', '17:00', '   ')`); }
+      catch (e) { noReason = /why the times/.test(String(e.message)); }
+      if (!noReason)
+        throw new Error('a published roster was changed with no reason recorded');
+
+      const fixed = JSON.parse(q(`select correct_shift_times('${bad}'::uuid,
+        '13:00', '17:00', 'Rostered to 15:00 in error; the class runs to 17:00',
+        null, '17:00')`));
+      if (fixed.status !== 'on_time')
+        throw new Error('after the correction the session reads ' + fixed.status);
+      if (fixed.early_min !== 0 || fixed.late_min !== 0)
+        throw new Error('the punches were not re-read against the new window: '
+          + JSON.stringify(fixed));
+      // THE POINT. Hours are credited from the roster, so this is the only
+      // thing that actually pays the two hours back.
+      const hrs = q(`select extract(epoch from (end_time - start_time))/3600
+                       from shifts where id = '${bad}'`);
+      if (Number(hrs) !== 4)
+        throw new Error('the session is still ' + hrs + ' hours long, so the coach is '
+          + 'still short the two hours they worked');
+      if (q(`select status from alerts where shift_id = '${bad}'`) !== 'resolved')
+        throw new Error('the no-check-out alert the wrong roster raised is still open');
+      if (q(`select resolution_action from alerts where shift_id = '${bad}'`)
+          !== 'roster_corrected')
+        throw new Error('the alert was closed as something other than a correction');
+      // The before and after are kept, because a roster that changes
+      // silently is its own problem.
+      const trail = q(`select before_json->>'end_time' from audit_log
+                        where table_name = 'shifts' and record_id = '${bad}'
+                          and action = 'times_corrected' limit 1`);
+      if (!/15:00/.test(trail))
+        throw new Error('the old times were not recorded: ' + trail);
+
+      // A correction that does NOT answer an alert leaves it open.
+      const stillLate = q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id,
+           status, late_min)
+          values ('${emp}', date '2026-07-09', '09:00', '11:00', '${loc}', '${cat}',
+                  'late', 40) returning id`);
+      q(`insert into punches (shift_id, crew_id, type, source, accepted, punched_at)
+         values ('${stillLate}','${emp}','in','worker', true,
+                 (date '2026-07-09' + time '09:40') at time zone 'Asia/Kuala_Lumpur')`);
+      q(`insert into alerts (shift_id, crew_id, type) values ('${stillLate}','${emp}','late')`);
+      q(`select correct_shift_times('${stillLate}'::uuid, '09:00', '12:00',
+           'End time was wrong; the start was right')`);
+      if (q(`select status from alerts where shift_id = '${stillLate}'`) !== 'open')
+        throw new Error('a late alert was closed by a correction that did not make the '
+          + 'session any less late -- the roster was wrong AND they were late, and '
+          + 'closing both because one was fixed loses the second');
+
+      callableByWorkerNotPublic('mark_sessions_as_leave(uuid[], uuid, text)');
+      callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time)');
+      mayCall('mark_sessions_as_leave(uuid[], uuid, text)');
+    } },
   { file: 'supabase_public_holidays.sql',
     probe: () => {
       const y = Number(q(`select extract(year from current_date)`));

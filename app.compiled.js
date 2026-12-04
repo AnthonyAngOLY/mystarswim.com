@@ -3040,6 +3040,29 @@ function App({
       remark
     });
   }
+  // Two outcomes that are NOT a pay decision, so they do not go through
+  // attResolveAlert: the database does the whole job in one call and
+  // closes the alert itself. Doing half of it here and half there is how
+  // a session ends up on leave with its absence alert still open.
+  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note) {
+    await rpcCall('mark_sessions_as_leave', {
+      p_shift_ids: shiftIds,
+      p_leave_type_id: leaveTypeId,
+      p_note: note || null
+    });
+    await loadAttendanceAlerts();
+  }
+  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt) {
+    await rpcCall('correct_shift_times', {
+      p_shift_id: shiftId,
+      p_start: start,
+      p_end: end,
+      p_reason: reason,
+      p_in_at: inAt || null,
+      p_out_at: outAt || null
+    });
+    await loadAttendanceAlerts();
+  }
   async function attResolveAlert(alertRow, out) {
     // The alert carries the decision; the session keeps whatever happened.
     await patchRows('alerts', {
@@ -7827,6 +7850,9 @@ function App({
     setFilter: setAttAlertFilter,
     resolveAlert: attResolveAlert,
     enterPunch: attEnterPunch,
+    markLeave: attMarkSessionsAsLeave,
+    correctTimes: attCorrectShiftTimes,
+    leaveTypes: leaveTypes,
     onRefresh: loadAttendanceAlerts
   }), !attBlocked && attendanceSection === 'report' && /*#__PURE__*/React.createElement(AttendanceReportView, {
     shifts: attReportShifts,
@@ -33671,6 +33697,9 @@ function AttendanceAlertsView({
   setFilter,
   resolveAlert,
   enterPunch,
+  markLeave,
+  correctTimes,
+  leaveTypes,
   onRefresh
 }) {
   const [modal, setModal] = useState(null);
@@ -33809,15 +33838,96 @@ function AttendanceAlertsView({
       pay_treatment: a.pay_treatment || 'none',
       remark: a.remark || '',
       time: NEEDS_TIME[a.type] === 'in' ? hhmm(snap(a).start_time) : hhmm(snap(a).end_time),
-      markAbsent: false
+      markAbsent: false,
+      // 'settle' | 'leave' | 'roster'. Always opens on settle: the other
+      // two are deliberate choices somebody makes, not states a dialog
+      // can land in.
+      mode: 'settle',
+      err: ''
     });
   }
+
+  // Sessions that day with nothing punched against them. 'incomplete'
+  // means they checked in and did not check out, which is a session they
+  // were AT -- the database refuses to mark it as leave, and offering it
+  // here would be an action whose only outcome is an error.
+  function dayCandidates(s) {
+    return (shifts || []).filter(x => x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void && ['scheduled', 'absent', 'geofence_flag'].indexOf(x.status) >= 0);
+  }
+  // <input type="time"> wants HH:MM; the column is HH:MM:SS.
+  const hhmm24 = t => String(t || '').slice(0, 5);
   async function submit() {
     const {
       a,
       s
     } = modal;
     const remark = (modal.remark || '').trim();
+    if (modal.mode === 'leave') {
+      if (!modal.leaveTypeId) {
+        setModal({
+          ...modal,
+          err: 'Pick a kind of leave.'
+        });
+        return;
+      }
+      const ids = modal.scope === 'day' ? dayCandidates(s).map(x => x.id) : [s.id];
+      if (!ids.length) {
+        setModal({
+          ...modal,
+          err: 'Nothing on that day can be marked.'
+        });
+        return;
+      }
+      setBusy(true);
+      try {
+        await markLeave(ids, modal.leaveTypeId, remark);
+        setModal(null);
+      } catch (ex) {
+        setModal({
+          ...modal,
+          err: String(ex && ex.message || 'Could not mark that.')
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (modal.mode === 'roster') {
+      if (!modal.newStart || !modal.newEnd) {
+        setModal({
+          ...modal,
+          err: 'Both times are needed.'
+        });
+        return;
+      }
+      if (modal.newEnd <= modal.newStart) {
+        setModal({
+          ...modal,
+          err: 'The session has to end after it starts.'
+        });
+        return;
+      }
+      if (!String(modal.fixReason || '').trim()) {
+        setModal({
+          ...modal,
+          err: 'Say why the times are being corrected.'
+        });
+        return;
+      }
+      setBusy(true);
+      try {
+        await correctTimes(s.id, modal.newStart, modal.newEnd, modal.fixReason.trim(), null, modal.outAt || null);
+        setModal(null);
+      } catch (ex) {
+        setModal({
+          ...modal,
+          err: String(ex && ex.message || 'Could not correct that.')
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const needsTime = NEEDS_TIME[a.type] && !modal.markAbsent;
     // NO NOTE IS REQUIRED, on any kind, on Anthony's instruction:
     // somebody trusted enough to settle an alert is trusted enough to
@@ -34091,7 +34201,166 @@ function AttendanceAlertsView({
       "aria-label": "Close"
     }, "✕")), /*#__PURE__*/React.createElement("div", {
       className: "modal-body"
+    }, modal.mode === 'settle' && !!markLeave && /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: 'flex',
+        gap: 8,
+        flexWrap: 'wrap',
+        marginBottom: 14
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: () => setModal({
+        ...modal,
+        mode: 'leave',
+        err: '',
+        leaveTypeId: (leaveTypes || []).find(t => /^MC$/i.test(t.code || ''))?.id || (leaveTypes || [])[0]?.id || '',
+        scope: 'session'
+      })
+    }, "This was leave…"), /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: () => setModal({
+        ...modal,
+        mode: 'roster',
+        err: '',
+        newStart: hhmm24(modal.s.start_time),
+        newEnd: hhmm24(modal.s.end_time),
+        fixReason: '',
+        outAt: ''
+      })
+    }, "The roster was wrong…")), modal.mode === 'leave' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      className: "note small",
+      style: {
+        marginBottom: 12
+      }
+    }, "The session goes on leave, the leave is recorded against this person for that day, and this alert closes. A session they actually checked in to cannot be marked — correct its times instead."), /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "Kind of leave"), /*#__PURE__*/React.createElement("select", {
+      className: "input",
+      value: modal.leaveTypeId,
+      onChange: e => setModal({
+        ...modal,
+        leaveTypeId: e.target.value
+      })
+    }, (leaveTypes || []).filter(t => t.is_active !== false).map(t => /*#__PURE__*/React.createElement("option", {
+      key: t.id,
+      value: t.id
+    }, t.label)))), /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "How much of the day"), /*#__PURE__*/React.createElement("select", {
+      className: "input",
+      value: modal.scope,
+      onChange: e => setModal({
+        ...modal,
+        scope: e.target.value
+      })
+    }, /*#__PURE__*/React.createElement("option", {
+      value: "session"
+    }, "Just this session"), /*#__PURE__*/React.createElement("option", {
+      value: "day"
+    }, "Every session they missed that day")), /*#__PURE__*/React.createElement("div", {
+      className: "small subtle",
+      style: {
+        marginTop: 4
+      }
+    }, modal.scope === 'day' ? dayCandidates(modal.s).length + ' session' + (dayCandidates(modal.s).length === 1 ? '' : 's') + ' that day have no check-in. Half a day of MC is ' + 'ordinary — mark only what they missed.' : 'The rest of the day stays as it is.')), /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "Note ", /*#__PURE__*/React.createElement("span", {
+      className: "subtle",
+      style: {
+        fontWeight: 400
+      }
+    }, "(optional)")), /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      value: modal.remark,
+      placeholder: "Called in at noon, MC to follow",
+      onChange: e => setModal({
+        ...modal,
+        remark: e.target.value
+      })
+    }))), modal.mode === 'roster' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      className: "note small",
+      style: {
+        marginBottom: 12
+      }
+    }, "Hours are credited from the roster, so this is the only thing that actually pays back time somebody worked and was not rostered for. The old times are kept, and the reason is not optional."), /*#__PURE__*/React.createElement("div", {
+      style: {
+        display: 'flex',
+        gap: 10
+      }
     }, /*#__PURE__*/React.createElement("div", {
+      className: "field",
+      style: {
+        flex: 1
+      }
+    }, /*#__PURE__*/React.createElement("label", null, "Starts"), /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      type: "time",
+      value: modal.newStart,
+      onChange: e => setModal({
+        ...modal,
+        newStart: e.target.value
+      })
+    })), /*#__PURE__*/React.createElement("div", {
+      className: "field",
+      style: {
+        flex: 1
+      }
+    }, /*#__PURE__*/React.createElement("label", null, "Ends"), /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      type: "time",
+      value: modal.newEnd,
+      onChange: e => setModal({
+        ...modal,
+        newEnd: e.target.value
+      })
+    }))), /*#__PURE__*/React.createElement("div", {
+      className: "small subtle",
+      style: {
+        margin: '-4px 0 12px'
+      }
+    }, "Rostered ", hhmm(modal.s.start_time), "–", hhmm(modal.s.end_time), "."), modal.a.type === 'no_checkout' && /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "Check-out time ", /*#__PURE__*/React.createElement("span", {
+      className: "subtle",
+      style: {
+        fontWeight: 400
+      }
+    }, "(optional)")), /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      type: "time",
+      value: modal.outAt,
+      onChange: e => setModal({
+        ...modal,
+        outAt: e.target.value
+      })
+    }), /*#__PURE__*/React.createElement("div", {
+      className: "small subtle",
+      style: {
+        marginTop: 4
+      }
+    }, "They could not tap out because the window had closed against the wrong end time. Record it here and the session is finished in one go.")), /*#__PURE__*/React.createElement("div", {
+      className: "field"
+    }, /*#__PURE__*/React.createElement("label", null, "Why"), /*#__PURE__*/React.createElement("input", {
+      className: "input",
+      value: modal.fixReason,
+      autoFocus: true,
+      placeholder: "Rostered to 3pm in error; the class runs to 5pm",
+      onChange: e => setModal({
+        ...modal,
+        fixReason: e.target.value
+      })
+    }), /*#__PURE__*/React.createElement("div", {
+      className: "small subtle",
+      style: {
+        marginTop: 4
+      }
+    }, "Kept with the old times. A published roster that changes with no reason recorded is worse than the wrong times were."))), modal.err && /*#__PURE__*/React.createElement("div", {
+      className: "note err small",
+      style: {
+        marginBottom: 12
+      }
+    }, modal.err), modal.mode === 'settle' && /*#__PURE__*/React.createElement("div", {
       className: "field"
     }, /*#__PURE__*/React.createElement("label", null, "Pay treatment"), /*#__PURE__*/React.createElement("select", {
       className: "input",
@@ -34111,7 +34380,7 @@ function AttendanceAlertsView({
       style: {
         marginTop: 4
       }
-    }, isAbsence ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.' : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.')), NEEDS_TIME[t] && /*#__PURE__*/React.createElement("label", {
+    }, isAbsence ? 'A session they were rostered for and did not work is a deduction. Choose "No deduction" only if they told you and you agreed, and say so in the note.' : 'Recorded now so the history is complete. Nothing is calculated from it until pay rates are set up.')), modal.mode === 'settle' && NEEDS_TIME[t] && /*#__PURE__*/React.createElement("label", {
       className: "small",
       style: {
         display: 'flex',
@@ -34126,7 +34395,7 @@ function AttendanceAlertsView({
         ...modal,
         markAbsent: e.target.checked
       })
-    }), "They did not work this session — mark absent instead"), needsTime && /*#__PURE__*/React.createElement("div", {
+    }), "They did not work this session — mark absent instead"), modal.mode === 'settle' && needsTime && /*#__PURE__*/React.createElement("div", {
       className: "field"
     }, /*#__PURE__*/React.createElement("label", null, NEEDS_TIME[t] === 'in' ? 'Check-in time' : 'Check-out time'), /*#__PURE__*/React.createElement("input", {
       className: "input",
@@ -34161,7 +34430,7 @@ function AttendanceAlertsView({
         border: '1px solid var(--amber-bd,#FCD34D)',
         color: 'var(--amber-tx,#B45309)'
       }
-    }, "They have not given a reason yet, and this was raised", ' ', alertAgeText(modal.a), " ago. Settling it now locks them out of giving one."), /*#__PURE__*/React.createElement("div", {
+    }, "They have not given a reason yet, and this was raised", ' ', alertAgeText(modal.a), " ago. Settling it now locks them out of giving one."), modal.mode === 'settle' && /*#__PURE__*/React.createElement("div", {
       className: "field"
     }, /*#__PURE__*/React.createElement("label", null, "Your note ", /*#__PURE__*/React.createElement("span", {
       className: "subtle",
@@ -34192,7 +34461,15 @@ function AttendanceAlertsView({
       className: "btn btn-primary",
       disabled: busy,
       onClick: submit
-    }, busy ? 'Saving…' : 'Resolve'), /*#__PURE__*/React.createElement("button", {
+    }, busy ? 'Saving…' : modal.mode === 'leave' ? 'Mark as leave' : modal.mode === 'roster' ? 'Correct and close' : 'Resolve'), modal.mode !== 'settle' ? /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost",
+      disabled: busy,
+      onClick: () => setModal({
+        ...modal,
+        mode: 'settle',
+        err: ''
+      })
+    }, "Back") : /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost",
       onClick: () => setModal(null)
     }, "Cancel")))));

@@ -641,6 +641,13 @@ chk (ord, file, adds, state) as (values
         'a public holiday can be told from an ordinary rest day',
       case when to_regclass('public.public_holidays') is not null
              and to_regprocedure('public.can_set_holidays()') is not null
+           then 'IN' else 'NOT IN' end),
+  (106, 'supabase_attendance_corrections.sql',
+        'an absence can be marked as leave, and a mis-rostered session corrected',
+      case when to_regprocedure(
+                'public.mark_sessions_as_leave(uuid[],uuid,text)') is not null
+             and to_regprocedure(
+                'public.correct_shift_times(uuid,time,time,text,time,time)') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

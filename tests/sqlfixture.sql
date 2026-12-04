@@ -85,6 +85,13 @@ create table auth.users (
 -- tested is that the functions ask it, not how it answers.
 create table _test_state (office boolean not null default true, crew uuid,
                           may_note boolean not null default true,
+                          -- Whether this test is sitting in a seat that may
+                          -- settle an alert, mark an absence as leave, or
+                          -- correct a roster: sysadmin, centre owner or
+                          -- administrator. A scheduler is NOT one, which is
+                          -- the whole point of the gate, so it has to be
+                          -- switchable rather than always true.
+                          att_admin boolean not null default true,
                           -- The website seat a test is pretending to be.
                           -- Null means no JWT at all, which is the SQL
                           -- editor and the attendance app.
@@ -93,6 +100,14 @@ insert into _test_state (office) values (true);
 
 create or replace function can_write_office() returns boolean
 language sql stable as $$ select office from _test_state limit 1 $$;
+
+-- The attendance side's own gate. In production it reads the JWT role and
+-- falls back to a flag on the crew row; here it answers from _test_state,
+-- because what is being tested is that a function ASKS it.
+create or replace function attendance_is_admin() returns boolean
+language sql stable as $$ select att_admin from _test_state limit 1 $$;
+create or replace function attendance_is_hr() returns boolean
+language sql stable as $$ select att_admin from _test_state limit 1 $$;
 
 create or replace function is_website_login() returns boolean
 language sql stable as $$ select true $$;
@@ -533,6 +548,60 @@ create table if not exists locations (
   constraint locations_lat_range check (lat between -90 and 90)
 );
 
+-- ── The leave tables, as leave_phase1 shapes them ──────────────────────
+-- Not here before, so any migration that touched leave failed in this
+-- suite for a reason that had nothing to do with the migration. Copied
+-- from supabase_leave_phase1_migration.sql rather than invented: a
+-- fixture built to fit the code it tests proves only that they agree
+-- with each other.
+create table if not exists leave_types (
+  id                uuid primary key default gen_random_uuid(),
+  code              text not null unique,
+  label             text not null,
+  default_cap_days  numeric(5,1),
+  requires_document boolean not null default false,
+  is_paid           boolean not null default true,
+  sort_order        integer not null default 0,
+  is_active         boolean not null default true,
+  created_at        timestamptz not null default now()
+);
+
+create table if not exists leave_entitlements (
+  id            uuid primary key default gen_random_uuid(),
+  crew_id       uuid not null,
+  leave_type_id uuid not null references leave_types(id),
+  year          integer not null,
+  days_given    numeric(5,1) not null default 0,
+  note          text,
+  updated_by    uuid,
+  updated_at    timestamptz not null default now(),
+  constraint leave_entitlements_days_nonneg check (days_given >= 0),
+  constraint leave_entitlements_year_sane   check (year between 2020 and 2100),
+  constraint leave_entitlements_unique      unique (crew_id, leave_type_id, year)
+);
+
+create table if not exists leave_requests (
+  id            uuid primary key default gen_random_uuid(),
+  crew_id       uuid not null,
+  leave_type_id uuid not null references leave_types(id),
+  start_date    date not null,
+  end_date      date not null,
+  days          numeric(4,1) not null,
+  reason        text,
+  status        text not null default 'pending',
+  document_path text,
+  applied_at    timestamptz not null default now(),
+  decided_by    uuid,
+  decided_at    timestamptz,
+  decision_note text,
+  cancelled_at  timestamptz,
+  updated_at    timestamptz not null default now(),
+  constraint leave_requests_status_valid check
+    (status in ('pending','approved','rejected','cancelled')),
+  constraint leave_requests_dates_sane check (end_date >= start_date),
+  constraint leave_requests_days_positive check (days > 0)
+);
+
 create table if not exists shift_categories (
   id                       uuid primary key default gen_random_uuid(),
   name                     text not null unique,
@@ -577,8 +646,14 @@ create table if not exists shifts (
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   constraint shifts_time_order check (end_time > start_time),
+  -- 'on_leave' is leave_phase2's, and it was missing here: a session on an
+  -- approved day of leave is kept on the roster and marked, because
+  -- somebody still has to cover that pool. Without it in the fixture, any
+  -- migration that marks leave failed in this suite on a constraint the
+  -- live database does not have.
   constraint shifts_status_valid check (status in
-    ('scheduled','on_time','late','early_leave','incomplete','absent','geofence_flag')),
+    ('scheduled','on_time','late','early_leave','incomplete','absent',
+     'geofence_flag','on_leave')),
   constraint shifts_pay_treatment_valid check (pay_treatment is null or pay_treatment in ('full','half','none')),
   constraint shifts_minutes_nonneg check (late_min >= 0 and early_min >= 0)
 );
@@ -594,6 +669,14 @@ create table if not exists punches (
   crew_id      uuid references admin_employees(id),
   type         text not null,
   punched_at   timestamptz not null default now(),
+  -- Phase 1's geofence columns. Absent here, so a function that records
+  -- where a punch happened -- which every one of them does -- failed in
+  -- this suite against a table the live database does not have.
+  lat          double precision,
+  lng          double precision,
+  accuracy_m   double precision,
+  distance_m   double precision,
+  inside_fence boolean,
   accepted     boolean not null default true,
   source       text not null default 'worker',
   remark       text,
