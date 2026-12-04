@@ -628,6 +628,14 @@ chk (ord, file, adds, state) as (values
                            and column_name  = 'checkout_window_min')
              and exists (select 1 from fn
                           where n = 'set_my_alert_reason' and src like '%reason_changed%')
+           then 'IN' else 'NOT IN' end),
+  -- Marked on the CONSTRAINT. The two settings this file writes are
+  -- values an office may legitimately change; the constraint is the
+  -- thing the file installs and nothing else adds.
+  (104, 'supabase_attendance_window_values.sql',
+        'the no-check-in alert cannot fire before the coach is even late',
+      case when exists (select 1 from pg_constraint
+                         where conname = 'attendance_settings_alert_after_grace')
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

@@ -2788,6 +2788,66 @@ const FILES = [
 
       callableByWorkerNotPublic('set_my_alert_reason(uuid, text, text)');
     } },
+  { file: 'supabase_attendance_window_values.sql',
+    probe: () => {
+      // The fixture reached this file with the previous one's values, so
+      // start it from the state the LIVE database was actually in: a
+      // reason window the office had tuned to 5, and an alert threshold
+      // below grace. That is the state this file exists for.
+      const set = JSON.parse(q(`select row_to_json(x) from (
+        select grace_min, no_checkin_alert_min, reason_edit_window_min
+          from attendance_settings where id) x`));
+      if (set.reason_edit_window_min !== 1440)
+        throw new Error('the reason window is ' + set.reason_edit_window_min
+          + ' minutes; a value the office had already tuned was left alone when '
+          + 'it should have been set to the day that was asked for');
+      if (set.no_checkin_alert_min < set.grace_min)
+        throw new Error('the no-check-in alert fires at ' + set.no_checkin_alert_min
+          + ' minutes while grace runs to ' + set.grace_min
+          + ', so a punctual coach is alerted on');
+
+      // §1 -- a window the office had set to something else is still
+      // carried to a day. This is the exact miss: the previous file
+      // matched on 2, found 5, and did nothing.
+      q(`update attendance_settings set reason_edit_window_min = 5 where id`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_attendance_window_values.sql')}`);
+      if (q(`select reason_edit_window_min from attendance_settings where id`) !== '1440')
+        throw new Error('a window sitting at some other value was not carried to a day');
+
+      // §2 -- the floor lifts a too-small threshold and leaves a larger
+      // one alone, which is the difference between a floor and a number.
+      q(`update attendance_settings set no_checkin_alert_min = grace_min
+          where id`);                       // equal: legal, but no margin
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_attendance_window_values.sql')}`);
+      const lifted = Number(q(`select no_checkin_alert_min - grace_min
+                                 from attendance_settings where id`));
+      if (lifted < 5)
+        throw new Error('the alert was left ' + lifted + ' minutes past grace');
+      q(`update attendance_settings set no_checkin_alert_min = 45 where id`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_attendance_window_values.sql')}`);
+      if (q(`select no_checkin_alert_min from attendance_settings where id`) !== '45')
+        throw new Error('a deliberately wide threshold was pulled back down; this is '
+          + 'a floor, not a setting');
+
+      // §3 -- and the database refuses the broken shape outright, so it
+      // cannot come back through the settings screen or a stray update.
+      let refused = false;
+      try { q(`update attendance_settings set no_checkin_alert_min = 1 where id`); }
+      catch (e) { refused = /alert_after_grace/.test(String(e.message)); }
+      if (!refused)
+        throw new Error('an alert threshold below grace was accepted, so a punctual '
+          + 'coach can be alerted on again');
+
+      // §4 -- raising grace past the threshold is refused too. That is
+      // the direction this actually broke in: grace moved, the alert
+      // did not.
+      let refusedUp = false;
+      try { q(`update attendance_settings set grace_min = 90 where id`); }
+      catch (e) { refusedUp = /alert_after_grace/.test(String(e.message)); }
+      if (!refusedUp)
+        throw new Error('grace was raised past the alert threshold without complaint, '
+          + 'which is exactly how this happened the first time');
+    } },
   { file: 'supabase_module_visibility.sql',
     probe: () => {
       // The check constraint is the whole point: hiding Settings takes
