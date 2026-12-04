@@ -104,6 +104,16 @@ language sql stable as $$ select office from _test_state limit 1 $$;
 -- The attendance side's own gate. In production it reads the JWT role and
 -- falls back to a flag on the crew row; here it answers from _test_state,
 -- because what is being tested is that a function ASKS it.
+-- Phase 1's. A SQL function, so a missing one is a PARSE error in
+-- anything that calls it -- which is why its absence here stopped a whole
+-- migration installing rather than failing one query.
+create or replace function attendance_pay_factor(p_treatment text)
+returns numeric language sql immutable as $$
+  select case p_treatment when 'full' then 0::numeric
+                          when 'half' then 0.5::numeric
+                          else 1::numeric end;
+$$;
+
 create or replace function attendance_is_admin() returns boolean
 language sql stable as $$ select att_admin from _test_state limit 1 $$;
 create or replace function attendance_is_hr() returns boolean
@@ -572,6 +582,11 @@ create table if not exists leave_entitlements (
   leave_type_id uuid not null references leave_types(id),
   year          integer not null,
   days_given    numeric(5,1) not null default 0,
+  -- supabase_leave_opening_balance.sql's: days already taken this year
+  -- before this system was tracking them. Missing here, so any view that
+  -- reads it failed in this suite against a table the live database does
+  -- not have.
+  days_taken_before numeric(5,1) not null default 0,
   note          text,
   updated_by    uuid,
   updated_at    timestamptz not null default now(),

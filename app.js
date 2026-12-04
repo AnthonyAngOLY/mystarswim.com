@@ -786,8 +786,35 @@ function App({ currentUser, onLogout }){
     await rest(`public_holidays?id=eq.${id}`, { method:'DELETE' });
     await loadHolidaysAll();
   }
+  // ── Days in lieu ──────────────────────────────────────────────────
+  // Who worked a holiday, what the day was worth, and whether the day
+  // back has been granted. Null means the migration has not run, which
+  // the panel says rather than drawing an empty table that reads as
+  // "nobody is owed anything".
+  const [lieuRows,setLieuRows] = useState([]);
+  async function loadLieu(){
+    try{
+      const rows = await rest('rpc/holidays_worked', { method:'POST',
+        body: JSON.stringify({ p_from: leaveYear + '-01-01',
+                               p_to:   leaveYear + '-12-31' }) });
+      setLieuRows(Array.isArray(rows) ? rows : []);
+    } catch(_){ setLieuRows(null); }
+  }
+  async function grantLieu(crewId, date, days){
+    await rpcCall('grant_holiday_in_lieu',
+      { p_crew: crewId, p_date: date, p_days: days });
+    await Promise.all([loadLieu(), loadLeave()]);
+  }
+  async function revokeLieu(crewId, date){
+    await rpcCall('revoke_holiday_in_lieu', { p_crew: crewId, p_date: date });
+    await Promise.all([loadLieu(), loadLeave()]);
+  }
+  useEffect(()=>{ if(view==='leave') loadLieu(); }, [view, leaveYear]);
+
+  // The roster needs it too, to warn before somebody is put on one.
   useEffect(()=>{
-    if(view==='attendance' && attendanceSection==='holidays') loadHolidaysAll();
+    if(view==='attendance' && ['holidays','roster'].indexOf(attendanceSection)>=0)
+      loadHolidaysAll();
   }, [view, attendanceSection]);
   const [attAlerts,setAttAlerts] = useState([]);
   const [attAlertShifts,setAttAlertShifts] = useState([]);
@@ -5357,6 +5384,8 @@ function App({ currentUser, onLogout }){
         requests={leaveRequests} types={leaveTypes} employees={adminEmployees}
         filter={leaveFilter} setFilter={setLeaveFilter}
         decideLeave={decideLeave} docUrl={leaveDocUrl} onRefresh={loadLeave}
+        lieuRows={lieuRows} grantLieu={grantLieu} revokeLieu={revokeLieu}
+        leaveYear={leaveYear}
         canDecide={canApproveLeave(currentUser?.role)} />}
       {!loading && side==='system' && view==='attendance' && canSystem && <>
         <div className="sub-bar"><div className="sub-bar-inner">
@@ -5439,6 +5468,7 @@ function App({ currentUser, onLogout }){
             reach the attendance tables, handing out the app link is exactly
             what is still worth doing. */}
         {!attBlocked && attendanceSection==='roster' && <AttendanceRosterView
+          holidays={holidayAll || []}
           shifts={attShifts}
           locations={attLocations}
           categories={attCategories}
@@ -20441,7 +20471,18 @@ function RosterLiveBar({ weekStart, onChanged }){
   </div>;
 }
 
-function AttendanceRosterView({ shifts, locations, categories, employees, leaveRequests, leaveTypes, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh }){
+function AttendanceRosterView({ shifts, locations, categories, employees, leaveRequests, leaveTypes, holidays, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh }){
+  // THE SCHEDULER IS THE ONE WHO NEEDS TO KNOW, AND THE ONLY ONE WHO CAN
+  // STILL CHOOSE. Rostering somebody on a gazetted or company holiday
+  // costs the company a day back -- that is the arrangement -- and the
+  // cost is invisible at the moment it is incurred unless the grid says
+  // so. Nobody is stopped: a pool that opens on Deepavali needs
+  // somebody in it. They are told.
+  const holidayByDate = useMemo(()=>{
+    const m={}; (holidays||[]).forEach(h=>{
+      if(h.is_active === false) return; m[h.holiday_date] = h; });
+    return m;
+  }, [holidays]);
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
   const [repeatWeeks,setRepeatWeeks]=useState(1);
@@ -20652,6 +20693,7 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
     {anyLeave && <div className="rost-legend">
       <span><i className="rost-key rost-leave-applied" /> Leave applied for</span>
       <span><i className="rost-key rost-leave-approved" /> Leave approved — not in</span>
+      <span><i className="rost-key rost-holiday" /> Public holiday — working it earns a day back</span>
       <span className="subtle">Tinted days can still be rostered; leave is sometimes refused or cancelled.</span>
     </div>}
 
@@ -20679,14 +20721,27 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
             : (lv.status === 'approved' ? 'Approved leave' : 'Leave applied for')
               + ' — ' + lv.label
               + (lv.from === lv.to ? '' : ' (' + lv.from + ' to ' + lv.to + ')');
+          const hol = holidayByDate[d];
+          const holNote = hol
+            ? (hol.kind === 'company' ? 'Company closure' : 'Public holiday')
+              + ' — ' + hol.name
+              + '. Anyone rostered here earns a day back in lieu.'
+            : '';
           return <td key={d}
                      className={lv ? (lv.status === 'approved'
-                                      ? 'rost-leave-approved' : 'rost-leave-applied') : undefined}
+                                      ? 'rost-leave-approved' : 'rost-leave-applied')
+                                   : hol ? 'rost-holiday' : undefined}
                      style={{verticalAlign:'top',position:'relative',padding:'3px 4px',
                        cursor:canAdd?'pointer':'default'}}
-                     title={[lvNote, canAdd?'Add a session':(dayGone?'This day has passed':'')]
+                     title={[holNote, lvNote, canAdd?'Add a session':(dayGone?'This day has passed':'')]
                               .filter(Boolean).join(' · ')}
                      onClick={()=>{ if(canAdd) openNew(cid,d); }}>
+            {/* Drawn only where something IS rostered: an empty holiday
+                column already carries the tint and the heading, and a
+                badge in every empty cell would be the loudest thing on a
+                screen whose job is the sessions. */}
+            {hol && !!cell.length && <div className="rost-lieu" title={holNote}>
+              +1 day in lieu</div>}
             {cell.map(s => {
               // Two lines, never three: time and place up top, then category
               // and the actions. A week grid is read by scanning down a column,
@@ -21415,6 +21470,15 @@ function CrewLeaveModal({ employee, year, setYear, types, balances, saveEntitlem
       <div className="table-wrap">
         <table><thead><tr>
           <th>Leave</th><th style={{width:104,textAlign:'right'}}>Given</th>
+          {/* GIVEN IS WHAT THE OFFICE TYPED. Added is everything the
+              system worked out: days in lieu for holidays worked, days
+              carried forward, corrections. They are two columns because
+              editing the first must never touch the second -- a day in
+              lieu folded into Given would be saved back as entitlement
+              the first time anybody tabbed out of that box, and counted
+              twice for ever with nothing to say so. */}
+          <th style={{width:92,textAlign:'right'}}
+              title="Days in lieu for holidays worked, days carried forward, and any correction">Added</th>
           <th style={{width:104,textAlign:'right'}}
               title="Days already taken this year before this app was tracking them">Taken earlier</th>
           <th style={{width:62,textAlign:'right'}}>Used</th>
@@ -21437,6 +21501,19 @@ function CrewLeaveModal({ employee, year, setYear, types, balances, saveEntitlem
                 </div>
               </td>
               <td style={{textAlign:'right'}}>{numBox(t, 'days_given', given)}</td>
+              <td style={{textAlign:'right'}} className="small">
+                {(()=>{
+                  const lieu = b && b.days_in_lieu != null ? Number(b.days_in_lieu) : 0;
+                  const adj  = b && b.days_adjusted != null ? Number(b.days_adjusted) : 0;
+                  if(!lieu && !adj) return <span className="subtle">—</span>;
+                  return <span style={{fontWeight:700,
+                      color:(lieu+adj) < 0 ? '#B45309' : '#1D4ED8'}}
+                    title={[lieu ? lieu.toFixed(1)+' in lieu of holidays worked' : '',
+                            adj  ? adj.toFixed(1)+' carried forward or corrected' : '']
+                           .filter(Boolean).join(' · ')}>
+                    {(lieu+adj) > 0 ? '+' : ''}{(lieu+adj).toFixed(1)}</span>;
+                })()}
+              </td>
               <td style={{textAlign:'right'}}>{numBox(t, 'days_taken_before', before)}</td>
               <td style={{textAlign:'right'}} className="small">{used.toFixed(1)}
                 {used > here && <div className="small subtle" style={{fontSize:10}}>
@@ -21463,7 +21540,92 @@ function CrewLeaveModal({ employee, year, setYear, types, balances, saveEntitlem
 
 // The approval queue. Pending first, because that is the only state anybody
 // has to do something about.
-function AdminLeaveView({ requests, types, employees, filter, setFilter, decideLeave, docUrl, onRefresh, canDecide }){
+// ── Who is owed a day back, and who has had it ──────────────────────────
+// Granting is deliberately a decision somebody makes rather than
+// something that happens on its own. A session on a holiday can still be
+// voided, corrected or marked as leave afterwards, and a day granted
+// automatically at the moment the roster was written would have to be
+// chased back every time one of those happened.
+function LieuPanel({ rows, employees, year, grant, revoke, canDecide }){
+  const [busy,setBusy] = useState('');
+  const [err,setErr]   = useState('');
+  const [showDone,setShowDone] = useState(false);
+  const empById = useMemo(()=>{ const m={};
+    (employees||[]).forEach(e=>{m[e.id]=e;}); return m; }, [employees]);
+
+  if(rows === null) return <div className="card" style={{marginBottom:14}}>
+    <div style={{fontWeight:800,marginBottom:4}}>Days in lieu</div>
+    <div className="note warn small">
+      Not in this database yet. Run <code>supabase_holiday_in_lieu.sql</code>,
+      then <code>supabase_rls_guard.sql</code> after it.
+    </div></div>;
+
+  const owed = (rows||[]).filter(r=>Number(r.granted_days||0) <= 0);
+  const done = (rows||[]).filter(r=>Number(r.granted_days||0) >  0);
+  if(!owed.length && !done.length) return null;
+
+  const line = (r, granted) => {
+    const key = r.crew_id + '|' + r.shift_date;
+    const credit = Number(r.day_credit||0);
+    return <tr key={key}>
+      <td className="small">{r.shift_date}</td>
+      <td style={{fontWeight:600}}>{(empById[r.crew_id]||{}).full_name || 'Unknown'}</td>
+      <td className="small">{r.holiday}
+        <span className="subtle"> · {r.holiday_kind==='company' ? 'company closure'
+          : r.holiday_kind==='state' ? 'Perak' : 'national'}</span></td>
+      <td style={{textAlign:'right',fontWeight:700}}>
+        {granted ? Number(r.granted_days).toFixed(1) : credit.toFixed(1)}</td>
+      <td style={{textAlign:'right'}}>
+        {!canDecide ? <span className="subtle small">—</span>
+         : granted
+          ? <button className="btn btn-ghost small" disabled={busy===key}
+              onClick={async()=>{ setErr(''); setBusy(key);
+                try{ await revoke(r.crew_id, r.shift_date); }
+                catch(e){ setErr(String(e.message||e)); }
+                finally{ setBusy(''); } }}>Take back</button>
+          : <button className="btn btn-primary small" disabled={busy===key}
+              onClick={async()=>{ setErr(''); setBusy(key);
+                try{ await grant(r.crew_id, r.shift_date, credit); }
+                catch(e){ setErr(String(e.message||e)); }
+                finally{ setBusy(''); } }}>
+              {busy===key ? 'Granting…' : 'Grant ' + credit.toFixed(1) + ' day'}</button>}
+      </td>
+    </tr>;
+  };
+
+  return <div className="card" style={{marginBottom:14}}>
+    <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginBottom:8}}>
+      <div style={{fontWeight:800}}>Days in lieu — {year}</div>
+      {!!owed.length && <span className="small" style={{background:'#FFFBEB',
+        color:'#B45309',border:'1px solid #FCD34D',borderRadius:999,
+        padding:'1px 9px',fontWeight:800}}>{owed.length} owed</span>}
+      {!!done.length && <button className="btn btn-ghost small" style={{marginLeft:'auto'}}
+        onClick={()=>setShowDone(v=>!v)}>
+        {showDone ? 'Hide' : 'Show'} {done.length} already granted</button>}
+    </div>
+    <div className="small subtle" style={{marginBottom:8}}>
+      Somebody who worked a public holiday or a company closure gets the day
+      back as annual leave. The amount is what the day was actually worth —
+      one of two sessions deducted in full is half a day, and half a day is
+      what is offered.
+    </div>
+    {err && <div className="note err small" style={{marginBottom:8}}>{err}</div>}
+    {!owed.length && <div className="small" style={{color:'#047857',fontWeight:600}}>
+      Every holiday worked this year has had its day back.</div>}
+    {(!!owed.length || showDone) && <div className="table-wrap"><table className="table">
+      <thead><tr>
+        <th style={{width:100}}>Date</th><th>Worker</th><th>Holiday</th>
+        <th style={{width:70,textAlign:'right'}}>Days</th>
+        <th style={{width:130}}></th>
+      </tr></thead>
+      <tbody>
+        {owed.map(r=>line(r,false))}
+        {showDone && done.map(r=>line(r,true))}
+      </tbody></table></div>}
+  </div>;
+}
+
+function AdminLeaveView({ requests, types, employees, filter, setFilter, decideLeave, docUrl, onRefresh, canDecide, lieuRows, grantLieu, revokeLieu, leaveYear }){
   const [modal,setModal]=useState(null);
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
@@ -21514,6 +21676,14 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
         You can see these but not decide them — that needs the HR Admin or Sysadmin role.
       </div>}
     </div>
+
+    {/* ── Days in lieu ──────────────────────────────────────────────
+        Working a gazetted or company holiday earns the day back. It used
+        to be an arrangement in somebody's memory: no entitlement moved,
+        and a coach querying their balance in November was arguing from
+        memory too. This is the list it comes off. */}
+    <LieuPanel rows={lieuRows} employees={employees} year={leaveYear}
+      grant={grantLieu} revoke={revokeLieu} canDecide={canDecide} />
 
     {rows.length===0
       ? <div className="empty" style={{padding:30}}>

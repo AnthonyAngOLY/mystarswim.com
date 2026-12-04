@@ -3038,6 +3038,151 @@ const FILES = [
       callableByWorkerNotPublic('can_set_holidays()');
       mayCall('can_set_holidays()');
     } },
+  { file: 'supabase_holiday_in_lieu.sql',
+    probe: () => {
+      const y = Number(q(`select extract(year from current_date)`));
+      const emp = q(`select id from admin_employees limit 1`);
+      const loc = q(`select id from locations limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      const al  = q(`insert into leave_types (code, label, is_paid, sort_order)
+                     values ('AL','Annual leave', true, 1)
+                     on conflict (code) do update set label = excluded.label
+                     returning id`);
+      const hol = `${y}-12-21`;
+      q(`insert into public_holidays (holiday_date, name, kind)
+         values (date '${hol}', 'Company closure day', 'company')
+         on conflict (holiday_date) do nothing`);
+      q(`update _test_state set crew = '${emp}'`);
+      q(`insert into leave_entitlements (crew_id, leave_type_id, year, days_given)
+         values ('${emp}','${al}',${y},14)
+         on conflict (crew_id, leave_type_id, year) do update set days_given = 14`);
+
+      // ── A holiday nobody worked earns nothing ────────────────────────
+      if (q(`select count(*) from holidays_worked(date '${y}-01-01', date '${y}-12-31')`) !== '0')
+        throw new Error('a holiday with no sessions on it is already owed back');
+
+      // ── Worked it: two sessions, both credited ───────────────────────
+      const mk = (st, en, status) => q(`insert into shifts
+        (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+        values ('${emp}', date '${hol}', '${st}', '${en}', '${loc}', '${cat}', '${status}')
+        returning id`);
+      mk('09:00','12:00','on_time');
+      const pm = mk('14:00','17:00','on_time');
+      const row = JSON.parse(q(`select row_to_json(x) from (
+        select * from holidays_worked(date '${y}-01-01', date '${y}-12-31')) x`));
+      if (Number(row.day_credit) !== 1)
+        throw new Error('a holiday worked in full is not a full day: ' + row.day_credit);
+      if (Number(row.granted_days) !== 0)
+        throw new Error('nothing has been granted yet, but it reads ' + row.granted_days);
+      if (row.holiday !== 'Company closure day')
+        throw new Error('a COMPANY closure does not count, and it must: the office '
+          + 'shutting the pool is the same bargain as a gazetted day');
+
+      // ── Grant it, and grant it again ─────────────────────────────────
+      const g1 = JSON.parse(q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${hol}')`));
+      if (g1.already) throw new Error('the first grant said it was already there');
+      const g2 = JSON.parse(q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${hol}')`));
+      if (!g2.already)
+        throw new Error('pressing the button twice granted two days');
+      if (q(`select count(*) from leave_adjustments
+               where crew_id = '${emp}' and kind = 'holiday_in_lieu'`) !== '1')
+        throw new Error('the ledger holds more than one row for one holiday');
+
+      // ── And the allowance says so, with a reason attached ────────────
+      if (Number(q(`select leave_days_allowed('${emp}'::uuid,'${al}'::uuid,${y})`)) !== 15)
+        throw new Error('14 days plus a day in lieu is not reading as 15');
+      const note = q(`select note from leave_adjustments
+                       where crew_id = '${emp}' and kind = 'holiday_in_lieu'`);
+      if (!/Company closure day/.test(note))
+        throw new Error('the extra day does not say where it came from: ' + note);
+
+      // THE LEDGER, NOT A BUMPED NUMBER. days_given must be untouched, or
+      // next year nobody can say why the allowance is 15 and not 14.
+      // numeric(5,1) prints as "14.0", so compare the number, not the text.
+      if (Number(q(`select days_given from leave_entitlements
+               where crew_id = '${emp}' and leave_type_id = '${al}' and year = ${y}`)) !== 14)
+        throw new Error('the entitlement itself was edited, so the reason for the '
+          + 'extra day is now unrecoverable');
+
+      // ── A holiday that is not on the calendar earns nothing ──────────
+      let refused = false;
+      try { q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${y}-03-17')`); }
+      catch (e) { refused = /no holiday on/.test(String(e.message)); }
+      if (!refused)
+        throw new Error('a day in lieu was granted for a date nobody recorded as a '
+          + 'holiday, which is how the calendar stops being the record');
+
+      // ── Half a holiday is half a day ─────────────────────────────────
+      q(`update shifts set pay_treatment = 'full' where id = '${pm}'`);
+      const half = JSON.parse(q(`select row_to_json(x) from (
+        select * from holidays_worked(date '${y}-01-01', date '${y}-12-31')) x`));
+      if (Number(half.day_credit) !== 0.5)
+        throw new Error('one of two equal sessions deducted in full is half a day '
+          + 'worked, got ' + half.day_credit);
+
+      // ── Taking it back the same day deletes it ───────────────────────
+      const rv = JSON.parse(q(`select revoke_holiday_in_lieu('${emp}'::uuid, date '${hol}')`));
+      if (rv.how !== 'deleted')
+        throw new Error('a grant made seconds ago was reversed rather than removed, '
+          + 'so the balance is now explained by two rows that cancel: ' + rv.how);
+      if (Number(q(`select leave_days_allowed('${emp}'::uuid,'${al}'::uuid,${y})`)) !== 14)
+        throw new Error('the allowance did not go back to 14');
+
+      // ── An older one is reversed, not erased ─────────────────────────
+      q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${hol}')`);
+      q(`update leave_adjustments set created_at = now() - interval '40 days'
+          where crew_id = '${emp}' and kind = 'holiday_in_lieu'`);
+      const rv2 = JSON.parse(q(`select revoke_holiday_in_lieu('${emp}'::uuid, date '${hol}')`));
+      if (rv2.how !== 'reversed')
+        throw new Error('a grant made last month was deleted; a correction months '
+          + 'later has to read as one: ' + rv2.how);
+      if (Number(q(`select leave_days_allowed('${emp}'::uuid,'${al}'::uuid,${y})`)) !== 14)
+        throw new Error('the reversal did not bring the allowance back');
+      if (Number(q(`select count(*) from leave_adjustments where crew_id = '${emp}'`)) < 2)
+        throw new Error('the original grant was removed as well as reversed');
+
+      // ── The phone's balance carries it, at the END of the row ────────
+      const cols = q(`select array_to_string(p.proargnames, ',') from pg_proc p
+                       where p.proname = 'get_my_leave_balances'`);
+      const names = cols.split(',');
+      if (names[names.length - 1] !== 'days_adjusted'
+          || names[names.length - 2] !== 'days_in_lieu')
+        throw new Error('the new columns are not last; an installed build reads these '
+          + 'by name and a reordered row is what breaks it: ' + cols);
+
+      // ── The office's view, and the trap in it ────────────────────────
+      // days_given is what the Leave dialog puts in an EDITABLE box and
+      // writes straight back to leave_entitlements. Fold the adjustments
+      // into it and the first person to tab out of that field saves the
+      // day in lieu as the entitlement -- counted twice, for ever.
+      // A FRESH DAY. The grants above have been granted, revoked, re-granted
+      // and reversed, which is the right shape for testing those and the
+      // wrong one for testing arithmetic. Start this part from zero.
+      q(`delete from leave_adjustments where crew_id = '${emp}'`);
+      const hol2 = `${y}-12-22`;
+      q(`insert into public_holidays (holiday_date, name, kind)
+         values (date '${hol2}', 'Second closure day', 'company')
+         on conflict (holiday_date) do nothing`);
+      q(`select grant_holiday_in_lieu('${emp}'::uuid, date '${hol2}')`);
+      const v = JSON.parse(q(`select row_to_json(x) from (
+        select days_given, days_allowed, days_in_lieu, days_available
+          from v_leave_balances
+         where crew_id = '${emp}' and leave_type_id = '${al}' and year = ${y}) x`));
+      if (Number(v.days_given) !== 14)
+        throw new Error('days_given carries the adjustment, so the editable box now '
+          + 'shows it and saving the form double-counts it: ' + JSON.stringify(v));
+      if (Number(v.days_allowed) !== 15)
+        throw new Error('the allowance does not include the day in lieu: '
+          + JSON.stringify(v));
+      if (Number(v.days_in_lieu) !== 1)
+        throw new Error('the view does not say how much came from holidays worked');
+      if (Number(v.days_available) !== 15)
+        throw new Error('nothing has been taken, so 15 should be left: '
+          + JSON.stringify(v));
+
+      callableByWorkerNotPublic('grant_holiday_in_lieu(uuid, date, numeric, uuid, text)');
+      callableByWorkerNotPublic('get_my_leave_balances(integer)');
+    } },
   { file: 'supabase_module_visibility.sql',
     probe: () => {
       // The check constraint is the whole point: hiding Settings takes

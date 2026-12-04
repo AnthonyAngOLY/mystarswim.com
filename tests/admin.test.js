@@ -3623,6 +3623,110 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the wrong session was corrected');
   });
 
+  // ── A day worked on a holiday comes back ──────────────────────────────
+  //
+  // The arrangement lived in somebody's memory: no entitlement moved, and
+  // a coach querying their balance in November was arguing from memory
+  // too. LieuPanel is where it comes off, and the amount it offers has to
+  // be what the day was actually WORTH -- half a day worked on Deepavali
+  // is half a day back, by the same arithmetic as everywhere else.
+  const LIEU = await page.evaluate(async () => {
+    const C = 'f1aaaaaa-0000-0000-0000-000000000001';
+    const D = 'f2aaaaaa-0000-0000-0000-000000000002';
+    const sent = { grant: null, revoke: null };
+    const props = {
+      employees: [{ id: C, full_name: 'Ani Binti Osman' },
+                  { id: D, full_name: 'Baha Lim' }],
+      year: 2026, canDecide: true,
+      rows: [
+        // Worked it in full, nothing granted.
+        { crew_id: C, shift_date: '2026-11-11', holiday: 'Deepavali',
+          holiday_kind: 'national', day_credit: 1, granted_days: 0 },
+        // Half the day survived, nothing granted.
+        { crew_id: D, shift_date: '2026-11-11', holiday: 'Deepavali',
+          holiday_kind: 'national', day_credit: 0.5, granted_days: 0 },
+        // Already had it back.
+        { crew_id: C, shift_date: '2026-12-25', holiday: 'Christmas Day',
+          holiday_kind: 'national', day_credit: 1, granted_days: 1 }
+      ],
+      grant:  async (crew, date, days) => { sent.grant = { crew, date, days }; },
+      revoke: async (crew, date) => { sent.revoke = { crew, date }; }
+    };
+    const host = document.createElement('div');
+    host.id = '__lieu-host';
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    root.render(React.createElement(LieuPanel, props));
+    await new Promise(r => setTimeout(r, 250));
+
+    const out = { text: host.innerText };
+    const btns = () => [...host.querySelectorAll('button')];
+    out.grantLabels = btns().filter(b => /Grant/.test(b.textContent))
+                            .map(b => b.textContent.trim());
+    // Only the two owed are listed; the granted one is behind a toggle.
+    out.rowsShown = host.querySelectorAll('tbody tr').length;
+
+    const half = btns().find(b => /Grant 0\.5/.test(b.textContent));
+    if (half) { half.click(); await new Promise(r => setTimeout(r, 180)); }
+    out.grant = sent.grant;
+
+    const toggle = btns().find(b => /already granted/.test(b.textContent));
+    if (toggle) { toggle.click(); await new Promise(r => setTimeout(r, 180)); }
+    out.rowsAfterToggle = host.querySelectorAll('tbody tr').length;
+    const back = [...host.querySelectorAll('button')].find(b => /Take back/.test(b.textContent));
+    if (back) { back.click(); await new Promise(r => setTimeout(r, 180)); }
+    out.revoke = sent.revoke;
+
+    // And the migration-missing state, which must say so rather than draw
+    // an empty table that reads as "nobody is owed anything".
+    root.render(React.createElement(LieuPanel,
+      Object.assign({}, props, { rows: null })));
+    await new Promise(r => setTimeout(r, 180));
+    out.missingText = host.innerText;
+
+    root.unmount(); host.remove();
+    return out;
+  });
+
+  await step('a holiday worked and not yet paid back is listed', async () => {
+    if (!/2 owed/.test(LIEU.text))
+      throw new Error('the panel does not count what is owed: ' + LIEU.text.slice(0, 200));
+    if (LIEU.rowsShown !== 2)
+      throw new Error('expected the two unpaid rows, saw ' + LIEU.rowsShown);
+  });
+
+  // THE AMOUNT IS WHAT THE DAY WAS WORTH. Offering a whole day for half a
+  // day worked is the generous version of the same error as offering
+  // nothing: it is not what happened.
+  await step('half a day worked on a holiday offers half a day back', async () => {
+    if (!LIEU.grantLabels.some(l => /Grant 0\.5 day/.test(l)))
+      throw new Error('a half day worked did not offer half a day: '
+        + JSON.stringify(LIEU.grantLabels));
+    if (!LIEU.grantLabels.some(l => /Grant 1\.0 day/.test(l)))
+      throw new Error('a full day worked did not offer a full day: '
+        + JSON.stringify(LIEU.grantLabels));
+    if (!LIEU.grant || LIEU.grant.days !== 0.5)
+      throw new Error('the amount that reached the call was '
+        + JSON.stringify(LIEU.grant));
+    if (LIEU.grant.date !== '2026-11-11')
+      throw new Error('the wrong date was granted');
+  });
+
+  await step('days already granted are out of the way, and can be taken back', async () => {
+    if (LIEU.rowsAfterToggle !== 3)
+      throw new Error('showing the granted ones did not add the third row: '
+        + LIEU.rowsAfterToggle);
+    if (!LIEU.revoke || LIEU.revoke.date !== '2026-12-25')
+      throw new Error('taking one back did not reach the call: '
+        + JSON.stringify(LIEU.revoke));
+  });
+
+  await step('a database without the ledger says so, rather than showing none owed', async () => {
+    if (!/supabase_holiday_in_lieu\.sql/.test(LIEU.missingText))
+      throw new Error('an un-migrated database draws a panel that reads as "nobody is '
+        + 'owed anything": ' + LIEU.missingText.slice(0, 160));
+  });
+
   // ── Escape closes the top pop-up ──────────────────────────────────────
   // Twenty-eight dialogs had grown up in this bundle and three of them
   // handled Escape; the rest trapped you until you found the ✕. The hook

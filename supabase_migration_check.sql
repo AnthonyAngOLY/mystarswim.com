@@ -648,6 +648,11 @@ chk (ord, file, adds, state) as (values
                 'public.mark_sessions_as_leave(uuid[],uuid,text)') is not null
              and to_regprocedure(
                 'public.correct_shift_times(uuid,time,time,text,time,time)') is not null
+           then 'IN' else 'NOT IN' end),
+  (107, 'supabase_holiday_in_lieu.sql',
+        'a day worked on a public holiday comes back as leave, and says why',
+      case when to_regclass('public.leave_adjustments') is not null
+             and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════
