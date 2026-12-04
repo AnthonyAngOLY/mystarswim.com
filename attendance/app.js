@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 36;
+  var BUILD = 37;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -767,6 +767,23 @@
     if (!list.length) return null;
     if (list.some(function (a) { return a.status === 'open'; }))
       return { state: 'waiting', cls: 'o-waiting', label: 'With your admin' };
+
+    // NEITHER OF THESE IS A PAY DECISION, and reading them as one is
+    // worse than saying nothing. An absence turned into medical leave
+    // settles with no deduction, so it used to come back to the coach as
+    // "Reviewed - no deduction" -- which is true, and tells them nothing
+    // about the thing that actually happened to their day. The same for
+    // a roster corrected after they could not tap out.
+    var leave = list.filter(function (a) {
+      return a.resolution_action === 'marked_as_leave'; })[0];
+    if (leave) return { state: 'leave', cls: 'o-leave',
+      label: 'Recorded as leave', note: leave.remark || '',
+      by: leave.resolved_by_name || '' };
+    var fixed = list.filter(function (a) {
+      return a.resolution_action === 'roster_corrected'; })[0];
+    if (fixed) return { state: 'fixed', cls: 'o-fixed',
+      label: 'Roster corrected', note: fixed.remark || '',
+      by: fixed.resolved_by_name || '' };
     var docked = list.filter(function (a) {
       return a.pay_treatment === 'full' || a.pay_treatment === 'half';
     })[0];
@@ -2623,11 +2640,24 @@
   };
 
   // What the desktop calls a resolution, in words an office reads.
+  // The kinds of leave an absence can be turned into. Loaded with the HR
+  // screen rather than at sign-in: a coach never needs them.
+  var hrLeaveTypes = [];
+  function loadLeaveTypes() {
+    if (hrLeaveTypes.length) return Promise.resolve(hrLeaveTypes);
+    return api('/rest/v1/leave_types?select=id,code,label,is_active'
+               + '&is_active=eq.true&order=sort_order.asc')
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) { hrLeaveTypes = rows || []; return hrLeaveTypes; })
+      .catch(function () { return []; });
+  }
+
   var ACTION_NAME = {
     time_entered: 'Time entered', marked_absent: 'Marked absent',
     session_removed: 'Session removed', superseded_by_absence: 'Became an absence',
     checked_in_late: 'Checked in late', on_approved_leave: 'On approved leave',
-    check_in_refused: 'Check-in refused', reviewed: 'Reviewed'
+    check_in_refused: 'Check-in refused', reviewed: 'Reviewed',
+    marked_as_leave: 'Marked as leave', roster_corrected: 'Roster corrected'
   };
   var PAY_NAME = { none: 'No deduction', half: 'Deducted half', full: 'Deducted in full' };
 
@@ -2743,11 +2773,56 @@
       +   (snap.location_name ? ' · ' + esc(snap.location_name) : '')
       +   (snap.category_name ? ' · <i>' + esc(snap.category_name) + '</i>' : '')
       + '</p>'
+      // ── TWO OUTCOMES THAT ARE NOT A PAY DECISION ─────────────────
+      // A last-minute MC and a session rostered to the wrong end time
+      // were both settled here as "no deduction" with a sentence in the
+      // note. That pays the person and records nothing: the MC is not on
+      // their leave record, and the wrong roster still credits the wrong
+      // hours, because hours come from the roster.
+      //
+      // Offered first, because reaching for pay treatment is what
+      // somebody does when neither of these has occurred to them.
+      + '<div id="alRoutes" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 2px">'
+      +   '<button class="btn ghost small-btn" id="alToLeave" style="flex:1 1 auto">'
+      +     'This was leave…</button>'
+      +   '<button class="btn ghost small-btn" id="alToRoster" style="flex:1 1 auto">'
+      +     'Roster was wrong…</button>'
+      + '</div>'
+      + '<div id="alLeaveWrap" class="hidden">'
+      +   '<label for="alLeaveType">Kind of leave</label>'
+      +   '<select id="alLeaveType"></select>'
+      +   '<label for="alLeaveScope">How much of the day</label>'
+      +   '<select id="alLeaveScope">'
+      +     '<option value="session">Just this session</option>'
+      +     '<option value="day">Every session they missed that day</option></select>'
+      +   '<p class="sub" id="alLeaveHint" style="margin:6px 0 0"></p>'
+      + '</div>'
+      + '<div id="alRosterWrap" class="hidden">'
+      +   '<label for="alStart">Starts</label>'
+      +   '<input type="time" id="alStart" value="'
+      +     esc(hhmm(snap.start_time)) + '" />'
+      +   '<label for="alEnd">Ends</label>'
+      +   '<input type="time" id="alEnd" value="' + esc(hhmm(snap.end_time)) + '" />'
+      +   (a.type === 'no_checkout'
+          ? '<label for="alOutAt">Check-out time <span class="sub" '
+            + 'style="font-weight:400">(optional)</span></label>'
+            + '<input type="time" id="alOutAt" />'
+            + '<p class="sub" style="margin:6px 0 0">They could not tap out because the '
+            + 'window had closed against the wrong end time. Record it here and the '
+            + 'session is finished in one go.</p>'
+          : '')
+      +   '<label for="alWhy">Why</label>'
+      +   '<input id="alWhy" placeholder="Rostered to 3pm in error; the class runs to 5pm" />'
+      +   '<p class="sub" style="margin:6px 0 0">Kept with the old times. Hours are '
+      +     'credited from the roster, so this is what actually pays back time they '
+      +     'worked and were not rostered for.</p>'
+      + '</div>'
       // ONE ORDER, WHATEVER RAISED THE ALERT, and the same order the
       // portal uses: pay treatment, then anything particular to this
       // kind, then their reason, then yours. Pay treatment leads because
       // it is the only field here that reaches payroll; everything under
       // it exists to explain it.
+      + '<div id="alSettleWrap">'
       + '<label for="alPay">Pay treatment</label>'
       + '<select id="alPay">'
       +   '<option value="none">No deduction</option>'
@@ -2770,6 +2845,7 @@
       + '<label for="alNote">Your note <span class="sub" style="font-weight:400">(optional)</span></label>'
       + '<input id="alNote" placeholder="' + (said ? 'Accepted, or why not' : 'What you found out') + '" />'
       + '<p class="sub" style="margin:6px 0 0">Kept alongside their reason, never replacing it.</p>'
+      + '</div>'
       + '<div id="alErr"></div>'
       + '<button class="btn" id="alSave" style="margin-top:14px">Settle this alert</button>'
       + '<button class="btn ghost" id="alCancel" style="margin-top:8px">Cancel</button>';
@@ -2806,8 +2882,103 @@
     $('alPay').addEventListener('change', sync);
     sync();
 
-    $('alCancel').addEventListener('click', closeSheet);
+    // 'settle' | 'leave' | 'roster'. Always opens on settle: the other two
+    // are deliberate choices somebody makes, not states a sheet can land in.
+    var mode = 'settle';
+    // Sessions that day with nothing punched against them. 'incomplete'
+    // means they checked in and did not check out, which is a session they
+    // were AT -- the database refuses to mark one as leave, so offering it
+    // would be an action whose only outcome is an error.
+    var dayShifts = [];
+    function setMode(m) {
+      mode = m;
+      $('alRoutes').classList.toggle('hidden', m !== 'settle');
+      $('alSettleWrap').classList.toggle('hidden', m !== 'settle');
+      $('alLeaveWrap').classList.toggle('hidden', m !== 'leave');
+      $('alRosterWrap').classList.toggle('hidden', m !== 'roster');
+      $('alSave').textContent = m === 'leave'  ? 'Mark as leave'
+                              : m === 'roster' ? 'Correct and close'
+                              : 'Settle this alert';
+      $('alCancel').textContent = m === 'settle' ? 'Cancel' : 'Back';
+      err('');
+    }
+    function scopeHint() {
+      var n = dayShifts.length;
+      $('alLeaveHint').textContent = $('alLeaveScope').value === 'day'
+        ? n + ' session' + (n === 1 ? '' : 's') + ' that day have no check-in. '
+          + 'Half a day of MC is ordinary \u2014 mark only what they missed.'
+        : 'The rest of the day stays as it is.';
+    }
+    $('alToLeave').addEventListener('click', function () {
+      loadLeaveTypes().then(function (types) {
+        var mc = types.filter(function (t) { return /^MC$/i.test(t.code || ''); })[0];
+        $('alLeaveType').innerHTML = types.map(function (t) {
+          return '<option value="' + esc(t.id) + '">' + esc(t.label) + '</option>';
+        }).join('');
+        if (mc) $('alLeaveType').value = mc.id;
+        setMode('leave');
+        // The rest of that person's day, so "every session they missed"
+        // means something. Fetched now rather than held: the HR list
+        // carries alerts, not the roster around them.
+        api('/rest/v1/shifts?select=id,status,is_void'
+            + '&crew_id=eq.' + encodeURIComponent(a.crew_id)
+            + '&shift_date=eq.' + encodeURIComponent(snap.shift_date)
+            + '&is_void=eq.false'
+            + '&status=in.(scheduled,absent,geofence_flag)')
+          .then(function (r) { return r.ok ? r.json() : []; })
+          .then(function (rows) { dayShifts = rows || []; scopeHint(); })
+          .catch(function () { dayShifts = []; scopeHint(); });
+        scopeHint();
+      });
+    });
+    $('alLeaveScope').addEventListener('change', scopeHint);
+    $('alToRoster').addEventListener('click', function () { setMode('roster'); });
+    $('alCancel').addEventListener('click', function () {
+      if (mode !== 'settle') { setMode('settle'); return; }
+      closeSheet();
+    });
+
     $('alSave').addEventListener('click', function () {
+      var btn0 = $('alSave');
+
+      // ── This was leave ─────────────────────────────────────────────
+      if (mode === 'leave') {
+        var ids = $('alLeaveScope').value === 'day'
+          ? dayShifts.map(function (x) { return x.id; })
+          : [a.shift_id];
+        if (!ids.length) { err('Nothing on that day can be marked.'); return; }
+        btn0.disabled = true; btn0.textContent = 'Marking…'; err('');
+        rpc('mark_sessions_as_leave', {
+          p_shift_ids: ids, p_leave_type_id: $('alLeaveType').value,
+          p_note: ($('alNote').value || '').trim() || null
+        }).then(function () { closeSheet(); loadHrAlerts(); })
+          .catch(function (e) {
+            btn0.disabled = false; btn0.textContent = 'Mark as leave';
+            err(e.message || 'Could not mark that.');
+          });
+        return;
+      }
+
+      // ── The roster was wrong ───────────────────────────────────────
+      if (mode === 'roster') {
+        var st = $('alStart').value, en = $('alEnd').value;
+        var why = ($('alWhy').value || '').trim();
+        var outAt = $('alOutAt') ? ($('alOutAt').value || '') : '';
+        if (!st || !en) { err('Both times are needed.'); return; }
+        if (en <= st) { err('The session has to end after it starts.'); return; }
+        if (!why) { err('Say why the times are being corrected.'); return; }
+        btn0.disabled = true; btn0.textContent = 'Correcting…'; err('');
+        rpc('correct_shift_times', {
+          p_shift_id: a.shift_id, p_start: st, p_end: en, p_reason: why,
+          p_in_at: null, p_out_at: outAt || null
+        }).then(function () { closeSheet(); loadHrAlerts(); })
+          .catch(function (e) {
+            btn0.disabled = false; btn0.textContent = 'Correct and close';
+            err(e.message || 'Could not correct that.');
+          });
+        return;
+      }
+
       var note = ($('alNote').value || '').trim();
       var pay = $('alPay').value;
       var time = wantsTime() ? ($('alTime') || {}).value : '';

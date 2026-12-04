@@ -120,11 +120,19 @@
   .card.o-waiting {border-left-color:var(--amber-tx); background:var(--amber-bg)}
   .card.o-accepted{border-left-color:var(--green-tx); background:var(--green-bg)}
   .card.o-docked  {border-left-color:var(--red-tx);   background:var(--red-bg)}
+  /* Blue for the two outcomes that are not a pay decision at all: the day
+     became leave, or the roster was wrong and has been put right. Green
+     would read as "you got away with it" and red as "it cost you", and
+     neither happened. */
+  .card.o-leave   {border-left-color:#1D4ED8; background:#EFF6FF}
+  .card.o-fixed   {border-left-color:#1D4ED8; background:#EFF6FF}
   /* Never the colour alone: sunlight, a cracked screen and colour
      blindness all take the colour away and leave the sentence. */
   .outcome{margin-top:8px; font-size:12.5px; font-weight:700}
   .o-accepted .outcome{color:var(--green-tx)}
   .o-docked   .outcome{color:var(--red-tx)}
+  .o-leave    .outcome{color:#1D4ED8}
+  .o-fixed    .outcome{color:#1D4ED8}
   .p-on_time{background:var(--green-bg); color:var(--green-tx); border-color:var(--green-bd)}
   .p-late,.p-early_leave{background:var(--red-bg); color:var(--red-tx); border-color:var(--red-bd)}
   .p-incomplete,.p-geofence_flag{background:var(--amber-bg); color:var(--amber-tx); border-color:var(--amber-bd)}

@@ -1020,11 +1020,17 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
           .map(e => e.id || (e.getAttribute('for') || '')).filter(Boolean))]);
       const iPay = order.indexOf('alPay');
       if (iPay < 0) throw new Error(kind + ': no pay treatment field at all');
-      const before = order.slice(0, iPay);
+      // The leave and roster routes sit above it and are HIDDEN until one
+      // is chosen. They are not fields of the settle flow -- they are a
+      // choice about which flow you are in -- so what this guards is that
+      // no field of the settle flow creeps above pay treatment.
+      const SETTLE = ['alPay','alAbsent','alTime','alNote'];
+      const before = order.slice(0, iPay).filter(id => SETTLE.indexOf(id) >= 0);
       if (before.length)
         throw new Error(kind + ' puts ' + before.join(', ') + ' above pay treatment');
       // And the note is last, after their reason.
-      if (order.indexOf('alNote') !== order.length - 1)
+      const settleOrder = order.filter(id => SETTLE.indexOf(id) >= 0);
+      if (settleOrder[settleOrder.length - 1] !== 'alNote')
         throw new Error(kind + ' does not end on your note: ' + order.join(' > '));
       await page.click('#alCancel');
       await page.waitForTimeout(250);
@@ -1286,6 +1292,116 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
     if (!/admin/i.test(urge))
       throw new Error('the urging does not say what happens if they say nothing: '
         + urge);
+  });
+
+  // ── The two routes, on the phone ──────────────────────────────────────
+  //
+  // These went into the portal first and stopped there, so an admin
+  // clearing alerts on a phone at the poolside -- which is where they are
+  // actually cleared -- still had only "no deduction" and a note. A last
+  // minute MC recorded that way is not on anybody's leave record, and a
+  // session rostered to the wrong end time still credits the wrong hours.
+  const rpcSent = (q) => page.request.get(BASE + '/__rpcsent' + (q || ''))
+                              .then(r => r.json());
+
+  await step('the phone offers to mark an absence as leave', async () => {
+    await rpcSent('?clear=1');
+    await asUser('?is_hr=1&is_admin=1&db_admin=1');
+    await openAlerts();
+    // The absence, not the missed punch: that is the one an MC explains.
+    const cards = page.locator('#hrAlertList .al-card[data-review]');
+    const n = await cards.count();
+    let opened = false;
+    for (let i = 0; i < n; i++) {
+      const t = await cards.nth(i).textContent();
+      if (/absent/i.test(t)) { await cards.nth(i).click(); opened = true; break; }
+    }
+    if (!opened) throw new Error('no absence alert on the HR list to review');
+    await page.waitForTimeout(400);
+    if (!(await page.locator('#alToLeave').isVisible()))
+      throw new Error('the review sheet offers no way to record this as leave');
+    await page.click('#alToLeave');
+    await page.waitForTimeout(500);
+    // MC, not the first type in the list: an absence somebody rang in
+    // about is almost always medical.
+    const kind = await page.locator('#alLeaveType').inputValue();
+    if (kind !== 'lt-mc')
+      throw new Error('the kind of leave defaulted to ' + kind);
+    if (!(await page.locator('#alPay').isVisible()) === false)
+      throw new Error('the pay decision is still on screen in the leave route');
+  });
+
+  await step('and sends the session, not a pay treatment', async () => {
+    await page.click('#alSave');
+    await page.waitForTimeout(600);
+    const sent = (await rpcSent()).mark_sessions_as_leave;
+    if (!sent) throw new Error('nothing was sent to mark_sessions_as_leave');
+    if (!Array.isArray(sent.p_shift_ids) || !sent.p_shift_ids.length)
+      throw new Error('no sessions in the call: ' + JSON.stringify(sent));
+    if (sent.p_leave_type_id !== 'lt-mc')
+      throw new Error('the wrong kind of leave: ' + JSON.stringify(sent));
+  });
+
+  await step('the phone offers to correct a roster, and insists on a reason', async () => {
+    await rpcSent('?clear=1');
+    await asUser('?is_hr=1&is_admin=1&db_admin=1');
+    await openAlerts();
+    await page.locator('#hrAlertList .al-card[data-review]').first().click();
+    await page.waitForTimeout(400);
+    if (!(await page.locator('#alToRoster').isVisible()))
+      throw new Error('the review sheet offers no way to correct the roster');
+    await page.click('#alToRoster');
+    await page.waitForTimeout(400);
+    // A PUBLISHED ROSTER THAT CHANGES WITH NO REASON RECORDED is worse
+    // than the wrong times were. The database refuses it; so must this,
+    // or the office meets a raw exception instead of a sentence.
+    await page.click('#alSave');
+    await page.waitForTimeout(400);
+    if ((await rpcSent()).correct_shift_times)
+      throw new Error('a correction with no reason was sent');
+    if (!/say why/i.test(await page.locator('#alErr').textContent()))
+      throw new Error('it refused silently, which reads as a dead button');
+
+    await page.fill('#alEnd', '17:00');
+    await page.fill('#alWhy', 'Rostered to 15:00 in error; the class runs to 17:00');
+    await page.click('#alSave');
+    await page.waitForTimeout(600);
+    const sent = (await rpcSent()).correct_shift_times;
+    if (!sent) throw new Error('nothing was sent to correct_shift_times');
+    if (sent.p_end !== '17:00')
+      throw new Error('the corrected end time did not reach the call: '
+        + JSON.stringify(sent));
+    if (!/class runs to 17:00/.test(sent.p_reason || ''))
+      throw new Error('the reason did not reach the call');
+  });
+
+  // AND THE COACH IS TOLD WHAT ACTUALLY HAPPENED. An absence turned into
+  // MC settles with no deduction, so it used to come back to them as
+  // "Reviewed - no deduction" -- true, and silent about the thing that
+  // happened to their day.
+  await step('a day recorded as leave does not read as "no deduction"', async () => {
+    await asUser('?is_hr=0&is_admin=0&db_admin=0');
+    await page.goto(BASE + '/attendance/', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await page.locator('#mainNav button[data-view="History"]').click();
+    await page.waitForTimeout(1200);
+    const r = await page.evaluate(() => {
+      for (const c of document.querySelectorAll('#historyList .card')) {
+        const o = c.querySelector('.outcome');
+        if (o && /leave/i.test(o.textContent)) {
+          return { cls: c.className, line: o.textContent.trim() };
+        }
+      }
+      return null;
+    });
+    if (!r) throw new Error('a session recorded as leave shows no outcome at all');
+    if (/no deduction/i.test(r.line))
+      throw new Error('it still reads as a pay decision, which is true and tells the '
+        + 'coach nothing about what happened to their day: ' + r.line);
+    if (!/recorded as leave/i.test(r.line))
+      throw new Error('it does not say the day became leave: ' + r.line);
+    if (!/o-leave/.test(r.cls))
+      throw new Error('it is drawn in the colour of a pay decision: ' + r.cls);
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

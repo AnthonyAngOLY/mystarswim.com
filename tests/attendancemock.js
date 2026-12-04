@@ -75,7 +75,12 @@ const SHIFTS = [
   // alerts there were, useless now that an unsettled session has to appear
   // as a card on Today.
   { id: 'sh-2', shift_date: addDays(TODAY, -4), start_time: '14:00:00', end_time: '16:00:00',
-    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Private' } }
+    status: 'absent', is_void: false, locations: MAIN, shift_categories: { name: 'Private' } },
+  // An absence the office turned into medical leave after the fact. It
+  // settles with NO DEDUCTION, which is why the coach used to be told
+  // "Reviewed - no deduction" and nothing about what happened to the day.
+  { id: 'sh-mc', shift_date: addDays(TODAY, -6), start_time: '09:00:00', end_time: '11:00:00',
+    status: 'on_leave', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } }
 ];
 
 // Who is on with me, as the database would answer: one row per
@@ -197,6 +202,15 @@ const ALERTS = [
     remark: 'No word until the next day.', resolved_at: TODAY + 'T03:00:00Z',
     shift_snapshot: { shift_date: addDays(TODAY, -3), start_time: '09:00:00',
                       end_time: '11:00:00', location_name: 'Main Pool',
+                      category_name: 'Teaching' } },
+  { id: 'al-6', shift_id: 'sh-mc', crew_id: ME, type: 'absent', status: 'resolved',
+    raised_at: addDays(TODAY, -6) + 'T02:00:00Z',
+    worker_reason: null, worker_reason_code: null,
+    resolution_action: 'marked_as_leave', pay_treatment: 'none',
+    remark: 'Marked as Medical leave.', resolved_at: addDays(TODAY, -6) + 'T08:00:00Z',
+    resolved_by_name: 'Sally Lim Sze Nee',
+    shift_snapshot: { shift_date: addDays(TODAY, -6), start_time: '09:00:00',
+                      end_time: '11:00:00', location_name: 'Main Pool',
                       category_name: 'Teaching' } }
 ];
 // Every write the review makes, so a test can hold it to WHAT reached the
@@ -211,8 +225,16 @@ const WROTE = { alerts: [], punches: [], shifts: [] };
 // two. Restoring to the original is what "reset" has to mean.
 const ALERTS_AT_REST = JSON.parse(JSON.stringify(ALERTS));
 
+// What the two new routes sent, so a test can hold the sheet to the call
+// it made rather than to the sheet closing tidily.
+const RPC_SENT = { mark_sessions_as_leave: null, correct_shift_times: null };
+
 const RPC = {
   client_gate:     () => ({ ok: true, known: true, min_build: 1 }),
+  mark_sessions_as_leave: (a) => { RPC_SENT.mark_sessions_as_leave = a;
+    return { ok: true, sessions: (a.p_shift_ids || []).length, days: 0.5 }; },
+  correct_shift_times: (a) => { RPC_SENT.correct_shift_times = a;
+    return { ok: true, status: 'on_time', late_min: 0, early_min: 0 }; },
   // WHO IS SIGNED IN is switchable, because the Alerts screen behaves
   // differently for three people: a coach (no HR side at all), an HR user
   // who may look but whom the database will refuse, and an admin who may
@@ -415,6 +437,13 @@ http.createServer((req, res) => {
     if (u.searchParams.get('reset')) for (const k of Object.keys(DROPPED)) delete DROPPED[k];
     return send(res, 200, JSON.stringify(DROPPED));
   }
+  // What the review sheet's two new routes sent.
+  if (p === '/__rpcsent') {
+    if (u.searchParams.get('clear')) {
+      RPC_SENT.mark_sessions_as_leave = null; RPC_SENT.correct_shift_times = null;
+    }
+    return send(res, 200, JSON.stringify(RPC_SENT));
+  }
   if (p === '/__break') {
     const fn = u.searchParams.get('fn');
     if (fn) BROKEN[fn] = u.searchParams.get('msg')
@@ -524,6 +553,10 @@ http.createServer((req, res) => {
       return send(res, 200, '[]');
     });
   }
+  if (p === '/rest/v1/leave_types') return send(res, 200, JSON.stringify([
+    { id: 'lt-al', code: 'AL', label: 'Annual leave',  is_active: true },
+    { id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true }
+  ]));
   if (p === '/rest/v1/shifts')              return send(res, 200, JSON.stringify(filterShifts(u.searchParams)));
   // The live values after supabase_attendance_windows.sql: ten minutes of
   // grace, a day to explain, and a tap window that is NOT the same number
