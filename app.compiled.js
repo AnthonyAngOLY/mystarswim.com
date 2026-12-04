@@ -1170,6 +1170,55 @@ function App({
   const [attReportAnchor, setAttReportAnchor] = useState(todayStr());
   const [attReportShifts, setAttReportShifts] = useState([]);
   const [attReportAlerts, setAttReportAlerts] = useState([]);
+  // The holiday calendar. Loaded with the report rather than at sign-in
+  // because it is only ever read here and on the Holidays screen.
+  const [holidays, setHolidays] = useState([]);
+  // The whole calendar, for the screen that edits it. The report loads
+  // only the period it is showing; this one needs every year.
+  const [holidayAll, setHolidayAll] = useState([]);
+  async function loadHolidaysAll() {
+    try {
+      const rows = await selectAllRows('public_holidays', '*', '&order=holiday_date.asc');
+      setHolidayAll(rows || []);
+    } catch (_) {
+      setHolidayAll(null);
+    } // null = the table is not there yet
+  }
+  async function saveHoliday(row) {
+    const body = {
+      holiday_date: row.holiday_date,
+      name: (row.name || '').trim(),
+      kind: row.kind || 'national',
+      notes: row.notes || null,
+      is_active: row.is_active !== false
+    };
+    if (row.id) {
+      await rest(`public_holidays?id=eq.${row.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body)
+      });
+    } else {
+      // on_conflict so re-entering a date the office already has reads as
+      // a correction rather than a duplicate-key error nobody can act on.
+      await rest('public_holidays?on_conflict=holiday_date', {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify(body)
+      });
+    }
+    await loadHolidaysAll();
+  }
+  async function removeHoliday(id) {
+    await rest(`public_holidays?id=eq.${id}`, {
+      method: 'DELETE'
+    });
+    await loadHolidaysAll();
+  }
+  useEffect(() => {
+    if (view === 'attendance' && attendanceSection === 'holidays') loadHolidaysAll();
+  }, [view, attendanceSection]);
   const [attAlerts, setAttAlerts] = useState([]);
   const [attAlertShifts, setAttAlertShifts] = useState([]);
   const [attAlertFilter, setAttAlertFilter] = useState('open');
@@ -2928,6 +2977,17 @@ function App({
       setAttReportShifts([]);
       setAttReportAlerts([]);
       setAttBlocked(true);
+    }
+    // SEPARATE, AND ALLOWED TO FAIL ON ITS OWN. A database that has not
+    // run supabase_public_holidays.sql yet answers 404 here; the report
+    // then shows every non-working day as a rest day, which is what it
+    // did before the calendar existed. One missing table must not blank
+    // a payroll screen.
+    try {
+      const hs = await selectAllRows('public_holidays', 'holiday_date,name,kind,is_active', `&is_active=eq.true&holiday_date=gte.${attReportRange.from}` + `&holiday_date=lte.${attReportRange.to}&order=holiday_date.asc`);
+      setHolidays(hs || []);
+    } catch (_) {
+      setHolidays([]);
     }
   }
   useEffect(() => {
@@ -7729,7 +7789,10 @@ function App({
   }, "Report"), /*#__PURE__*/React.createElement("button", {
     className: `sub-tab ${attendanceSection === 'locations' ? 'active' : ''}`,
     onClick: () => setAttendanceSection('locations')
-  }, "Locations"))), attBlocked && /*#__PURE__*/React.createElement("div", {
+  }, "Locations"), /*#__PURE__*/React.createElement("button", {
+    className: `sub-tab ${attendanceSection === 'holidays' ? 'active' : ''}`,
+    onClick: () => setAttendanceSection('holidays')
+  }, "Holidays"))), attBlocked && /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       borderColor: '#FCD34D',
@@ -7778,6 +7841,7 @@ function App({
     ,
     leaveRequests: leaveRequests,
     leaveTypes: leaveTypes,
+    holidays: holidays,
     mode: attReportMode,
     setMode: setAttReportMode,
     anchor: attReportAnchor,
@@ -7785,6 +7849,12 @@ function App({
     rangeLabel: attReportRange.label,
     from: attReportRange.from,
     to: attReportRange.to
+  }), attendanceSection === 'holidays' && /*#__PURE__*/React.createElement(AttendanceHolidaysView, {
+    rows: holidayAll,
+    onRefresh: loadHolidaysAll,
+    save: saveHoliday,
+    remove: removeHoliday,
+    canEdit: canUseSettings(currentUser?.role)
   }), !attBlocked && attendanceSection === 'locations' && /*#__PURE__*/React.createElement(AttendanceLocationsView, {
     locations: attLocations,
     settings: attSettings,
@@ -31701,6 +31771,7 @@ function AttendanceReportView({
   employees,
   leaveRequests,
   leaveTypes,
+  holidays,
   mode,
   setMode,
   anchor,
@@ -31885,6 +31956,23 @@ function AttendanceReportView({
   const DAY_MAX_H = 8; // per day, break included
   const WEEK_MAX_H = 43; // Employment Act 1955, s.60A
   const payFactor = t => t === 'full' ? 0 : t === 'half' ? 0.5 : 1;
+
+  // date -> the holiday on it. Company closures count the same way a
+  // gazetted day does for this purpose: neither is a rest day, and the
+  // office is entitled to say the pool was shut.
+  const holidayByDate = useMemo(() => {
+    const m = {};
+    (holidays || []).forEach(h => {
+      if (h.is_active === false) return;
+      m[h.holiday_date] = h;
+    });
+    return m;
+  }, [holidays]);
+  const KIND_LABEL = {
+    national: 'National',
+    state: 'Perak',
+    company: 'Company closure'
+  };
   const alertsByShift = useMemo(() => {
     const m = {};
     (alerts || []).forEach(a => {
@@ -31977,10 +32065,19 @@ function AttendanceReportView({
       // there is no separate day-level override to get out of step with it.
       const credit = d.rostered > 0 ? d.credited / d.rostered : 0;
       const state = d.leaveSessions === d.sessions ? 'leave' : d.pendingSessions > 0 ? 'pending' : credit >= 0.999 ? 'full' : credit <= 0.001 ? 'none' : 'partial';
+      const hol = holidayByDate[d.date] || null;
       return Object.assign(d, {
         credit,
         state,
-        overDay: d.rostered > DAY_MAX_H
+        overDay: d.rostered > DAY_MAX_H,
+        // WORKED ON A PUBLIC HOLIDAY. Not a footnote: Employment Act 1955
+        // s.60D pays it at a different rate, and a payroll that cannot
+        // see which days those were cannot apply it. Only counted where
+        // the day actually produced credited hours -- a holiday rostered
+        // and then lost to a full deduction is not a day worked.
+        holiday: hol ? hol.name || 'Public holiday' : null,
+        holidayKind: hol ? hol.kind : null,
+        workedHoliday: !!hol && credit > 0
       });
     }).sort((a, b) => a.worker.localeCompare(b.worker) || a.date.localeCompare(b.date));
   }, [shifts, empById, alertsByShift]);
@@ -32003,7 +32100,8 @@ function AttendanceReportView({
         rostered: 0,
         credited: 0,
         pending: 0,
-        overDays: 0
+        overDays: 0,
+        daysOnHoliday: 0
       };
       if (d.state === 'leave') {
         w.daysLeave += 1;
@@ -32016,6 +32114,7 @@ function AttendanceReportView({
       w.pending += d.pending;
       if (d.state === 'pending') w.daysPending += 1;
       if (d.overDay) w.overDays += 1;
+      if (d.workedHoliday) w.daysOnHoliday += 1;
       return;
     });
     return Object.values(acc).map(w => Object.assign(w, {
@@ -32031,6 +32130,16 @@ function AttendanceReportView({
     for (let k = from; k <= to && n < 400; k = addDays(k, 1)) n++;
     return n;
   }, [from, to]);
+
+  // Every date in the period, and whether it is a holiday. Needed as a
+  // set rather than per worker, because a holiday nobody was rostered on
+  // still has to be counted for everybody.
+  const periodDates = useMemo(() => {
+    const out = [];
+    for (let k = from; k <= to && out.length < 400; k = addDays(k, 1)) out.push(k);
+    return out;
+  }, [from, to]);
+  const holidaysInPeriod = useMemo(() => periodDates.filter(d => !!holidayByDate[d]), [periodDates, holidayByDate]);
   const monthRows = useMemo(() => {
     const acc = {};
     dayRows.forEach(d => {
@@ -32043,12 +32152,18 @@ function AttendanceReportView({
         daysPending: 0,
         rostered: 0,
         credited: 0,
-        pending: 0
+        pending: 0,
+        daysOnHolidayRaw: 0,
+        workedDates: {},
+        leaveDates: {}
       };
       if (d.state === 'leave') {
         m.daysLeave += 1;
+        m.leaveDates[d.date] = true;
         return;
       }
+      m.workedDates[d.date] = true;
+      if (d.workedHoliday) m.daysOnHolidayRaw += 1;
       m.daysScheduled += 1;
       m.daysWorked += d.credit;
       m.rostered += d.rostered;
@@ -32060,10 +32175,21 @@ function AttendanceReportView({
       // Everything the worker was not rostered for. Rest days and public
       // holidays are not told apart here -- nothing in this database
       // records which is which -- so it is named for what it is.
-      daysOff: Math.max(0, periodDays - m.daysScheduled - m.daysLeave),
+      // SPLIT, NOT LUMPED. "Not rostered" used to carry rest days and
+      // public holidays in one column because nothing recorded which was
+      // which. A gazetted day is a paid entitlement under s.60D; a rest
+      // day is not. Counting them together hid the difference that
+      // matters most.
+      //
+      // A holiday the worker was rostered ON is not counted here -- it is
+      // a day worked, and it is in daysOnHoliday instead.
+      daysHoliday: holidaysInPeriod.filter(d => !(m.workedDates || {})[d] && !(m.leaveDates || {})[d]).length,
+      daysOnHoliday: m.daysOnHolidayRaw || 0,
       daysInPeriod: periodDays
+    })).map(m => Object.assign(m, {
+      daysRest: Math.max(0, periodDays - m.daysScheduled - m.daysLeave - m.daysHoliday)
     })).sort((a, b) => a.worker.localeCompare(b.worker));
-  }, [dayRows, periodDays]);
+  }, [dayRows, periodDays, holidaysInPeriod]);
 
   // 1, ½, ¼ and the like read instantly; 0.5 reads as a measurement.
   const creditText = c => c >= 0.999 ? '1' : c <= 0.001 ? '0' : Math.abs(c - 0.5) < 0.01 ? '½' : Math.abs(c - 0.25) < 0.01 ? '¼' : Math.abs(c - 0.75) < 0.01 ? '¾' : c.toFixed(2).replace(/0$/, '');
@@ -32110,7 +32236,7 @@ function AttendanceReportView({
   // days is 150 rows nobody reads -- but an export is evidence, and
   // evidence with the uneventful rows left out is an argument waiting to
   // happen. The file carries every day.
-  const DAY_HEAD = ['Date', 'Worker', 'Sessions done', 'Sessions rostered', 'Rostered hours', 'Credited hours', 'Pending hours', 'Day credit', 'Standing', 'Over 8h'];
+  const DAY_HEAD = ['Date', 'Worker', 'Sessions done', 'Sessions rostered', 'Rostered hours', 'Credited hours', 'Pending hours', 'Day credit', 'Standing', 'Over 8h', 'Public holiday', 'Worked on holiday'];
   const DAY_STATE = {
     full: 'Full day',
     partial: 'Part day',
@@ -32128,9 +32254,11 @@ function AttendanceReportView({
     'Pending hours': Number(d.pending.toFixed(2)),
     'Day credit': d.state === 'leave' ? '' : Number(d.credit.toFixed(3)),
     'Standing': DAY_STATE[d.state] || d.state,
-    'Over 8h': d.overDay ? 'YES' : ''
+    'Over 8h': d.overDay ? 'YES' : '',
+    'Public holiday': d.holiday || '',
+    'Worked on holiday': d.workedHoliday ? 'YES' : ''
   }));
-  const WEEK_HEAD = ['Week from', 'Worker', 'Days worked', 'Days rostered', 'Days on leave', 'Rostered hours', 'Credited hours', 'Pending hours', 'Days awaiting review', 'Days over 8h', 'Over 43h week'];
+  const WEEK_HEAD = ['Week from', 'Worker', 'Days worked', 'Days rostered', 'Days on leave', 'Rostered hours', 'Credited hours', 'Pending hours', 'Days awaiting review', 'Days over 8h', 'Over 43h week', 'Days worked on a public holiday'];
   const weekExport = () => weekRows.map(w => ({
     'Week from': w.weekStart,
     'Worker': w.worker,
@@ -32142,24 +32270,27 @@ function AttendanceReportView({
     'Pending hours': Number(w.pending.toFixed(2)),
     'Days awaiting review': w.daysPending,
     'Days over 8h': w.overDays,
-    'Over 43h week': w.overWeek ? 'YES' : ''
+    'Over 43h week': w.overWeek ? 'YES' : '',
+    'Days worked on a public holiday': w.daysOnHoliday
   }));
-  const PERIOD_HEAD = ['Worker', 'Days worked', 'Days rostered', 'Days on leave', 'Days not rostered', 'Days in period', 'Rostered hours', 'Credited hours', 'Days awaiting review', 'Clear to pay'];
+  const PERIOD_HEAD = ['Worker', 'Days worked', 'Days rostered', 'Days on leave', 'Public holidays', 'Rest days', 'Days in period', 'Rostered hours', 'Credited hours', 'Days worked on a public holiday', 'Days awaiting review', 'Clear to pay'];
   const periodExport = () => monthRows.map(m => ({
     'Worker': m.worker,
     'Days worked': Number(m.daysWorked.toFixed(2)),
     'Days rostered': m.daysScheduled,
     'Days on leave': m.daysLeave,
-    'Days not rostered': m.daysOff,
+    'Public holidays': m.daysHoliday,
+    'Rest days': m.daysRest,
     'Days in period': m.daysInPeriod,
     'Rostered hours': Number(m.rostered.toFixed(2)),
     'Credited hours': Number(m.credited.toFixed(2)),
+    'Days worked on a public holiday': m.daysOnHoliday,
     'Days awaiting review': m.daysPending,
     'Clear to pay': m.daysPending ? 'NO' : 'YES'
   }));
   // The same words as the screen's panel. A spreadsheet that leaves the
   // office is read by somebody who never saw the screen.
-  const HOW_TO_READ = [['How to read this file'], [], ['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or early are'], ['a matter for the review, not the payslip. What moves the number is the decision made on it:'], ['   no deduction  = the whole session counts'], ['   half          = half of it counts'], ['   full          = none of it counts'], [], ['A session nobody has reviewed yet is PENDING, not fine. Its day reads "Awaiting review" and'], ['its hours are listed under Pending. Clear those before paying anybody.'], [], ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the decisions. A full'], ['deduction on one of two equal sessions leaves half a day. To put a day back to whole, reverse'], ['the deduction on the session itself \u2014 there is no day-level override, so the two cannot disagree.'], [], ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence under it.'], [], ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'], ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'], [], ['DAYS NOT ROSTERED is every day in the period with no session given: rest days and public'], ['holidays together, because nothing in this system records which is which.']];
+  const HOW_TO_READ = [['How to read this file'], [], ['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or early are'], ['a matter for the review, not the payslip. What moves the number is the decision made on it:'], ['   no deduction  = the whole session counts'], ['   half          = half of it counts'], ['   full          = none of it counts'], [], ['A session nobody has reviewed yet is PENDING, not fine. Its day reads "Awaiting review" and'], ['its hours are listed under Pending. Clear those before paying anybody.'], [], ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the decisions. A full'], ['deduction on one of two equal sessions leaves half a day. To put a day back to whole, reverse'], ['the deduction on the session itself \u2014 there is no day-level override, so the two cannot disagree.'], [], ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence under it.'], [], ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'], ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'], [], ['PUBLIC HOLIDAYS and REST DAYS are counted apart, from the calendar in Attendance > Holidays.'], ['A gazetted day is a paid entitlement under s.60D of the Act; a rest day is not. A holiday'], ['somebody actually WORKED is not in the Public holidays column -- it is a day worked, and it'], ['is counted again under "Days worked on a public holiday", because s.60D pays it differently.'], [], ['THE CALENDAR IS ONLY AS COMPLETE AS SOMEBODY MADE IT. The five fixed dates are seeded.'], ['Chinese New Year, the Raya holidays, Deepavali, Wesak, Thaipusam and the Sultan of Perak\u2019s'], ['birthday all move every year and must be entered from the gazette. A day missing from the'], ['calendar is counted here as an ordinary rest day.']];
   const EXC_HEAD = ['Date', 'Worker', 'What happened', 'Location', 'Reason given', 'Admin note', 'Decision'];
   const excRows = () => exceptions.map(x => ({
     'Date': x.date,
@@ -32855,7 +32986,9 @@ function AttendanceReportView({
       }
     }, d.state === 'leave' ? '—' : creditText(d.credit)), /*#__PURE__*/React.createElement("td", {
       className: "small"
-    }, d.state === 'full' && /*#__PURE__*/React.createElement("span", {
+    }, d.holiday && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(Chip, {
+      tone: "amber"
+    }, KIND_LABEL[d.holidayKind] || 'Holiday', " · ", d.holiday)), d.state === 'full' && /*#__PURE__*/React.createElement("span", {
       style: {
         color: '#047857',
         fontWeight: 700
@@ -32954,7 +33087,9 @@ function AttendanceReportView({
     tone: "red"
   }, w.overDays, " day over ", DAY_MAX_H, "h")), !!w.daysPending && /*#__PURE__*/React.createElement(React.Fragment, null, " ", /*#__PURE__*/React.createElement(Chip, {
     tone: "amber"
-  }, w.daysPending, " awaiting review")), !w.overWeek && !w.overDays && !w.daysPending && /*#__PURE__*/React.createElement("span", {
+  }, w.daysPending, " awaiting review")), !!w.daysOnHoliday && /*#__PURE__*/React.createElement(React.Fragment, null, " ", /*#__PURE__*/React.createElement(Chip, {
+    tone: "amber"
+  }, w.daysOnHoliday, " on a public holiday")), !w.overWeek && !w.overDays && !w.daysPending && !w.daysOnHoliday && /*#__PURE__*/React.createElement("span", {
     className: "subtle"
   }, "—"))))))), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -32990,7 +33125,12 @@ function AttendanceReportView({
     style: {
       textAlign: 'right'
     }
-  }, "Not rostered"), /*#__PURE__*/React.createElement("th", {
+  }, "Public holidays"), /*#__PURE__*/React.createElement("th", {
+    className: "num",
+    style: {
+      textAlign: 'right'
+    }
+  }, "Rest days"), /*#__PURE__*/React.createElement("th", {
     className: "num",
     style: {
       textAlign: 'right'
@@ -33032,7 +33172,14 @@ function AttendanceReportView({
       textAlign: 'right'
     },
     className: "small subtle"
-  }, m.daysOff), /*#__PURE__*/React.createElement("td", {
+  }, m.daysHoliday || '—', !!m.daysOnHoliday && /*#__PURE__*/React.createElement(React.Fragment, null, " ", /*#__PURE__*/React.createElement(Chip, {
+    tone: "amber"
+  }, m.daysOnHoliday, " worked"))), /*#__PURE__*/React.createElement("td", {
+    style: {
+      textAlign: 'right'
+    },
+    className: "small subtle"
+  }, m.daysRest), /*#__PURE__*/React.createElement("td", {
     style: {
       textAlign: 'right'
     },
@@ -33089,9 +33236,13 @@ function AttendanceReportView({
     }
   }, /*#__PURE__*/React.createElement("b", null, "The limits are the Employment Act’s."), " ", DAY_MAX_H, " hours a day with the break inside it, and ", WEEK_MAX_H, " hours a week. A roster over either is flagged here, on rostered hours — the limit applies to what was asked of somebody, not to what they managed."), /*#__PURE__*/React.createElement("p", {
     style: {
+      margin: '0 0 10px'
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Public holidays and rest days are counted apart"), ", from the calendar in ", /*#__PURE__*/React.createElement("b", null, "Attendance → Holidays"), ". A gazetted day is a paid entitlement under s.60D of the Act; a rest day is not. A holiday somebody actually ", /*#__PURE__*/React.createElement("i", null, "worked"), " is not in that column — it is a day worked, and it is marked ", /*#__PURE__*/React.createElement("b", null, "worked"), " beside the count, because s.60D pays it at a different rate again."), /*#__PURE__*/React.createElement("p", {
+    style: {
       margin: 0
     }
-  }, /*#__PURE__*/React.createElement("b", null, "Not rostered"), " is every day in the period the worker was not given a session: rest days and public holidays together, because nothing in this system records which is which."))), !!exceptions.length && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("b", null, "The calendar is only as complete as somebody made it."), " The five fixed dates are seeded; Chinese New Year, the Raya holidays, Deepavali, Wesak, Thaipusam and the Sultan’s birthday move every year and have to be entered from the gazette. A day missing from it is counted as an ordinary rest day here."))), !!exceptions.length && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 800,
       margin: '22px 0 8px'
@@ -34052,6 +34203,274 @@ function AttendanceAlertsView({
 // Geofence centres for the punch Edge Function. Radius is deliberately tight:
 // a circle wide enough to cover a worker's home defeats the whole point, and
 // overlapping branch circles let one punch satisfy two locations.
+// ── Attendance: the holiday calendar ─────────────────────────────────────
+// WHY THIS SCREEN EXISTS AND WHY IT NAGS
+// The report can only tell a public holiday from a rest day if somebody
+// has entered the holiday. Five of them never move and are seeded. The
+// rest -- Chinese New Year, the Raya holidays, Deepavali, Wesak,
+// Thaipusam, the Sultan of Perak's birthday -- move every year, several
+// of them on sightings announced weeks beforehand.
+//
+// A seeded guess at one of those would be invisible and would mis-pay
+// everybody who worked that day. So they are not seeded, and this screen
+// says out loud which ones are still missing for the year on show. A
+// calendar holding only the five fixed days looks finished and is not.
+function AttendanceHolidaysView({
+  rows,
+  onRefresh,
+  save,
+  remove,
+  canEdit
+}) {
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  // null means the read failed, which on this screen means one thing:
+  // the migration has not been run. Saying so beats an empty table that
+  // reads as "no holidays this year".
+  if (rows === null) return /*#__PURE__*/React.createElement("div", {
+    className: "card"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      marginBottom: 6
+    }
+  }, "Holidays"), /*#__PURE__*/React.createElement("div", {
+    className: "note warn small"
+  }, "The holiday calendar is not in this database yet. Run", ' ', /*#__PURE__*/React.createElement("code", null, "supabase_public_holidays.sql"), ", then", ' ', /*#__PURE__*/React.createElement("code", null, "supabase_rls_guard.sql"), " after it."));
+  const list = (rows || []).filter(h => String(h.holiday_date || '').slice(0, 4) === String(year));
+  const years = Array.from(new Set((rows || []).map(h => Number(String(h.holiday_date || '').slice(0, 4))).filter(Boolean))).sort((a, b) => a - b);
+  if (!years.includes(thisYear)) years.push(thisYear);
+
+  // THE NAG. Matched loosely on purpose: an office may well write
+  // "Hari Raya Aidilfitri (Day 2)" or "CNY", and a check that only
+  // accepted one spelling would go on asking for a day already entered.
+  const EXPECTED = [['Chinese New Year', /chinese new year|cny|tahun baru cina/i], ['Thaipusam', /thaipusam/i], ['Hari Raya Aidilfitri', /aidilfitri|raya puasa|eid/i], ['Wesak Day', /wesak|vesak/i], ['Agong’s birthday', /agong|yang di-?pertuan/i], ['Sultan of Perak’s birthday', /sultan|perak/i], ['Awal Muharram', /muharram|awal muharam/i], ['Hari Raya Haji', /haji|aidiladha|adha|korban/i], ['Maulidur Rasul', /maulidur|maulid|prophet/i], ['Deepavali', /deepavali|diwali/i]];
+  const have = list.map(h => String(h.name || '')).join(' | ');
+  const missing = EXPECTED.filter(([, re]) => !re.test(have)).map(([label]) => label);
+  const KINDS = [['national', 'National'], ['state', 'Perak'], ['company', 'Company closure']];
+  const blank = {
+    holiday_date: '',
+    name: '',
+    kind: 'national',
+    notes: '',
+    is_active: true
+  };
+  async function commit() {
+    setErr('');
+    if (!draft.holiday_date) {
+      setErr('Pick a date.');
+      return;
+    }
+    if (!String(draft.name || '').trim()) {
+      setErr('Give it a name.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await save(draft);
+      setDraft(null);
+    } catch (e) {
+      setErr(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return /*#__PURE__*/React.createElement("div", {
+    className: "card"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 10,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800
+    }
+  }, "Holidays"), /*#__PURE__*/React.createElement("select", {
+    className: "input",
+    style: {
+      width: 'auto'
+    },
+    value: year,
+    onChange: e => setYear(Number(e.target.value))
+  }, years.map(y => /*#__PURE__*/React.createElement("option", {
+    key: y,
+    value: y
+  }, y))), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle"
+  }, "What the attendance report counts as a public holiday rather than a rest day."), canEdit && /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary small",
+    style: {
+      marginLeft: 'auto'
+    },
+    onClick: () => {
+      setErr('');
+      setDraft(Object.assign({}, blank, {
+        holiday_date: String(year) + '-01-01'
+      }));
+    }
+  }, "Add a holiday")), !canEdit && /*#__PURE__*/React.createElement("div", {
+    className: "note small",
+    style: {
+      marginBottom: 10
+    }
+  }, "Read-only for this seat. A holiday changes what everybody who worked it is owed, so only a sysadmin or the centre owner may edit the calendar."), !!missing.length && /*#__PURE__*/React.createElement("div", {
+    className: "note warn small",
+    style: {
+      marginBottom: 12
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Still to enter for ", year, ":"), " ", missing.join(' · '), ".", /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 4
+    }
+  }, "These move every year, so they are not filled in automatically — a wrong date here mis-pays everybody who worked that day and nothing would say so. Take them from the gazette.")), !missing.length && !!list.length && /*#__PURE__*/React.createElement("div", {
+    className: "note ok small",
+    style: {
+      marginBottom: 12
+    }
+  }, "Every holiday this office observes is on the calendar for ", year, "."), !!draft && /*#__PURE__*/React.createElement("div", {
+    className: "card",
+    style: {
+      background: '#F8FAFC',
+      marginBottom: 12
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 10,
+      flexWrap: 'wrap',
+      alignItems: 'flex-end'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      margin: 0
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Date"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "date",
+    value: draft.holiday_date,
+    onChange: e => setDraft({
+      ...draft,
+      holiday_date: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      margin: 0,
+      flex: '1 1 220px'
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Name"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    value: draft.name,
+    autoFocus: true,
+    placeholder: "Hari Raya Aidilfitri",
+    onChange: e => setDraft({
+      ...draft,
+      name: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      margin: 0
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Kind"), /*#__PURE__*/React.createElement("select", {
+    className: "input",
+    value: draft.kind,
+    onChange: e => setDraft({
+      ...draft,
+      kind: e.target.value
+    })
+  }, KINDS.map(([v, l]) => /*#__PURE__*/React.createElement("option", {
+    key: v,
+    value: v
+  }, l)))), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary small",
+    disabled: busy,
+    onClick: commit
+  }, busy ? 'Saving…' : 'Save'), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    disabled: busy,
+    onClick: () => {
+      setDraft(null);
+      setErr('');
+    }
+  }, "Cancel")), err && /*#__PURE__*/React.createElement("div", {
+    className: "note err small",
+    style: {
+      marginTop: 8
+    }
+  }, err)), !list.length && /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      padding: '18px 0'
+    }
+  }, "Nothing on the calendar for ", year, "."), !!list.length && /*#__PURE__*/React.createElement("div", {
+    className: "table-wrap"
+  }, /*#__PURE__*/React.createElement("table", {
+    className: "table"
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 120
+    }
+  }, "Date"), /*#__PURE__*/React.createElement("th", null, "Holiday"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 140
+    }
+  }, "Kind"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 110
+    }
+  }))), /*#__PURE__*/React.createElement("tbody", null, list.map(h => {
+    const d = new Date(h.holiday_date + 'T00:00:00');
+    const dow = d.toLocaleDateString('en-GB', {
+      weekday: 'short'
+    });
+    return /*#__PURE__*/React.createElement("tr", {
+      key: h.id
+    }, /*#__PURE__*/React.createElement("td", {
+      className: "small"
+    }, h.holiday_date, /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, " · ", dow)), /*#__PURE__*/React.createElement("td", {
+      style: {
+        fontWeight: 600
+      }
+    }, h.name), /*#__PURE__*/React.createElement("td", {
+      className: "small subtle"
+    }, (KINDS.find(k => k[0] === h.kind) || [])[1] || h.kind), /*#__PURE__*/React.createElement("td", {
+      style: {
+        textAlign: 'right'
+      }
+    }, canEdit && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: () => {
+        setErr('');
+        setDraft(Object.assign({}, h));
+      }
+    }, "Edit"), ' ', /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: async () => {
+        if (!window.confirm('Remove ' + h.name + ' on ' + h.holiday_date + '?\n\n' + 'The attendance report will count that day as an ordinary rest day.')) return;
+        setBusy(true);
+        try {
+          await remove(h.id);
+        } catch (e) {
+          setErr(String(e.message || e));
+        } finally {
+          setBusy(false);
+        }
+      }
+    }, "Remove"))));
+  })))));
+}
 function AttendanceLocationsView({
   locations,
   saveLocation,

@@ -754,6 +754,41 @@ function App({ currentUser, onLogout }){
   const [attReportAnchor,setAttReportAnchor] = useState(todayStr());
   const [attReportShifts,setAttReportShifts] = useState([]);
   const [attReportAlerts,setAttReportAlerts] = useState([]);
+  // The holiday calendar. Loaded with the report rather than at sign-in
+  // because it is only ever read here and on the Holidays screen.
+  const [holidays,setHolidays] = useState([]);
+  // The whole calendar, for the screen that edits it. The report loads
+  // only the period it is showing; this one needs every year.
+  const [holidayAll,setHolidayAll] = useState([]);
+  async function loadHolidaysAll(){
+    try{
+      const rows = await selectAllRows('public_holidays','*','&order=holiday_date.asc');
+      setHolidayAll(rows||[]);
+    } catch(_){ setHolidayAll(null); }   // null = the table is not there yet
+  }
+  async function saveHoliday(row){
+    const body = { holiday_date: row.holiday_date, name: (row.name||'').trim(),
+                   kind: row.kind || 'national', notes: row.notes || null,
+                   is_active: row.is_active !== false };
+    if(row.id){
+      await rest(`public_holidays?id=eq.${row.id}`,
+        { method:'PATCH', body: JSON.stringify(body) });
+    } else {
+      // on_conflict so re-entering a date the office already has reads as
+      // a correction rather than a duplicate-key error nobody can act on.
+      await rest('public_holidays?on_conflict=holiday_date',
+        { method:'POST', headers:{ Prefer:'resolution=merge-duplicates' },
+          body: JSON.stringify(body) });
+    }
+    await loadHolidaysAll();
+  }
+  async function removeHoliday(id){
+    await rest(`public_holidays?id=eq.${id}`, { method:'DELETE' });
+    await loadHolidaysAll();
+  }
+  useEffect(()=>{
+    if(view==='attendance' && attendanceSection==='holidays') loadHolidaysAll();
+  }, [view, attendanceSection]);
   const [attAlerts,setAttAlerts] = useState([]);
   const [attAlertShifts,setAttAlertShifts] = useState([]);
   const [attAlertFilter,setAttAlertFilter] = useState('open');
@@ -2006,6 +2041,17 @@ function App({ currentUser, onLogout }){
       if(ids.length) al = await selectAllRows('alerts','*',`&shift_id=in.(${ids.join(',')})`);
       setAttReportShifts(rows||[]); setAttReportAlerts(al||[]); setAttBlocked(false);
     } catch(_){ setAttReportShifts([]); setAttReportAlerts([]); setAttBlocked(true); }
+    // SEPARATE, AND ALLOWED TO FAIL ON ITS OWN. A database that has not
+    // run supabase_public_holidays.sql yet answers 404 here; the report
+    // then shows every non-working day as a rest day, which is what it
+    // did before the calendar existed. One missing table must not blank
+    // a payroll screen.
+    try{
+      const hs = await selectAllRows('public_holidays','holiday_date,name,kind,is_active',
+        `&is_active=eq.true&holiday_date=gte.${attReportRange.from}`
+        + `&holiday_date=lte.${attReportRange.to}&order=holiday_date.asc`);
+      setHolidays(hs||[]);
+    } catch(_){ setHolidays([]); }
   }
   useEffect(()=>{
     if(view==='attendance' && attendanceSection==='report') loadAttendanceReport();
@@ -5307,6 +5353,7 @@ function App({ currentUser, onLogout }){
           <button className={`sub-tab ${attendanceSection==='marks'?'active':''}`} onClick={()=>setAttendanceSection('marks')}>Class marks</button>
           <button className={`sub-tab ${attendanceSection==='report'?'active':''}`} onClick={()=>setAttendanceSection('report')}>Report</button>
           <button className={`sub-tab ${attendanceSection==='locations'?'active':''}`} onClick={()=>setAttendanceSection('locations')}>Locations</button>
+          <button className={`sub-tab ${attendanceSection==='holidays'?'active':''}`} onClick={()=>setAttendanceSection('holidays')}>Holidays</button>
           {/* The Staff app card lives on CREW now. Handing somebody the app
               is part of taking them on, not part of watching today's
               register — and the person doing it is already on Crew,
@@ -5353,11 +5400,16 @@ function App({ currentUser, onLogout }){
           // screen, so this costs no extra read.
           leaveRequests={leaveRequests}
           leaveTypes={leaveTypes}
+          holidays={holidays}
           mode={attReportMode} setMode={setAttReportMode}
           anchor={attReportAnchor} setAnchor={setAttReportAnchor}
           rangeLabel={attReportRange.label}
           from={attReportRange.from} to={attReportRange.to}
         />}
+        {attendanceSection==='holidays' && <AttendanceHolidaysView
+          rows={holidayAll} onRefresh={loadHolidaysAll}
+          save={saveHoliday} remove={removeHoliday}
+          canEdit={canUseSettings(currentUser?.role)} />}
         {!attBlocked && attendanceSection==='locations' && <AttendanceLocationsView
           locations={attLocations}
           settings={attSettings}
@@ -18227,7 +18279,7 @@ function AttendanceLiveView({ shifts, punches, locations, categories, employees,
 // Rates themselves are Phase 5. Until they are configured this reports the
 // inputs, which is deliberately where the money question stops: a payout
 // figure computed from a rate nobody has entered would be worse than none.
-function AttendanceReportView({ shifts, alerts, locations, categories, employees, leaveRequests, leaveTypes, mode, setMode, anchor, setAnchor, rangeLabel, from, to }){
+function AttendanceReportView({ shifts, alerts, locations, categories, employees, leaveRequests, leaveTypes, holidays, mode, setMode, anchor, setAnchor, rangeLabel, from, to }){
   const empById = useMemo(()=>{ const m={}; (employees||[]).forEach(e=>{m[e.id]=e;}); return m; }, [employees]);
   const catById = useMemo(()=>{ const m={}; (categories||[]).forEach(c=>{m[c.id]=c;}); return m; }, [categories]);
 
@@ -18344,6 +18396,17 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
   const WEEK_MAX_H = 43;       // Employment Act 1955, s.60A
   const payFactor = t => t==='full' ? 0 : t==='half' ? 0.5 : 1;
 
+  // date -> the holiday on it. Company closures count the same way a
+  // gazetted day does for this purpose: neither is a rest day, and the
+  // office is entitled to say the pool was shut.
+  const holidayByDate = useMemo(()=>{
+    const m={}; (holidays||[]).forEach(h=>{
+      if(h.is_active === false) return;
+      m[h.holiday_date] = h;
+    }); return m;
+  }, [holidays]);
+  const KIND_LABEL = { national:'National', state:'Perak', company:'Company closure' };
+
   const alertsByShift = useMemo(()=>{
     const m={}; (alerts||[]).forEach(a=>{ (m[a.shift_id]=m[a.shift_id]||[]).push(a); }); return m;
   }, [alerts]);
@@ -18410,7 +18473,16 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
                   : credit >= 0.999              ? 'full'
                   : credit <= 0.001              ? 'none'
                   :                                'partial';
-      return Object.assign(d, { credit, state, overDay: d.rostered > DAY_MAX_H });
+      const hol = holidayByDate[d.date] || null;
+      return Object.assign(d, { credit, state, overDay: d.rostered > DAY_MAX_H,
+        // WORKED ON A PUBLIC HOLIDAY. Not a footnote: Employment Act 1955
+        // s.60D pays it at a different rate, and a payroll that cannot
+        // see which days those were cannot apply it. Only counted where
+        // the day actually produced credited hours -- a holiday rostered
+        // and then lost to a full deduction is not a day worked.
+        holiday: hol ? (hol.name || 'Public holiday') : null,
+        holidayKind: hol ? hol.kind : null,
+        workedHoliday: !!hol && credit > 0 });
     }).sort((a,b)=> a.worker.localeCompare(b.worker) || a.date.localeCompare(b.date));
   }, [shifts, empById, alertsByShift]);
 
@@ -18423,7 +18495,7 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
       const w = acc[key] = acc[key] || {
         key, crew_id:d.crew_id, worker:d.worker, weekStart:ws,
         daysScheduled:0, daysWorked:0, daysLeave:0, daysPending:0,
-        rostered:0, credited:0, pending:0, overDays:0
+        rostered:0, credited:0, pending:0, overDays:0, daysOnHoliday:0
       };
       if(d.state==='leave'){ w.daysLeave += 1; return; }
       w.daysScheduled += 1;
@@ -18431,8 +18503,9 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
       w.rostered      += d.rostered;
       w.credited      += d.credited;
       w.pending       += d.pending;
-      if(d.state==='pending') w.daysPending += 1;
-      if(d.overDay)           w.overDays += 1;
+      if(d.state==='pending')  w.daysPending += 1;
+      if(d.overDay)            w.overDays += 1;
+      if(d.workedHoliday)      w.daysOnHoliday += 1;
       return;
     });
     return Object.values(acc).map(w=>
@@ -18447,14 +18520,27 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     let n=0; for(let k=from; k<=to && n<400; k=addDays(k,1)) n++; return n;
   }, [from, to]);
 
+  // Every date in the period, and whether it is a holiday. Needed as a
+  // set rather than per worker, because a holiday nobody was rostered on
+  // still has to be counted for everybody.
+  const periodDates = useMemo(()=>{
+    const out=[]; for(let k=from; k<=to && out.length<400; k=addDays(k,1)) out.push(k);
+    return out;
+  }, [from, to]);
+  const holidaysInPeriod = useMemo(()=>
+    periodDates.filter(d=>!!holidayByDate[d]), [periodDates, holidayByDate]);
+
   const monthRows = useMemo(()=>{
     const acc={};
     dayRows.forEach(d=>{
       const m = acc[d.crew_id] = acc[d.crew_id] || {
         crew_id:d.crew_id, worker:d.worker, daysScheduled:0, daysWorked:0,
-        daysLeave:0, daysPending:0, rostered:0, credited:0, pending:0
+        daysLeave:0, daysPending:0, rostered:0, credited:0, pending:0,
+        daysOnHolidayRaw:0, workedDates:{}, leaveDates:{}
       };
-      if(d.state==='leave'){ m.daysLeave += 1; return; }
+      if(d.state==='leave'){ m.daysLeave += 1; m.leaveDates[d.date] = true; return; }
+      m.workedDates[d.date] = true;
+      if(d.workedHoliday) m.daysOnHolidayRaw += 1;
       m.daysScheduled += 1;
       m.daysWorked    += d.credit;
       m.rostered      += d.rostered;
@@ -18466,10 +18552,22 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
       // Everything the worker was not rostered for. Rest days and public
       // holidays are not told apart here -- nothing in this database
       // records which is which -- so it is named for what it is.
-      daysOff: Math.max(0, periodDays - m.daysScheduled - m.daysLeave),
+      // SPLIT, NOT LUMPED. "Not rostered" used to carry rest days and
+      // public holidays in one column because nothing recorded which was
+      // which. A gazetted day is a paid entitlement under s.60D; a rest
+      // day is not. Counting them together hid the difference that
+      // matters most.
+      //
+      // A holiday the worker was rostered ON is not counted here -- it is
+      // a day worked, and it is in daysOnHoliday instead.
+      daysHoliday: holidaysInPeriod.filter(d=>!(m.workedDates||{})[d]
+                                            && !(m.leaveDates||{})[d]).length,
+      daysOnHoliday: m.daysOnHolidayRaw || 0,
       daysInPeriod: periodDays
+    })).map(m=>Object.assign(m, {
+      daysRest: Math.max(0, periodDays - m.daysScheduled - m.daysLeave - m.daysHoliday)
     })).sort((a,b)=>a.worker.localeCompare(b.worker));
-  }, [dayRows, periodDays]);
+  }, [dayRows, periodDays, holidaysInPeriod]);
 
   // 1, ½, ¼ and the like read instantly; 0.5 reads as a measurement.
   const creditText = c =>
@@ -18518,7 +18616,8 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
   // happen. The file carries every day.
   const DAY_HEAD = ['Date','Worker','Sessions done','Sessions rostered',
                     'Rostered hours','Credited hours','Pending hours',
-                    'Day credit','Standing','Over 8h'];
+                    'Day credit','Standing','Over 8h','Public holiday',
+                    'Worked on holiday'];
   const DAY_STATE = { full:'Full day', partial:'Part day', none:'Not worked',
                       pending:'Awaiting review', leave:'Approved leave' };
   const dayExport = () => dayRows.map(d=>({
@@ -18529,11 +18628,14 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     'Pending hours':Number(d.pending.toFixed(2)),
     'Day credit': d.state==='leave' ? '' : Number(d.credit.toFixed(3)),
     'Standing':DAY_STATE[d.state] || d.state,
-    'Over 8h': d.overDay ? 'YES' : ''
+    'Over 8h': d.overDay ? 'YES' : '',
+    'Public holiday': d.holiday || '',
+    'Worked on holiday': d.workedHoliday ? 'YES' : ''
   }));
   const WEEK_HEAD = ['Week from','Worker','Days worked','Days rostered','Days on leave',
                      'Rostered hours','Credited hours','Pending hours',
-                     'Days awaiting review','Days over 8h','Over 43h week'];
+                     'Days awaiting review','Days over 8h','Over 43h week',
+                     'Days worked on a public holiday'];
   const weekExport = () => weekRows.map(w=>({
     'Week from':w.weekStart, 'Worker':w.worker,
     'Days worked':Number(w.daysWorked.toFixed(2)), 'Days rostered':w.daysScheduled,
@@ -18542,17 +18644,22 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     'Credited hours':Number(w.credited.toFixed(2)),
     'Pending hours':Number(w.pending.toFixed(2)),
     'Days awaiting review':w.daysPending, 'Days over 8h':w.overDays,
-    'Over 43h week': w.overWeek ? 'YES' : ''
+    'Over 43h week': w.overWeek ? 'YES' : '',
+    'Days worked on a public holiday': w.daysOnHoliday
   }));
   const PERIOD_HEAD = ['Worker','Days worked','Days rostered','Days on leave',
-                       'Days not rostered','Days in period','Rostered hours',
-                       'Credited hours','Days awaiting review','Clear to pay'];
+                       'Public holidays','Rest days','Days in period',
+                       'Rostered hours','Credited hours',
+                       'Days worked on a public holiday',
+                       'Days awaiting review','Clear to pay'];
   const periodExport = () => monthRows.map(m=>({
     'Worker':m.worker, 'Days worked':Number(m.daysWorked.toFixed(2)),
     'Days rostered':m.daysScheduled, 'Days on leave':m.daysLeave,
-    'Days not rostered':m.daysOff, 'Days in period':m.daysInPeriod,
+    'Public holidays':m.daysHoliday, 'Rest days':m.daysRest,
+    'Days in period':m.daysInPeriod,
     'Rostered hours':Number(m.rostered.toFixed(2)),
     'Credited hours':Number(m.credited.toFixed(2)),
+    'Days worked on a public holiday':m.daysOnHoliday,
     'Days awaiting review':m.daysPending,
     'Clear to pay': m.daysPending ? 'NO' : 'YES'
   }));
@@ -18579,8 +18686,15 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
     ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'],
     ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'],
     [],
-    ['DAYS NOT ROSTERED is every day in the period with no session given: rest days and public'],
-    ['holidays together, because nothing in this system records which is which.']
+    ['PUBLIC HOLIDAYS and REST DAYS are counted apart, from the calendar in Attendance > Holidays.'],
+    ['A gazetted day is a paid entitlement under s.60D of the Act; a rest day is not. A holiday'],
+    ['somebody actually WORKED is not in the Public holidays column -- it is a day worked, and it'],
+    ['is counted again under "Days worked on a public holiday", because s.60D pays it differently.'],
+    [],
+    ['THE CALENDAR IS ONLY AS COMPLETE AS SOMEBODY MADE IT. The five fixed dates are seeded.'],
+    ['Chinese New Year, the Raya holidays, Deepavali, Wesak, Thaipusam and the Sultan of Perak\u2019s'],
+    ['birthday all move every year and must be entered from the gazette. A day missing from the'],
+    ['calendar is counted here as an ordinary rest day.']
   ];
 
   const EXC_HEAD = ['Date','Worker','What happened','Location','Reason given','Admin note','Decision'];
@@ -19017,6 +19131,8 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
             <td style={{textAlign:'right',fontWeight:800}}>
               {d.state==='leave' ? '—' : creditText(d.credit)}</td>
             <td className="small">
+              {d.holiday && <div><Chip tone="amber">
+                {KIND_LABEL[d.holidayKind]||'Holiday'} · {d.holiday}</Chip></div>}
               {d.state==='full'    && <span style={{color:'#047857',fontWeight:700}}>Full day</span>}
               {d.state==='partial' && <Chip tone="red">Part day · {creditText(d.credit)}</Chip>}
               {d.state==='none'    && <Chip tone="red">Not worked</Chip>}
@@ -19058,7 +19174,9 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
               {w.overWeek   && <Chip tone="red">over {WEEK_MAX_H}h</Chip>}
               {!!w.overDays && <> <Chip tone="red">{w.overDays} day over {DAY_MAX_H}h</Chip></>}
               {!!w.daysPending && <> <Chip tone="amber">{w.daysPending} awaiting review</Chip></>}
-              {!w.overWeek && !w.overDays && !w.daysPending &&
+              {!!w.daysOnHoliday && <> <Chip tone="amber">
+                {w.daysOnHoliday} on a public holiday</Chip></>}
+              {!w.overWeek && !w.overDays && !w.daysPending && !w.daysOnHoliday &&
                 <span className="subtle">—</span>}
             </td>
           </tr>)}</tbody>
@@ -19077,7 +19195,8 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
           <th className="num" style={{textAlign:'right'}}>Days worked</th>
           <th className="num" style={{textAlign:'right'}}>Rostered days</th>
           <th className="num" style={{textAlign:'right'}}>Leave</th>
-          <th className="num" style={{textAlign:'right'}}>Not rostered</th>
+          <th className="num" style={{textAlign:'right'}}>Public holidays</th>
+          <th className="num" style={{textAlign:'right'}}>Rest days</th>
           <th className="num" style={{textAlign:'right'}}>Days in period</th>
           <th className="num" style={{textAlign:'right'}}>Credited h</th>
           <th style={{width:150}}>Clear to pay?</th>
@@ -19089,7 +19208,11 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
               {Math.round(m.daysWorked*100)/100}</td>
             <td style={{textAlign:'right'}}>{m.daysScheduled}</td>
             <td style={{textAlign:'right'}} className="small subtle">{m.daysLeave||'—'}</td>
-            <td style={{textAlign:'right'}} className="small subtle">{m.daysOff}</td>
+            <td style={{textAlign:'right'}} className="small subtle">
+              {m.daysHoliday||'—'}
+              {!!m.daysOnHoliday && <> <Chip tone="amber">
+                {m.daysOnHoliday} worked</Chip></>}</td>
+            <td style={{textAlign:'right'}} className="small subtle">{m.daysRest}</td>
             <td style={{textAlign:'right'}} className="small subtle">{m.daysInPeriod}</td>
             <td style={{textAlign:'right',fontWeight:700}}>{d1(m.credited)}</td>
             <td className="small">{m.daysPending
@@ -19139,10 +19262,20 @@ function AttendanceReportView({ shifts, alerts, locations, categories, employees
             roster over either is flagged here, on rostered hours — the limit
             applies to what was asked of somebody, not to what they managed.
           </p>
+          <p style={{margin:'0 0 10px'}}>
+            <b>Public holidays and rest days are counted apart</b>, from the
+            calendar in <b>Attendance &rarr; Holidays</b>. A gazetted day is a
+            paid entitlement under s.60D of the Act; a rest day is not. A
+            holiday somebody actually <i>worked</i> is not in that column — it
+            is a day worked, and it is marked <b>worked</b> beside the count,
+            because s.60D pays it at a different rate again.
+          </p>
           <p style={{margin:0}}>
-            <b>Not rostered</b> is every day in the period the worker was not
-            given a session: rest days and public holidays together, because
-            nothing in this system records which is which.
+            <b>The calendar is only as complete as somebody made it.</b> The
+            five fixed dates are seeded; Chinese New Year, the Raya holidays,
+            Deepavali, Wesak, Thaipusam and the Sultan&rsquo;s birthday move
+            every year and have to be entered from the gazette. A day missing
+            from it is counted as an ordinary rest day here.
           </p>
         </div>
       </details>
@@ -19781,6 +19914,167 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
 // Geofence centres for the punch Edge Function. Radius is deliberately tight:
 // a circle wide enough to cover a worker's home defeats the whole point, and
 // overlapping branch circles let one punch satisfy two locations.
+// ── Attendance: the holiday calendar ─────────────────────────────────────
+// WHY THIS SCREEN EXISTS AND WHY IT NAGS
+// The report can only tell a public holiday from a rest day if somebody
+// has entered the holiday. Five of them never move and are seeded. The
+// rest -- Chinese New Year, the Raya holidays, Deepavali, Wesak,
+// Thaipusam, the Sultan of Perak's birthday -- move every year, several
+// of them on sightings announced weeks beforehand.
+//
+// A seeded guess at one of those would be invisible and would mis-pay
+// everybody who worked that day. So they are not seeded, and this screen
+// says out loud which ones are still missing for the year on show. A
+// calendar holding only the five fixed days looks finished and is not.
+function AttendanceHolidaysView({ rows, onRefresh, save, remove, canEdit }){
+  const thisYear = new Date().getFullYear();
+  const [year,setYear] = useState(thisYear);
+  const [draft,setDraft] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [err,setErr] = useState('');
+
+  // null means the read failed, which on this screen means one thing:
+  // the migration has not been run. Saying so beats an empty table that
+  // reads as "no holidays this year".
+  if(rows === null) return <div className="card">
+    <div style={{fontWeight:800,marginBottom:6}}>Holidays</div>
+    <div className="note warn small">
+      The holiday calendar is not in this database yet. Run{' '}
+      <code>supabase_public_holidays.sql</code>, then{' '}
+      <code>supabase_rls_guard.sql</code> after it.
+    </div>
+  </div>;
+
+  const list = (rows||[]).filter(h =>
+    String(h.holiday_date||'').slice(0,4) === String(year));
+  const years = Array.from(new Set((rows||[])
+    .map(h=>Number(String(h.holiday_date||'').slice(0,4))).filter(Boolean)))
+    .sort((a,b)=>a-b);
+  if(!years.includes(thisYear)) years.push(thisYear);
+
+  // THE NAG. Matched loosely on purpose: an office may well write
+  // "Hari Raya Aidilfitri (Day 2)" or "CNY", and a check that only
+  // accepted one spelling would go on asking for a day already entered.
+  const EXPECTED = [
+    ['Chinese New Year',          /chinese new year|cny|tahun baru cina/i],
+    ['Thaipusam',                 /thaipusam/i],
+    ['Hari Raya Aidilfitri',      /aidilfitri|raya puasa|eid/i],
+    ['Wesak Day',                 /wesak|vesak/i],
+    ['Agong’s birthday',     /agong|yang di-?pertuan/i],
+    ['Sultan of Perak’s birthday', /sultan|perak/i],
+    ['Awal Muharram',             /muharram|awal muharam/i],
+    ['Hari Raya Haji',            /haji|aidiladha|adha|korban/i],
+    ['Maulidur Rasul',            /maulidur|maulid|prophet/i],
+    ['Deepavali',                 /deepavali|diwali/i]
+  ];
+  const have = list.map(h=>String(h.name||'')).join(' | ');
+  const missing = EXPECTED.filter(([,re])=>!re.test(have)).map(([label])=>label);
+
+  const KINDS = [['national','National'],['state','Perak'],['company','Company closure']];
+  const blank = { holiday_date:'', name:'', kind:'national', notes:'', is_active:true };
+
+  async function commit(){
+    setErr('');
+    if(!draft.holiday_date) { setErr('Pick a date.'); return; }
+    if(!String(draft.name||'').trim()) { setErr('Give it a name.'); return; }
+    setBusy(true);
+    try{ await save(draft); setDraft(null); }
+    catch(e){ setErr(String(e.message||e)); }
+    finally{ setBusy(false); }
+  }
+
+  return <div className="card">
+    <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:10,flexWrap:'wrap'}}>
+      <div style={{fontWeight:800}}>Holidays</div>
+      <select className="input" style={{width:'auto'}} value={year}
+              onChange={e=>setYear(Number(e.target.value))}>
+        {years.map(y=><option key={y} value={y}>{y}</option>)}
+      </select>
+      <div className="small subtle">
+        What the attendance report counts as a public holiday rather than a rest day.
+      </div>
+      {canEdit && <button className="btn btn-primary small" style={{marginLeft:'auto'}}
+        onClick={()=>{ setErr(''); setDraft(Object.assign({}, blank,
+          { holiday_date: String(year) + '-01-01' })); }}>Add a holiday</button>}
+    </div>
+
+    {!canEdit && <div className="note small" style={{marginBottom:10}}>
+      Read-only for this seat. A holiday changes what everybody who worked it
+      is owed, so only a sysadmin or the centre owner may edit the calendar.
+    </div>}
+
+    {!!missing.length && <div className="note warn small" style={{marginBottom:12}}>
+      <b>Still to enter for {year}:</b> {missing.join(' · ')}.
+      <div style={{marginTop:4}}>
+        These move every year, so they are not filled in automatically — a
+        wrong date here mis-pays everybody who worked that day and nothing
+        would say so. Take them from the gazette.
+      </div>
+    </div>}
+    {!missing.length && !!list.length && <div className="note ok small" style={{marginBottom:12}}>
+      Every holiday this office observes is on the calendar for {year}.
+    </div>}
+
+    {!!draft && <div className="card" style={{background:'#F8FAFC',marginBottom:12}}>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'flex-end'}}>
+        <div className="field" style={{margin:0}}><label>Date</label>
+          <input className="input" type="date" value={draft.holiday_date}
+                 onChange={e=>setDraft({...draft,holiday_date:e.target.value})}/></div>
+        <div className="field" style={{margin:0,flex:'1 1 220px'}}><label>Name</label>
+          <input className="input" value={draft.name} autoFocus
+                 placeholder="Hari Raya Aidilfitri"
+                 onChange={e=>setDraft({...draft,name:e.target.value})}/></div>
+        <div className="field" style={{margin:0}}><label>Kind</label>
+          <select className="input" value={draft.kind}
+                  onChange={e=>setDraft({...draft,kind:e.target.value})}>
+            {KINDS.map(([v,l])=><option key={v} value={v}>{l}</option>)}
+          </select></div>
+        <button className="btn btn-primary small" disabled={busy} onClick={commit}>
+          {busy?'Saving…':'Save'}</button>
+        <button className="btn btn-ghost small" disabled={busy}
+                onClick={()=>{setDraft(null);setErr('');}}>Cancel</button>
+      </div>
+      {err && <div className="note err small" style={{marginTop:8}}>{err}</div>}
+    </div>}
+
+    {!list.length && <div className="small subtle" style={{padding:'18px 0'}}>
+      Nothing on the calendar for {year}.
+    </div>}
+
+    {!!list.length && <div className="table-wrap"><table className="table">
+      <thead><tr>
+        <th style={{width:120}}>Date</th><th>Holiday</th>
+        <th style={{width:140}}>Kind</th><th style={{width:110}}></th>
+      </tr></thead>
+      <tbody>{list.map(h=>{
+        const d = new Date(h.holiday_date + 'T00:00:00');
+        const dow = d.toLocaleDateString('en-GB',{weekday:'short'});
+        return <tr key={h.id}>
+          <td className="small">{h.holiday_date}<span className="subtle"> · {dow}</span></td>
+          <td style={{fontWeight:600}}>{h.name}</td>
+          <td className="small subtle">
+            {(KINDS.find(k=>k[0]===h.kind)||[])[1] || h.kind}</td>
+          <td style={{textAlign:'right'}}>
+            {canEdit && <>
+              <button className="btn btn-ghost small"
+                onClick={()=>{setErr('');setDraft(Object.assign({},h));}}>Edit</button>{' '}
+              <button className="btn btn-ghost small"
+                onClick={async()=>{
+                  if(!window.confirm('Remove ' + h.name + ' on ' + h.holiday_date + '?\n\n'
+                    + 'The attendance report will count that day as an ordinary rest day.')) return;
+                  setBusy(true);
+                  try{ await remove(h.id); }
+                  catch(e){ setErr(String(e.message||e)); }
+                  finally{ setBusy(false); }
+                }}>Remove</button>
+            </>}
+          </td>
+        </tr>;
+      })}</tbody>
+    </table></div>}
+  </div>;
+}
+
 function AttendanceLocationsView({ locations, saveLocation, retireLocation, settings }){
   const [modal,setModal]=useState(null);   // {id?, name, lat, lng, radius_m, notes, is_active}
   const [busy,setBusy]=useState(false);

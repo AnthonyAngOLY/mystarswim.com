@@ -636,6 +636,11 @@ chk (ord, file, adds, state) as (values
         'the no-check-in alert cannot fire before the coach is even late',
       case when exists (select 1 from pg_constraint
                          where conname = 'attendance_settings_alert_after_grace')
+           then 'IN' else 'NOT IN' end),
+  (105, 'supabase_public_holidays.sql',
+        'a public holiday can be told from an ordinary rest day',
+      case when to_regclass('public.public_holidays') is not null
+             and to_regprocedure('public.can_set_holidays()') is not null
            then 'IN' else 'NOT IN' end)
 )
 -- ════════════════════════════════════════════════════════════════════════

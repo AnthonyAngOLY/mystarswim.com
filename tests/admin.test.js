@@ -3180,6 +3180,14 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         categories: [{ id: 'cat1', name: 'Regular' }],
         locations: [{ id: 'loc1', name: 'Main Pool' }],
         leaveTypes: [], leaveRequests: [],
+        // 2026-11-11 nobody is rostered on -- an ordinary paid holiday.
+        // 2026-11-06 Ani IS rostered on, and works it, which s.60D pays
+        // at a different rate: it must NOT land in the holiday column as
+        // a day off, and it must be counted as worked-on-a-holiday.
+        holidays: [
+          { holiday_date: '2026-11-11', name: 'Deepavali', kind: 'national', is_active: true },
+          { holiday_date: '2026-11-06', name: 'Sultan of Perak birthday', kind: 'state', is_active: true }
+        ],
         shifts: [
           // Mon: two clean sessions, 3.5h each. The baseline full day.
           sh(A, '2026-11-02', '09:00', '12:30'),
@@ -3342,7 +3350,11 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     // or the month does not add up and somebody has to go and find out why.
     if (m['Days worked'] > m['Days rostered'])
       throw new Error('more days worked than rostered');
-    if (m['Days rostered'] + m['Days on leave'] + m['Days not rostered'] !== m['Days in period'])
+    // Every day in the month accounted for, now in four columns rather
+    // than three: "not rostered" was split into public holidays and rest
+    // days, because they are not the same money.
+    if (m['Days rostered'] + m['Days on leave'] + m['Public holidays'] + m['Rest days']
+        !== m['Days in period'])
       throw new Error('the month does not add up: ' + JSON.stringify(m));
   });
 
@@ -3373,6 +3385,68 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the screen offers no guide at all');
     if (!/Days worked is what salary is calculated from/.test(PAY.screen))
       throw new Error('the screen does not say which number payroll uses');
+  });
+
+  // ── Public holidays, told apart from rest days ────────────────────────
+  //
+  // These used to be one column named "not rostered", because nothing in
+  // the database recorded which was which. A gazetted day is a paid
+  // entitlement under s.60D; a rest day is not; and work ON one is paid
+  // differently again. All three are different money.
+  await step('a public holiday is not counted as a rest day', async () => {
+    const m = (PAY.sheets['Month total'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (!m) throw new Error('no month row');
+    if (m['Public holidays'] !== 1)
+      throw new Error('Deepavali, which nobody was rostered on, did not land in the '
+        + 'holiday column: ' + JSON.stringify(m));
+    // 30 days, 5 rostered, 1 holiday -> 24 rest days.
+    if (m['Rest days'] !== 24)
+      throw new Error('rest days read ' + m['Rest days'] + ', expected 24');
+    if (m['Days rostered'] + m['Days on leave'] + m['Public holidays'] + m['Rest days']
+        !== m['Days in period'])
+      throw new Error('the month no longer adds up: ' + JSON.stringify(m));
+  });
+
+  await step('a holiday somebody worked is a day worked, not a day off', async () => {
+    const m = (PAY.sheets['Month total'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (m['Days worked on a public holiday'] !== 1)
+      throw new Error('the Sultan of Perak’s birthday was worked and is not counted '
+        + 'as such: ' + JSON.stringify(m));
+    // The whole point: it is rostered and worked, so it cannot also be
+    // sitting in the column of holidays the worker had off.
+    if (m['Public holidays'] !== 1)
+      throw new Error('a holiday that was WORKED was also counted as a day off, so '
+        + 'the month pays it twice: ' + JSON.stringify(m));
+  });
+
+  await step('the day row names the holiday and its kind', async () => {
+    const d = payDay('2026-11-06');
+    if (!d) throw new Error('no row for the holiday that was worked');
+    if (!/Sultan of Perak/.test(String(d['Public holiday'])))
+      throw new Error('the day does not name the holiday: ' + JSON.stringify(d));
+    if (d['Worked on holiday'] !== 'YES')
+      throw new Error('the day does not say it was worked: ' + JSON.stringify(d));
+    const plain = payDay('2026-11-02');
+    if (plain['Public holiday'])
+      throw new Error('an ordinary Monday was marked a holiday: ' + plain['Public holiday']);
+  });
+
+  await step('the week counts days worked on a holiday', async () => {
+    const w = (PAY.sheets['By week'] || []).filter(r => r.Worker === 'Ani Binti Osman')[0];
+    if (w['Days worked on a public holiday'] !== 1)
+      throw new Error('the week does not carry it: ' + JSON.stringify(w));
+  });
+
+  await step('the guide says the calendar is only as complete as somebody made it', async () => {
+    const text = (PAY.aoa['How to read'] || []).map(r => r.join(' ')).join('\n');
+    if (!/PUBLIC HOLIDAYS and REST DAYS are counted apart/.test(text))
+      throw new Error('the guide never explains the split');
+    // The warning matters more than the explanation. An office reading a
+    // calendar that holds only the five fixed days will take the holiday
+    // column for the whole truth unless told otherwise.
+    if (!/move every year and must be entered from the gazette/.test(text))
+      throw new Error('the guide does not warn that the moveable holidays are missing '
+        + 'until somebody enters them');
   });
 
   // ── Escape closes the top pop-up ──────────────────────────────────────

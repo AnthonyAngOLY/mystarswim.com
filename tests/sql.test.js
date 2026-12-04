@@ -2848,6 +2848,59 @@ const FILES = [
         throw new Error('grace was raised past the alert threshold without complaint, '
           + 'which is exactly how this happened the first time');
     } },
+  { file: 'supabase_public_holidays.sql',
+    probe: () => {
+      const y = Number(q(`select extract(year from current_date)`));
+      // §1 -- the five that never move, seeded for this year and ahead.
+      const names = q(`select string_agg(name, '|' order by holiday_date)
+                         from public_holidays
+                        where extract(year from holiday_date) = ${y}`);
+      for (const n of ["New Year's Day", 'Labour Day', 'National Day',
+                       'Malaysia Day', 'Christmas Day']) {
+        if (names.indexOf(n) < 0) throw new Error(n + ' was not seeded: ' + names);
+      }
+      if (Number(q(`select count(distinct extract(year from holiday_date))
+                      from public_holidays`)) < 5)
+        throw new Error('only one year was seeded; a roster is written months ahead '
+          + 'and an empty next year reads as "no holidays"');
+
+      // §2 -- AND THE MOVEABLE ONES ARE NOT THERE. This is the assertion
+      // that matters: a seeded guess at Hari Raya is invisible and
+      // mis-pays everybody who worked it. An empty slot is visible.
+      const guessed = q(`select string_agg(name, ', ') from public_holidays
+                          where name ilike '%raya%' or name ilike '%deepavali%'
+                             or name ilike '%chinese new year%' or name ilike '%wesak%'
+                             or name ilike '%thaipusam%' or name ilike '%muharram%'`);
+      if (guessed)
+        throw new Error('a moveable holiday was seeded with a guessed date: ' + guessed
+          + ' -- these move every year and a wrong one mis-pays silently');
+
+      // §3 -- one row per day, or a month counts the day twice.
+      let dup = false;
+      try { q(`insert into public_holidays (holiday_date, name)
+               values (make_date(${y},1,1), 'New Year again')`); }
+      catch (e) { dup = /one_per_day|duplicate key/i.test(String(e.message)); }
+      if (!dup) throw new Error('the same date was accepted twice');
+
+      // §4 -- kind is checked, because 'perak' and 'state' are not the
+      // same word and a typo would quietly make a row neither.
+      let kindOk = false;
+      try { q(`insert into public_holidays (holiday_date, name, kind)
+               values (make_date(${y+9},3,3), 'Typo day', 'perak')`); }
+      catch (e) { kindOk = /kind_valid/.test(String(e.message)); }
+      if (!kindOk) throw new Error('an unknown kind was accepted');
+      q(`insert into public_holidays (holiday_date, name, kind)
+         values (make_date(${y+9},3,3), 'Sultan of Perak birthday', 'state')`);
+      if (q(`select kind from public_holidays where name = 'Sultan of Perak birthday'`) !== 'state')
+        throw new Error('a state holiday did not store as one');
+
+      // Both halves. The policy calls it as the signed-in seat, so
+      // authenticated must have it; the Edge Functions run as
+      // service_role, which "revoke all from public" silently takes it
+      // from unless it is granted back by name.
+      callableByWorkerNotPublic('can_set_holidays()');
+      mayCall('can_set_holidays()');
+    } },
   { file: 'supabase_module_visibility.sql',
     probe: () => {
       // The check constraint is the whole point: hiding Settings takes
