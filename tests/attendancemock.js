@@ -229,6 +229,7 @@ const ALERTS_AT_REST = JSON.parse(JSON.stringify(ALERTS));
 // What the two new routes sent, so a test can hold the sheet to the call
 // it made rather than to the sheet closing tidily.
 const RPC_SENT = { mark_sessions_as_leave: null, correct_shift_times: null };
+const url_noembed = (u) => u.searchParams.get('on') === '1';
 
 const RPC = {
   client_gate:     () => ({ ok: true, known: true, min_build: 1 }),
@@ -417,6 +418,12 @@ function filterShifts(params) {
 // Every body the app posted to staff-reset, and a way to make the next
 // call of one action refuse. Module-level so a test can set it up,
 // drive the screen and then read back what was actually sent.
+// A DATABASE THAT HAS NOT RUN THE MIGRATION YET. PostgREST rejects a
+// request whose select names a relationship it cannot resolve, and the
+// bundle reaches a phone before anybody runs the SQL -- so the apps have
+// to ask again without the embed rather than answer an empty list.
+let NO_EMBED = false;
+
 const RESET = [];
 const RESET_REFUSE = {};
 let RESET_COOLDOWN = 2;
@@ -567,6 +574,16 @@ http.createServer((req, res) => {
   if (p === '/rest/v1/attendance_settings') return send(res, 200, JSON.stringify(
     [{ grace_min: 10, reason_edit_window_min: 1440, no_checkout_alert_min: 30,
        checkout_window_min: 60, timezone: TZ }]));
+  if (p === '/__noembed') {
+    NO_EMBED = url_noembed(u);
+    return send(res, 200, JSON.stringify({ no_embed: NO_EMBED }));
+  }
+  if (p === '/rest/v1/alerts'
+      && NO_EMBED && /leave_types\(/.test(u.searchParams.get('select') || '')) {
+    return send(res, 400, JSON.stringify({
+      code: 'PGRST200',
+      message: "Could not find a relationship between 'alerts' and 'leave_types'" }));
+  }
   if (p === '/rest/v1/alerts') {
     if (req.method === 'PATCH') {
       let body = '';

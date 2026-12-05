@@ -1434,6 +1434,53 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
         + 'wrong: ' + r.cls);
   });
 
+  // ── A DATABASE THAT HAS NOT RUN THE MIGRATION YET ─────────────────────
+  //
+  // The bundle reaches a phone before anybody runs the SQL. That window
+  // is real and it is ours to survive. PostgREST rejects the WHOLE
+  // request when it cannot resolve leave_types(label), and both reads
+  // here used to answer a failed request with an empty array -- so a
+  // coach saw no alerts, and an admin saw "nothing needs attention" with
+  // fifty-five of them open. Silent, and the worst shape a failure can
+  // take on this screen.
+  const noEmbed = (on) => page.request.get(BASE + '/__noembed?on=' + (on ? '1' : '0'))
+                              .then(r => r.json());
+
+  // NOT asUser(): it waits for networkidle, and with the embed refused
+  // every alerts read is two requests, which keeps the page just busy
+  // enough that networkidle never arrives. That is a property of the
+  // test's navigation, not of the app -- so navigate the way a phone
+  // does and wait for the screen instead.
+  const goMobile = async (q) => {
+    await whoami(q);
+    await page.goto(BASE + '/attendance/', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(1600);
+  };
+
+  await step('an admin still sees every alert before the migration is run', async () => {
+    await noEmbed(true);
+    await goMobile('?is_hr=1&is_admin=1&db_admin=1');
+    await openAlerts();
+    await page.waitForTimeout(900);
+    const n = await page.locator('#hrAlertList .al-card').count();
+    if (!n)
+      throw new Error('the list is empty because one column is missing, which reads '
+        + 'as "nothing needs attention" with everything still open');
+    // And the pill falls back to what it said last week rather than blank.
+    const pill = await page.locator('#hrAlertList .al-card .pill').first().textContent();
+    if (!String(pill || '').trim())
+      throw new Error('the pill went blank rather than falling back to the alert type');
+  });
+
+  await step('and a coach still sees their own', async () => {
+    await goMobile('?is_hr=0&is_admin=0&db_admin=0');
+    const boxes = await page.locator('.explain').count();
+    if (!boxes)
+      throw new Error('a coach is offered no way to explain anything, because one '
+        + 'column the pill wanted is not there yet');
+    await noEmbed(false);
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

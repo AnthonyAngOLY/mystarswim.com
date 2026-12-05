@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 38;
+  var BUILD = 39;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -208,6 +208,30 @@
         });
       }
       return r;
+    });
+  }
+
+  // AN EMBED A DATABASE CANNOT RESOLVE MUST NOT EMPTY A LIST.
+  // alerts.leave_type_id arrives with supabase_alert_leave_kind.sql, and
+  // a phone picks up a new build before anybody has run it -- that window
+  // is real and it is ours to survive. PostgREST rejects the whole
+  // request when it cannot resolve leave_types(label), and both reads
+  // here answer a failed request with an empty array: a coach would see
+  // no alerts and an admin would see "nothing needs attention" with
+  // fifty-five of them open. Silent, and the worst shape a failure can
+  // take on this screen.
+  //
+  // So: ask with the label, and ask again without it if the database has
+  // not got it yet. The pill falls back to the alert type, which is what
+  // it said last week.
+  function getAlerts(withEmbed, withoutEmbed) {
+    return api(withEmbed).then(function (r) {
+      if (r.ok) return r.json();
+      return api(withoutEmbed).then(function (r2) { return r2.ok ? r2.json() : []; });
+    }).catch(function () {
+      return api(withoutEmbed)
+        .then(function (r2) { return r2.ok ? r2.json() : []; })
+        .catch(function () { return []; });
     });
   }
 
@@ -573,12 +597,11 @@
   function loadMyAlerts() {
     var scope = mine();
     if (!scope) return Promise.resolve([]);
-    return api('/rest/v1/alerts?select=id,shift_id,type,status,worker_reason,'
+    var base = '/rest/v1/alerts?select=id,shift_id,type,status,worker_reason,'
       + 'worker_reason_code,worker_reason_at,pay_treatment,resolution_action,'
-      + 'resolved_at,remark,resolved_by_name,leave_type_id,leave_types(label)'
-      + scope + '&order=raised_at.desc&limit=200')
-      .then(function (r) { return r.ok ? r.json() : []; })
-      .catch(function () { return []; });
+      + 'resolved_at,remark,resolved_by_name';
+    var tail = scope + '&order=raised_at.desc&limit=200';
+    return getAlerts(base + ',leave_type_id,leave_types(label)' + tail, base + tail);
   }
 
   function loadPunches(ids) {
@@ -2623,16 +2646,16 @@
       // shift_snapshot carries the session as it was when the alert was
       // raised, which is everything the review needs -- date and times --
       // without a second read of shifts.
-      return api('/rest/v1/alerts?select=id,shift_id,crew_id,type,status,raised_at,'
-        + 'worker_reason,worker_reason_code,resolution_action,shift_snapshot,'
-        // Embedded off the foreign key rather than parsed out of the
-        // remark: the remark is free text an office can reword, and a
-        // pill that depends on the wording of a sentence goes blank the
-        // first time somebody rewrites it.
-        + 'leave_type_id,leave_types(label),'
-        + 'pay_treatment,remark,resolved_at,resolved_by_name'
-        + '&status=eq.' + hrAlertSeg + '&order=raised_at.desc&limit=100')
-        .then(function (r) { return r.ok ? r.json() : []; });
+      // Embedded off the foreign key rather than parsed out of the
+      // remark: the remark is free text an office can reword, and a pill
+      // that depends on the wording of a sentence goes blank the first
+      // time somebody rewrites it.
+      var head = '/rest/v1/alerts?select=id,shift_id,crew_id,type,status,raised_at,'
+        + 'worker_reason,worker_reason_code,resolution_action,shift_snapshot,';
+      var rest = 'pay_treatment,remark,resolved_at,resolved_by_name'
+        + '&status=eq.' + hrAlertSeg + '&order=raised_at.desc&limit=100';
+      return getAlerts(head + 'leave_type_id,leave_types(label),' + rest,
+                       head + rest);
     }).then(function (rows) {
       hrAlerts = rows || [];
       renderHrAlerts();

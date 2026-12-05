@@ -2082,8 +2082,7 @@ function App({ currentUser, onLogout }){
       // the exception rather than hunting for them in another tab.
       const ids = (rows||[]).map(r=>r.id);
       let al = [];
-      if(ids.length) al = await selectAllRows('alerts','*,leave_types(label)',
-        `&shift_id=in.(${ids.join(',')})`);
+      if(ids.length) al = await selectAlerts(`&shift_id=in.(${ids.join(',')})`);
       setAttReportShifts(rows||[]); setAttReportAlerts(al||[]); setAttBlocked(false);
     } catch(_){ setAttReportShifts([]); setAttReportAlerts([]); setAttBlocked(true); }
     // SEPARATE, AND ALLOWED TO FAIL ON ITS OWN. A database that has not
@@ -2102,9 +2101,30 @@ function App({ currentUser, onLogout }){
     if(view==='attendance' && attendanceSection==='report') loadAttendanceReport();
   }, [view, attendanceSection, attReportRange.from, attReportRange.to]);
 
+  // AN EMBED THAT A DATABASE CANNOT RESOLVE MUST NOT BLANK A SCREEN.
+  // alerts.leave_type_id arrives with supabase_alert_leave_kind.sql, and
+  // the bundle reaches Netlify before anybody runs it -- that window is
+  // real and it is ours to survive. PostgREST rejects the whole request
+  // when it cannot resolve leave_types(label), the caller's catch set
+  // attBlocked, and the entire Attendance module answered "Attendance
+  // data is not available for this login" -- which is a sentence about
+  // authentication, so the office goes and signs out and in again and it
+  // changes nothing.
+  //
+  // So: ask for the label, and if the database has not got it yet, ask
+  // again without. The pill falls back to the alert type, which is what
+  // it said last week.
+  async function selectAlerts(query){
+    try{
+      return await selectAllRows('alerts','*,leave_types(label)', query);
+    }catch(_){
+      return await selectAllRows('alerts','*', query);
+    }
+  }
+
   async function loadAttendanceAlerts(){
     try{
-      const rows = await selectAllRows('alerts','*,leave_types(label)',
+      const rows = await selectAlerts(
         `&status=eq.${attAlertFilter}&order=raised_at.desc`);
       // Voided sessions still matter here — the alert outlives them.
       const ids = Array.from(new Set((rows||[]).map(a=>a.shift_id)));
