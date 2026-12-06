@@ -654,6 +654,11 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  -- Reads only: a diagnostic you run when a balance is questioned. It
+  -- creates nothing, so there is nothing for this check to find.
+  (110, 'supabase_swimmer_credit_audit.sql',
+        'One swimmer: payments, credits, classes, and the arithmetic',
+      'CHECK BY EYE'),
   -- Data only, and bounded to one month: it settles alerts that already
   -- exist and leaves nothing behind to find. Re-running it is harmless
   -- because it touches only OPEN ones, and by the time anybody re-runs

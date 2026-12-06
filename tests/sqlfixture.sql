@@ -747,3 +747,71 @@ insert into shift_categories (id, name)
   on conflict do nothing;
 update pools set location_id = '10000000-0000-0000-0000-0000000010c0'
  where location_id is null;
+
+
+-- ─── What the credit audit reads, in the shape production holds it ─────
+-- supabase_swimmer_credit_audit.sql walks a swimmer from the invoice to
+-- the balance, so it touches more of the customer side than any
+-- migration here does. These are the tables and columns it found
+-- missing -- each one taken from where app.js writes it, which is the
+-- contract production actually keeps, not from a guess at a schema.
+--
+-- replacement_pending is the queue a swimmer sits in between being
+-- marked for replacement and being placed. replacement_requests (in
+-- supabase_class_credit_policy.sql) is the RECORD of the asking; this
+-- is the leftover that says they are still waiting.
+create table if not exists replacement_pending (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid, week_start_date date, lesson_type_id uuid,
+  original_session_label text, original_session_id uuid,
+  created_at timestamptz default now());
+
+-- A payment does not credit anybody by itself: it raises one of these
+-- and somebody presses Confirm. One left pending is money taken and
+-- credits never issued, which is a whole class of complaint.
+create table if not exists pending_credits (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid, payment_id uuid, family_group_id uuid, student_id uuid,
+  lesson_type_id uuid, package_id uuid, description text,
+  credits_per_swimmer integer, status text default 'pending',
+  confirmed_at timestamptz, reversed_at timestamptz,
+  created_at timestamptz default now());
+
+alter table invoice_lines add column if not exists student_ids text;
+alter table invoice_lines add column if not exists is_billable boolean default true;
+alter table invoice_lines add column if not exists credits_per_swimmer integer;
+alter table invoice_lines add column if not exists lesson_type_id uuid;
+alter table invoice_lines add column if not exists package_id uuid;
+alter table invoice_lines add column if not exists quantity numeric;
+
+alter table student_enrollments add column if not exists package_id uuid;
+alter table student_enrollments add column if not exists quantity integer default 1;
+
+alter table students add column if not exists tc_accepted_at timestamptz;
+alter table students add column if not exists guardian_name text;
+alter table students add column if not exists guardian_phone text;
+alter table students add column if not exists account_id uuid;
+alter table students add column if not exists is_active boolean default true;
+
+alter table student_credit_balances add column if not exists initial_balance numeric;
+alter table student_credit_balances add column if not exists updated_at timestamptz;
+
+-- supabase_coach_roster.sql adds these two and is not in FILES, so
+-- nothing here would create them otherwise.
+alter table weekly_session_students add column if not exists marked_by_crew_id uuid;
+alter table weekly_session_students add column if not exists marked_at timestamptz;
+
+-- replacement_requests belongs to supabase_class_credit_policy.sql,
+-- which is also not in FILES. Only the columns the audit reads.
+create table if not exists replacement_requests (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid, lesson_type_id uuid,
+  original_session_id uuid, original_label text, original_class_at timestamptz,
+  requested_at timestamptz not null default now(),
+  recorded_at timestamptz not null default now(), recorded_by text,
+  notice_hours numeric, is_emergency boolean not null default false,
+  policy_hours integer,
+  status text not null default 'pending',
+  placed_session_id uuid, placed_at timestamptz,
+  is_void boolean not null default false,
+  voided_at timestamptz, voided_by text, void_reason text);

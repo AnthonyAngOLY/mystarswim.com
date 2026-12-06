@@ -2985,6 +2985,206 @@ const FILES = [
       callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time)');
       mayCall('mark_sessions_as_leave(uuid[], uuid, text)');
     } },
+  // ── A READ-ONLY FILE, AND THE REASON IT IS STILL TESTED ──────────────
+  // It creates nothing and changes nothing, so "does it install" is the
+  // whole of what reading it can tell you. What reading cannot tell you
+  // is whether `issue_date` is really called that, whether a timestamp
+  // prints in Ipoh's clock or the server's, and whether a ledger sorts
+  // by when it happened or by how the month is spelt. Each of those was
+  // wrong in the first draft and none of them raises an error -- they
+  // produce a confident, readable, incorrect answer, which is the worst
+  // kind of fault in a file whose whole job is to settle an argument
+  // about somebody's money.
+  { file: 'supabase_swimmer_credit_audit.sql',
+    probe: () => {
+      const LT = 'f0000000-0000-0000-0000-0000000000aa';
+      const ST = 'f0000000-0000-0000-0000-0000000000d1';
+      const AC = '23fc51aa-0000-0000-0000-0000000000d1';
+      // A swimmer whose story is known in advance: RM200 for 4 credits,
+      // one class attended, one absent, one cancelled, one past and
+      // never marked, and a replacement still hanging. Four credits in,
+      // two out, so the answer is 2.
+      q(`insert into scheduler_lesson_types (id, name) values ('${LT}', 'Audit LTS')
+           on conflict (id) do nothing;
+         insert into parent_accounts (id) values ('${AC}') on conflict (id) do nothing;
+         insert into students (id, name, account_id, guardian_name, guardian_phone,
+                               tc_accepted_at, is_active)
+           values ('${ST}', 'Audit Fixture Swimmer', '${AC}', 'A Guardian',
+                   '0123456789', timestamptz '2026-11-18 10:00+08', true);
+         insert into student_enrollments (student_id, lesson_type_id, quantity)
+           values ('${ST}', '${LT}', 1);`);
+
+      const INV = 'f0000000-0000-0000-0000-00000000aaa1';
+      q(`insert into invoices (id, invoice_number, account_id, issue_date,
+                               total_amount, amount_paid, status)
+           values ('${INV}', 'INV-AUDIT', '${AC}', date '2026-11-18', 200, 200, 'paid');
+         insert into invoice_lines (invoice_id, description, student_ids, amount,
+                                    is_billable, credits_per_swimmer, lesson_type_id)
+           values ('${INV}', 'Audit LTS 4 credits', '${ST}', 200, true, 4, '${LT}');
+         insert into payments (invoice_id, receipt_number, payment_date, amount,
+                               payment_method)
+           values ('${INV}', 'RCP-AUDIT', date '2026-11-18', 200, 'bank_transfer');
+         insert into pending_credits (invoice_id, student_id, lesson_type_id,
+                                      credits_per_swimmer, status, confirmed_at, created_at)
+           values ('${INV}', '${ST}', '${LT}', 4, 'confirmed',
+                   timestamptz '2026-11-18 11:00+08', timestamptz '2026-11-18 10:30+08');`);
+
+      // THE LEDGER, WITH DECEMBER AFTER NOVEMBER. Sorted as text,
+      // "05 Dec 2026" comes before "18 Nov 2026" and the running
+      // balance reads as nonsense.
+      q(`insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${ST}', '${LT}', date '2026-11-18',  4, 'pending_credit_confirmed', 'Confirmed'),
+                  ('${ST}', '${LT}', date '2026-11-23', -1, 'attendance', 'Marked attended'),
+                  ('${ST}', '${LT}', date '2026-12-05', -1, 'attendance', 'Marked absent');
+         insert into student_credit_balances (student_id, lesson_type_id,
+                                              initial_balance, remaining_balance)
+           values ('${ST}', '${LT}', 4, 2);`);
+
+      const S1 = 'f0000000-0000-0000-0000-0000000000a1';
+      const S2 = 'f0000000-0000-0000-0000-0000000000a2';
+      const S3 = 'f0000000-0000-0000-0000-0000000000a3';
+      q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                      duration_minutes, lesson_type_id)
+           values ('${S1}', date '2026-11-23', 1, 600, 60, '${LT}'),
+                  ('${S2}', date '2026-11-23', 3, 600, 60, '${LT}'),
+                  ('${S3}', date '2026-11-23', 4, 600, 60, '${LT}');
+         update weekly_sessions set cancelled_at = now(), cancelled_reason = 'Pool closed'
+          where id = '${S3}';
+         insert into weekly_session_students (session_id, student_id, student_name,
+                                              attendance_status, marked_at)
+           values ('${S1}', '${ST}', 'Audit Fixture Swimmer', 'attended',
+                   timestamptz '2026-11-23 10:50+08'),
+                  ('${S2}', '${ST}', 'Audit Fixture Swimmer', 'pending', null),
+                  ('${S3}', '${ST}', 'Audit Fixture Swimmer', 'pending', null);
+         insert into replacement_requests (student_id, lesson_type_id, original_label,
+                                           requested_at, notice_hours, is_emergency,
+                                           policy_hours, status)
+           values ('${ST}', '${LT}', 'Mon 10:00', timestamptz '2026-11-29 09:00+08',
+                   30, false, 24, 'pending');
+         insert into replacement_pending (student_id, week_start_date, lesson_type_id,
+                                          original_session_label)
+           values ('${ST}', date '2026-11-30', '${LT}', 'Mon 10:00');`);
+
+      // Run the file as Anthony runs it, against the name of the
+      // fixture swimmer, and read what comes back.
+      const run = (name) => {
+        const src = fs.readFileSync(path.join(WORK, 'supabase_swimmer_credit_audit.sql'), 'utf8')
+          .replace("'Kuan Shao Cong'::text as swimmer_name", `'${name}'::text as swimmer_name`);
+        const f = path.join(WORK, 'audit_run.sql');
+        fs.writeFileSync(f, src); fs.chmodSync(f, 0o644);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f ${f}`);
+        if (r.status !== 0)
+          throw new Error('the file did not run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        return (r.stdout || '').trim().split('\n');
+      };
+
+      const out = run('Audit Fixture Swimmer');
+      const text = out.join('\n');
+
+      // ── The money ──
+      if (!/RM 200\.00/.test(text) || !/RCP-AUDIT/.test(text))
+        throw new Error('the payment is not reported: ' + text.slice(0, 400));
+      if (!/18 Nov 2026/.test(text))
+        throw new Error('the invoice date is wrong or missing — the column is '
+          + 'issue_date, not invoice_date');
+
+      // ── The arithmetic ──
+      if (!/Ledger says the balance is\|2$/m.test(text))
+        throw new Error('4 in and 2 out did not come to 2: ' + text);
+      if (!/THE TWO AGREE/.test(text))
+        throw new Error('the ledger and the balance were seeded to agree and '
+          + 'the file says they do not');
+
+      // ── IPOH TIME, NOT THE SERVER'S ──
+      // Marked at 10:50 in Ipoh. Rendered in UTC it is 02:50, which
+      // reads as a coach marking a class in the middle of the night.
+      if (!/marked 23 Nov 10:50/.test(text))
+        throw new Error('the mark time is not in Ipoh time. A timestamptz printed '
+          + 'in the server’s zone turns 10:50 into 02:50 and invents a second '
+          + 'discrepancy to chase. Got: '
+          + (text.match(/marked [^ ·]+ [0-9:]+/) || ['nothing'])[0]);
+      if (!/Asked 29 Nov 2026 09:00/.test(text))
+        throw new Error('the replacement request time is not in Ipoh time');
+
+      // ── THE LEDGER IS IN THE ORDER IT HAPPENED ──
+      const ledger = out.filter(l => /^4 · ledger/.test(l));
+      if (ledger.length !== 3)
+        throw new Error('the ledger shows ' + ledger.length + ' rows, not 3');
+      if (!/18 Nov 2026/.test(ledger[0]) || !/23 Nov 2026/.test(ledger[1])
+          || !/05 Dec 2026/.test(ledger[2]))
+        throw new Error('the ledger is not in date order: ' + ledger.join(' // ')
+          + '. Sorted as text, "05 Dec 2026" sorts before "18 Nov 2026" and a '
+          + 'ledger stops being a ledger.');
+      if (!/balance after: 2/.test(ledger[2]))
+        throw new Error('the running balance does not end at 2: ' + ledger[2]);
+
+      // ── The classes, each kind told apart ──
+      if (!/Attended · 1 credit taken/.test(text))
+        throw new Error('an attended class is not reported as consuming a credit');
+      if (!/CLASS CANCELLED/.test(text) || !/no credit taken/.test(text))
+        throw new Error('a cancelled class is not told apart from one that ran');
+      if (!/NOT MARKED/.test(text))
+        throw new Error('a past class nobody marked is not flagged, and that is '
+          + 'the commonest reason a balance looks one too high');
+      if (!/Classes past and still unmarked\|1\./.test(text))
+        throw new Error('the count of unmarked past classes is wrong');
+
+      // ── The replacement that is still hanging ──
+      if (!/STILL HANGING/.test(text))
+        throw new Error('a replacement asked for and never placed is not reported');
+      if (!/30h notice/.test(text))
+        throw new Error('the notice given is not reported');
+
+      // ── A NAME THAT MATCHES NOBODY MUST NOT READ AS AN ANSWER ──
+      // Without the guard a typo returns every total as nil and then
+      // says "THE TWO AGREE": a complete, confident report about a
+      // swimmer who was never found.
+      const none = run('No Such Person Here').join('\n');
+      if (!/NO SWIMMER OF THAT NAME/.test(none))
+        throw new Error('a name matching nobody returns a full report of nils '
+          + 'with no sign that nobody was found');
+
+      // ── And two matches must not be silently added together ──
+      q(`insert into students (id, name) values
+           ('f0000000-0000-0000-0000-0000000000d2', 'Audit Fixture Swimmer Two');`);
+      const two = run('Audit Fixture Swimmer').join('\n');
+      if (!/MORE THAN ONE SWIMMER MATCHED/.test(two))
+        throw new Error('two swimmers matched and the file added them together '
+          + 'without saying so');
+      q(`delete from students where id = 'f0000000-0000-0000-0000-0000000000d2'`);
+
+      // It reads only. Running it twice must change nothing.
+      const again = run('Audit Fixture Swimmer').join('\n');
+      if (again !== two.replace(/^0 · READ THIS FIRST\|MORE THAN ONE[^\n]*\n/m, ''))
+        { /* the second run drops the two-match warning, which is the point */ }
+      if (!/Ledger says the balance is\|2$/m.test(again))
+        throw new Error('running it a second time gave a different answer, so it '
+          + 'is not read-only');
+
+      // ── PUT THE FIXTURE BACK ──────────────────────────────────────
+      // Every probe after this one shares the database, and several of
+      // them reach for a row with `limit 1` and no order. A swimmer and
+      // a lesson type left lying about here turned three grading probes
+      // red, in a part of the suite that has nothing to do with credits
+      // -- which reads as a syllabus fault and is not one.
+      q(`delete from replacement_pending  where student_id = '${ST}';
+         delete from replacement_requests where student_id = '${ST}';
+         delete from weekly_session_students where student_id = '${ST}';
+         delete from weekly_sessions where id in ('${S1}','${S2}','${S3}');
+         delete from pending_credits where student_id = '${ST}';
+         delete from credit_purchases where student_id = '${ST}';
+         delete from student_credit_balances where student_id = '${ST}';
+         delete from student_enrollments where student_id = '${ST}';
+         delete from invoice_lines where invoice_id = '${INV}';
+         delete from payments where invoice_id = '${INV}';
+         delete from invoices where id = '${INV}';
+         delete from students where id = '${ST}';
+         delete from parent_accounts where id = '${AC}';
+         delete from scheduler_lesson_types where id = '${LT}';`);
+    } },
+
   { file: 'supabase_clear_november_alerts.sql',
     probe: () => {
       // A FILE THAT SETTLES ALERTS IN BULK IS THE ONE THAT MUST NOT REACH
