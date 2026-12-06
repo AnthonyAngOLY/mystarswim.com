@@ -654,6 +654,10 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  (113, 'supabase_location_short_codes.sql',
+        'locations.short_code: what the masterfile grid prints',
+      case when exists (select 1 from col where t='locations' and c='short_code')
+           then 'IN' else 'NOT IN' end),
   -- Reads only: the same arithmetic as the audit, asked of everybody.
   (112, 'supabase_credit_drop_sweep.sql',
         'Every swimmer whose credits and classes do not add up',

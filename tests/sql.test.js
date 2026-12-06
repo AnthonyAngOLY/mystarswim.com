@@ -3004,6 +3004,74 @@ const FILES = [
   // The fixture is the live account, row for row, as the audit reported
   // it: eight credits bought, five taken, one put back, three classes
   // taught. One credit short.
+  // ── The one column the masterfile grid stands on ─────────────────────
+  // GT, KLABZ, PATZ. A month grid is one column pair per instructor and
+  // there is no room for "Asia Pacific Garden Supplies (M) Sdn Bhd".
+  // What the file has to get right is not the column -- it is the
+  // uniqueness, because two pools sharing GT puts both their hours in
+  // one column with no way to tell which, and nobody would see it.
+  { file: 'supabase_location_short_codes.sql',
+    probe: () => {
+      const L1 = 'a0000000-0000-0000-0000-0000000000c1';
+      const L2 = 'a0000000-0000-0000-0000-0000000000c2';
+      try {
+      q(`insert into locations (id, name, lat, lng, short_code)
+           values ('${L1}', 'Greentown Pool', 4.59, 101.09, 'GT');`);
+
+      // ONE CODE, ONE POOL.
+      let shared = false;
+      try {
+        q(`insert into locations (id, name, lat, lng, short_code)
+             values ('${L2}', 'Another Pool', 4.60, 101.10, 'GT');`);
+        shared = true;
+      } catch (_) { /* refused, which is the point */ }
+      if (shared)
+        throw new Error('two pools were allowed the same code. Both their hours would '
+          + 'land in one column of the masterfile with nothing to say which was which.');
+
+      // Case does not make it a different pool.
+      let cased = false;
+      try {
+        q(`insert into locations (id, name, lat, lng, short_code)
+             values ('${L2}', 'Another Pool', 4.60, 101.10, 'gt');`);
+        cased = true;
+      } catch (_) {}
+      if (cased)
+        throw new Error('"gt" was accepted beside "GT" — case is not what tells two '
+          + 'pools apart');
+
+      // A RETIRED POOL DOES NOT HOLD ITS CODE HOSTAGE. It keeps the code
+      // in its own history; the name is free for whatever replaces it.
+      q(`update locations set is_active = false where id = '${L1}';
+         insert into locations (id, name, lat, lng, short_code)
+           values ('${L2}', 'Greentown Pool 2', 4.60, 101.10, 'GT');`);
+      if (q(`select count(*) from locations where upper(short_code) = 'GT'`) !== '2')
+        throw new Error('a retired pool blocked its code being reused');
+
+      // Blank is allowed, and is the state every pool starts in: the
+      // grid falls back to the full name, which is long but never wrong.
+      q(`update locations set short_code = null where id = '${L2}'`);
+
+      // Shape: a code is short and carries no padding.
+      let tooLong = false;
+      try {
+        q(`update locations set short_code = 'FARTOOLONG' where id = '${L2}'`);
+        tooLong = true;
+      } catch (_) {}
+      if (tooLong) throw new Error('a ten-character code was accepted');
+      let padded = false;
+      try {
+        q(`update locations set short_code = ' GT ' where id = '${L2}'`);
+        padded = true;
+      } catch (_) {}
+      if (padded)
+        throw new Error('" GT " was accepted. A trailing space is exactly how one pool '
+          + 'became five in the sheet this replaces.');
+      } finally {
+        q(`delete from locations where id in ('${L1}', '${L2}')`);
+      }
+    } },
+
   { file: 'supabase_credit_drop_sweep.sql',
     probe: () => {
       // credit_move lives in supabase_class_credit_policy.sql, which

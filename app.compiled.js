@@ -32821,6 +32821,148 @@ function AttendanceReportView({
     });
     return m;
   }, [leaveRequests, leaveTypeById, from, to]);
+
+  // ══ THE MASTERFILE GRID ══════════════════════════════════════════════
+  // The shape the office already works in, built from the database
+  // instead of by hand: DATE and DAY down the side, one column PAIR per
+  // instructor across the top -- venue, then hours -- and as many rows
+  // per day as the busiest instructor has sessions.
+  //
+  // WHY THIS SHAPE AND NOT THE OTHER ONE. The sheet this replaces had
+  // names down the side and days across, with a letter in each cell: P,
+  // A, LE. A letter says a day happened. Payroll needs how long it was
+  // and where, and the hand-kept masterfile has carried venue and hours
+  // since before any of this existed, because that is the question being
+  // asked.
+  //
+  // WHAT A CELL HOLDS, in the order it is decided:
+  //   a venue code and the session's SCHEDULED hours, if one was rostered
+  //   the leave code -- AL, MC, NPL -- if the day was approved leave
+  //   PH, if it is a public holiday nobody worked
+  //   OFF, if they were simply not rostered
+  //
+  // SCHEDULED HOURS, not clocked. Pay comes from the roster here as
+  // everywhere else in this report; the clock is evidence and lives on
+  // the per-worker sheets beside it. A grid that quietly carried clocked
+  // hours would be the one place in the system where leaving four
+  // minutes early cost somebody money.
+  const masterfile = useMemo(() => {
+    const days = [];
+    for (let k = from; k <= to; k = addDays(k, 1)) days.push(k);
+    const DOW3 = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+    // THE CODE, AND THE FALLBACK THAT IS NOT A GUESS. A pool with no
+    // code prints its full name: long, and never wrong. Abbreviating it
+    // here would invent a code nobody set and nobody can correct.
+    const venueOf = id => {
+      const l = locById[id] || {};
+      return l.short_code || l.name || '—';
+    };
+
+    // Everybody who appears in the period at all: rostered, on leave, or
+    // on the books and idle. An instructor who was off all month is a
+    // row of OFF, which is information -- a missing row is a question.
+    const people = {};
+    (shifts || []).forEach(sh => {
+      people[sh.crew_id] = true;
+    });
+    Object.keys(leaveByDay).forEach(k => {
+      people[k.split('|')[0]] = true;
+    });
+    const staff = Object.keys(people).map(id => Object.assign({
+      id
+    }, empById[id] || {})).map(e => ({
+      id: e.id,
+      name: e.full_name || 'Unknown worker',
+      empNo: e.emp_no || '',
+      position: e.position || ''
+    })).sort((a, b) => a.name.localeCompare(b.name));
+
+    // crew|date -> the sessions rostered, in the order they run.
+    const byCrewDay = {};
+    (shifts || []).forEach(sh => {
+      const k = sh.crew_id + '|' + sh.shift_date;
+      (byCrewDay[k] = byCrewDay[k] || []).push(sh);
+    });
+    Object.values(byCrewDay).forEach(list => list.sort((a, b) => String(a.start_time).localeCompare(String(b.start_time))));
+    const rows = days.map(d => {
+      const hol = holidayByDate[d] || null;
+      const cells = staff.map(e => {
+        const list = byCrewDay[e.id + '|' + d] || [];
+        const lv = leaveByDay[e.id + '|' + d] || null;
+        // A LEAVE DAY WITH A SESSION STILL ON IT IS BOTH, and both are
+        // shown: the session was covered by somebody, and the leave is
+        // what the person was paid for. Collapsing them loses whichever
+        // is dropped.
+        const sessions = list.map(sh => {
+          const f = sessionFacts(sh);
+          return {
+            venue: f.kind === 'leave' ? lv && lv.code || 'LV' : venueOf(sh.location_id),
+            hours: f.kind === 'leave' ? null : hoursOf(sh),
+            kind: f.kind
+          };
+        });
+        const worked = sessions.reduce((n, x) => n + (x.hours || 0), 0);
+        let empty = null;
+        if (!sessions.length) {
+          empty = lv ? lv.code : hol ? 'PH' : 'OFF';
+        }
+        return {
+          crew_id: e.id,
+          sessions,
+          empty,
+          hours: worked,
+          onLeave: !!lv,
+          leaveCode: lv ? lv.code : null
+        };
+      });
+      return {
+        date: d,
+        dow: DOW3[fromDateStr(d).getDay()],
+        pretty: (() => {
+          const x = fromDateStr(d);
+          const p2 = n => String(n).padStart(2, '0');
+          return p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + String(x.getFullYear()).slice(2);
+        })(),
+        holiday: hol ? hol.name || 'Public holiday' : null,
+        holidayKind: hol ? hol.kind : null,
+        // How many session rows this day needs. One at minimum, so an
+        // empty day still has a line to say OFF on.
+        depth: Math.max(1, ...cells.map(c => c.sessions.length), 1),
+        cells
+      };
+    });
+
+    // The month, per person, for the foot of the grid.
+    const totals = staff.map(e => {
+      let hours = 0,
+        sessions = 0,
+        dLeave = 0,
+        dOff = 0,
+        dWorked = 0;
+      rows.forEach(r => {
+        const c = r.cells.find(x => x.crew_id === e.id);
+        if (!c) return;
+        hours += c.hours;
+        sessions += c.sessions.length;
+        if (c.sessions.some(x => x.kind !== 'leave')) dWorked += 1;else if (c.sessions.length || c.empty && c.empty !== 'OFF' && c.empty !== 'PH') dLeave += 1;else dOff += 1;
+      });
+      return {
+        id: e.id,
+        hours,
+        sessions,
+        dLeave,
+        dOff,
+        dWorked
+      };
+    });
+    return {
+      days,
+      staff,
+      rows,
+      totals
+    };
+  }, [shifts, empById, locById, leaveByDay, holidayByDate, alertsByShift, from, to]);
   const sheet = useMemo(() => {
     const days = [];
     for (let k = from; k <= to; k = addDays(k, 1)) days.push(fromDateStr(k));
@@ -32936,104 +33078,282 @@ function AttendanceReportView({
       rows: sheetRows
     } = sheet;
     const dayCols = days.map(d => d.getDate());
-    const TOT = ['Scheduled', 'Worked', 'Absent', 'Late', 'Late min', 'Early min', 'Leave', 'Unpaid', 'Hours'];
-    const FIXED = ['No', 'Worker', 'Employee #', 'Position', 'Category'];
-    const width = FIXED.length + dayCols.length + TOT.length;
     const pad = n => new Array(n).fill('');
+
+    // ══ SHEET 1 — THE MASTERFILE ═══════════════════════════════════════
+    // Days down, instructors across, venue and hours in each cell. The
+    // letter grid this replaces said a day happened; this says how long
+    // it was and where, which is the question payroll is asking.
+    const M = masterfile;
+    const COLS_FIXED = 4; // DATE · DAY · IN · NOTE
+    const mWidth = COLS_FIXED + M.staff.length * 2;
+    const mRow = () => new Array(mWidth).fill('');
     const aoa = [];
     aoa.push(['STAR SWIM SDN. BHD. (202501001260)']);
-    aoa.push(['Monthly attendance — ' + rangeLabel]);
-    aoa.push(['Range ' + from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
+    aoa.push(['Working hours — ' + rangeLabel]);
+    aoa.push([from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
       year: 'numeric'
     })]);
     aoa.push([]);
-    aoa.push(['Codes'].concat(CODE_LEGEND.map(c => c[0] + ' = ' + c[1])));
+    aoa.push(['Hours here are SCHEDULED hours, from the roster, and that is what pay ' + 'is worked out from. ACTUAL hours — the clock — are on each ' + 'person’s own sheet, for checking only.']);
+    aoa.push(['OFF = not rostered  ·  PH = public holiday  ·  AL / MC / NPL = approved ' + 'leave, by its own code  \u00b7  IN = how many instructors were in that day']);
     aoa.push([]);
-    // Weekday letters sit above the numbers, the way the paper book does
-    // it, so a weekend column is visible without counting.
-    aoa.push(pad(FIXED.length).concat(days.map(d => DOW[d.getDay()]), pad(TOT.length)));
-    aoa.push(FIXED.concat(dayCols, TOT));
-    sheetRows.forEach((r, i) => {
-      aoa.push([i + 1, r.worker, r.empNo, r.position, Object.keys(r.cats).sort().join(', ')].concat(days.map(d => r.cell[toDateStr(d)] || '')).concat([r.scheduled, r.worked, r.absent, r.lateCount, r.lateMin, r.earlyMin, r.leave, r.unpaid, Number(r.hours.toFixed(2))]));
+
+    // Two header rows: the names across the pairs, then Venue / Hrs.
+    const head1 = mRow();
+    head1[0] = 'DATE';
+    head1[1] = 'DAY';
+    head1[2] = 'IN';
+    head1[3] = 'NOTE';
+    const head2 = mRow();
+    head2[2] = 'count';
+    M.staff.forEach((e, i) => {
+      head1[COLS_FIXED + i * 2] = e.name.toUpperCase();
+      head2[COLS_FIXED + i * 2] = 'Venue';
+      head2[COLS_FIXED + i * 2 + 1] = 'Hrs';
+    });
+    const headAt = aoa.length;
+    aoa.push(head1);
+    aoa.push(head2);
+    const merges = [{
+      s: {
+        r: 0,
+        c: 0
+      },
+      e: {
+        r: 0,
+        c: Math.min(mWidth - 1, 9)
+      }
+    }, {
+      s: {
+        r: 1,
+        c: 0
+      },
+      e: {
+        r: 1,
+        c: Math.min(mWidth - 1, 9)
+      }
+    }, {
+      s: {
+        r: 2,
+        c: 0
+      },
+      e: {
+        r: 2,
+        c: Math.min(mWidth - 1, 9)
+      }
+    }, {
+      s: {
+        r: 4,
+        c: 0
+      },
+      e: {
+        r: 4,
+        c: Math.min(mWidth - 1, 11)
+      }
+    }, {
+      s: {
+        r: 5,
+        c: 0
+      },
+      e: {
+        r: 5,
+        c: Math.min(mWidth - 1, 11)
+      }
+    }];
+    // A name sits over its own pair.
+    M.staff.forEach((e, i) => merges.push({
+      s: {
+        r: headAt,
+        c: COLS_FIXED + i * 2
+      },
+      e: {
+        r: headAt,
+        c: COLS_FIXED + i * 2 + 1
+      }
+    }));
+    M.rows.forEach(day => {
+      const first = aoa.length;
+      // One line per session the busiest person has, then a total line.
+      for (let k = 0; k < day.depth; k++) {
+        const r = mRow();
+        if (k === 0) {
+          r[0] = day.pretty;
+          r[1] = day.dow;
+          // HOW MANY WERE IN THAT DAY. With days down the side this is a
+          // column, not a footer row, and it answers "who was short on
+          // the 14th" without reading across. Counted off sessions
+          // rostered, never off the cell's text: a leave code sharing a
+          // first letter with a venue would otherwise read as present.
+          // A LEAVE DAY IS NOT A DAY IN. The leave sits in this cell as
+          // a session so the grid can print its code, so counting rows
+          // would count somebody on MC as present.
+          r[2] = day.cells.filter(c => c.sessions.some(x => x.kind !== 'leave')).length || '';
+          r[3] = day.holiday || '';
+        }
+        day.cells.forEach((c, i) => {
+          const col = COLS_FIXED + i * 2;
+          if (c.sessions.length > k) {
+            const x = c.sessions[k];
+            r[col] = x.venue;
+            r[col + 1] = x.hours == null ? '' : Number(x.hours.toFixed(2));
+          } else if (k === 0 && c.empty) {
+            r[col] = c.empty;
+          }
+        });
+        aoa.push(r);
+      }
+      // THE DAY'S TOTAL ON ITS OWN LINE. Tucked into the last session
+      // row it reads as that session's hours, which on a three-session
+      // day is wrong by a factor of three.
+      const t = mRow();
+      t[3] = 'day total';
+      day.cells.forEach((c, i) => {
+        const col = COLS_FIXED + i * 2;
+        t[col + 1] = c.hours ? Number(c.hours.toFixed(2)) : '';
+      });
+      aoa.push(t);
+      // The date spans its own block, the way the hand-kept sheet does.
+      if (day.depth + 1 > 1) {
+        merges.push({
+          s: {
+            r: first,
+            c: 0
+          },
+          e: {
+            r: first + day.depth,
+            c: 0
+          }
+        });
+        merges.push({
+          s: {
+            r: first,
+            c: 1
+          },
+          e: {
+            r: first + day.depth,
+            c: 1
+          }
+        });
+      }
     });
     aoa.push([]);
-    // How many people were in on each day. The column that answers "who
-    // was short-staffed on the 14th" without reading every row.
-    aoa.push(['', 'Present on the day', '', '', '']
-    // Counted off the sessions worked, not off the letter in the cell.
-    // Matching the code by its first letter counted LV -- leave -- as a
-    // day present, because it starts with an L.
-    .concat(days.map(d => {
-      const k = toDateStr(d);
-      return sheetRows.filter(r => (r.sessBy[k] || 0) > 0).length || '';
-    })).concat(pad(TOT.length)));
+    const foot = (label, pick) => {
+      const r = mRow();
+      r[3] = label;
+      M.staff.forEach((e, i) => {
+        const tt = M.totals.find(x => x.id === e.id) || {};
+        r[COLS_FIXED + i * 2 + 1] = pick(tt);
+      });
+      aoa.push(r);
+    };
+    foot('MONTH — hours', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
+    foot('MONTH — sessions', t => t.sessions || 0);
+    foot('MONTH — days worked', t => t.dWorked || 0);
+    foot('MONTH — days on leave', t => t.dLeave || 0);
+    foot('MONTH — days off / PH', t => t.dOff || 0);
     aoa.push([]);
     aoa.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
     aoa.push(['Date', '', '', 'Date', '', '', 'Date']);
+    aoa.push([]);
+    aoa.push(['This is a computer-generated document. No signature is required unless ' + 'the boxes above are used.']);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols'] = [{
-      wch: 4
+      wch: 10
     }, {
+      wch: 5
+    }, {
+      wch: 5
+    }, {
+      wch: 24
+    }].concat([].concat.apply([], M.staff.map(() => [{
+      wch: 11
+    }, {
+      wch: 6
+    }])));
+    ws['!merges'] = merges;
+    ws['!freeze'] = {
+      xSplit: COLS_FIXED,
+      ySplit: headAt + 2
+    };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Masterfile');
+
+    // ══ SHEET 2 — SUMMARY AND DAYS, ON ONE PAGE ════════════════════════
+    // Four tabs became one. Month total, the per-category split, the
+    // weeks and then the days, stacked in the order somebody reads them:
+    // the answer first, then what it was built from.
+    //
+    // THE REASON IS NOT TIDINESS. Four tabs meant four places to look
+    // for one person's month and no way to see a week's figure beside
+    // the days it came from without flicking between sheets and holding
+    // a number in your head. The question "why is this week short" is
+    // answered by the rows directly beneath it, so they belong beneath
+    // it.
+    const sum = [];
+    const band = (title, note) => {
+      sum.push([]);
+      sum.push([title]);
+      if (note) sum.push([note]);
+    };
+    const table = (headers, data) => {
+      if (!data.length) {
+        sum.push(['(nothing in this period)']);
+        return;
+      }
+      sum.push(headers);
+      data.forEach(o => sum.push(headers.map(h => o[h] === undefined ? '' : o[h])));
+    };
+    sum.push(['STAR SWIM SDN. BHD. (202501001260)']);
+    sum.push(['Attendance summary — ' + rangeLabel]);
+    sum.push([from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    })]);
+    sum.push([]);
+    sum.push(['Hours are SCHEDULED hours. A session is credited at what it was ' + 'rostered for, less whatever the office decided on it.']);
+    sum.push(['A session nobody has reviewed is PENDING, not fine. Clear those ' + 'before a payroll run — they are counted separately below.']);
+    band(mode === 'week' ? 'THE WEEK IN TOTAL' : 'THE MONTH IN TOTAL', 'What payroll signs. Days worked is the figure salary is calculated from.');
+    table(PERIOD_HEAD, periodExport());
+    band('BY CATEGORY', 'The same people split by how they are paid: monthly staff by unpaid days, ' + 'part-timers by sessions attended.');
+    table(FIELDS.map(f => f[1]), exportRows());
+    band('BY WEEK', 'Days worked over days rostered, and the hours behind them. ' + 'The limits are the Employment Act 1955: 8 hours a day, 43 a week.');
+    table(WEEK_HEAD, weekExport());
+    band('BY DAY', 'Every rostered day, including the uneventful ones — an export ' + 'with the quiet rows left out is an argument waiting to happen.');
+    table(DAY_HEAD, dayExport());
+
+    // ── HOW THESE FIGURES ARE WORKED OUT ─────────────────────────────
+    // The tab called "How to read" has gone; this is what it was for. A
+    // workbook that leaves the office is opened by people who never saw
+    // the screen it came from, and a figure nobody can reconstruct is a
+    // figure nobody will defend to the coach who disputes it. Eight
+    // lines at the foot of the page they explain beats a tab at the
+    // back that nobody clicks.
+    sum.push([]);
+    sum.push(['HOW THESE FIGURES ARE WORKED OUT']);
+    [['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or ' + 'early are a matter for the review, not the payslip. What moves the number is the ' + 'decision made on it: no deduction credits the whole session, half credits half, ' + 'full credits none.'], ['A session nobody has reviewed is PENDING, not fine. Its day reads "Awaiting review" ' + 'and its hours are listed under Pending. Clear those before paying anybody.'], ['COMPLETE means SETTLED, not punched \u2014 clean, forgiven at no deduction, or ' + 'declared leave. A coach who forgot to tap out and was forgiven completed their ' + 'session. Awaiting review, or deducted, is not complete.'], ['ACTUAL hours are the clock, first check-in to last check-out. They are for CHECKING ' + 'a session, never for paying it: nobody is paid four minutes less for leaving at ' + '10:56. Where they differ from SCHEDULED, that is what the review is about.'], ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the ' + 'decisions. To put a day back to whole, reverse the deduction on the session ' + 'itself \u2014 there is no day-level override, so the two cannot disagree.'], ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence ' + 'under it. The LIMITS are the Employment Act 1955: 8 hours a day with the break ' + 'inside it, 43 hours a week, measured on ROSTERED hours.'], ['PUBLIC HOLIDAYS and REST DAYS are counted apart, from Attendance \u2192 Holidays. ' + 'A gazetted day is a paid entitlement under s.60D; a rest day is not. A holiday ' + 'somebody WORKED is a day worked, counted again under "Days worked on a public ' + 'holiday", because s.60D pays it differently.'], ['THE CALENDAR IS ONLY AS COMPLETE AS SOMEBODY MADE IT. Chinese New Year, the Raya ' + 'holidays, Deepavali, Wesak, Thaipusam and the Sultan of Perak\u2019s birthday all ' + 'move every year and must be entered from the gazette. A day missing from the ' + 'calendar is counted here as an ordinary rest day.'], ['Where a session was rostered with the wrong times and corrected at review, the ' + 'corrected times are the de facto hours and are what these figures use.']].forEach(line => sum.push(line));
+    const wsSum = XLSX.utils.aoa_to_sheet(sum);
+    wsSum['!cols'] = [{
       wch: 26
     }, {
-      wch: 12
-    }, {
-      wch: 18
-    }, {
-      wch: 16
-    }].concat(dayCols.map(() => ({
-      wch: 4.5
-    }))).concat(TOT.map(h => ({
-      wch: Math.max(9, h.length + 1)
-    })));
-    ws['!merges'] = [{
-      s: {
-        r: 0,
-        c: 0
-      },
-      e: {
-        r: 0,
-        c: Math.min(width - 1, 9)
-      }
-    }, {
-      s: {
-        r: 1,
-        c: 0
-      },
-      e: {
-        r: 1,
-        c: Math.min(width - 1, 9)
-      }
-    }, {
-      s: {
-        r: 2,
-        c: 0
-      },
-      e: {
-        r: 2,
-        c: Math.min(width - 1, 9)
-      }
-    }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Attendance sheet');
-
-    // The figures the sheet above is summarised from, split the way the
-    // two kinds of staff are paid: monthly people by unpaid days, session
-    // people by sessions attended.
-    const head = FIELDS.map(f => f[1]);
-    const ws2 = XLSX.utils.json_to_sheet(exportRows(), {
-      header: head
-    });
-    ws2['!cols'] = head.map(h => ({
-      wch: Math.max(11, h.length + 2)
+      wch: 24
+    }].concat(new Array(14).fill({
+      wch: 13
     }));
-    XLSX.utils.book_append_sheet(wb, ws2, 'Totals');
-
-    // The three rollups payroll actually signs off, each on its own tab,
-    // in the order somebody reads them: the period first, because that is
-    // the answer, then the weeks and days it was built from.
+    wsSum['!merges'] = [0, 1, 2, 4, 5].map(r => ({
+      s: {
+        r,
+        c: 0
+      },
+      e: {
+        r,
+        c: 9
+      }
+    }));
+    XLSX.utils.book_append_sheet(wb, wsSum, 'Summary and days');
     const addSheet = (name, head, data, wide) => {
       if (!data.length) return;
       const w = XLSX.utils.json_to_sheet(data, {
@@ -33044,11 +33364,8 @@ function AttendanceReportView({
       }));
       XLSX.utils.book_append_sheet(wb, w, name);
     };
-    addSheet(mode === 'week' ? 'Week total' : 'Month total', PERIOD_HEAD, periodExport());
-    addSheet('By week', WEEK_HEAD, weekExport());
-    addSheet('By day', DAY_HEAD, dayExport(), 'Worker');
-    // Every session in the period, one row each, so the figures on the
-    // three tabs above can be added up by hand if anybody wants to.
+    // Every session in the period, one row each, so the figures above can
+    // be added up by hand if anybody wants to.
     addSheet('Session posting', POST_HEAD, postExport(), 'Worker');
 
     // Exceptions ride along as their own sheet — the totals say how much,
@@ -33063,43 +33380,38 @@ function AttendanceReportView({
       XLSX.utils.book_append_sheet(wb, ws3, 'Exceptions');
     }
 
-    // Last tab, first thing anybody should read. A workbook that leaves
-    // the office is opened by people who never saw the screen it came
-    // from, and a figure nobody can reconstruct is a figure nobody will
-    // defend to the coach who disputes it.
-    const wsHow = XLSX.utils.aoa_to_sheet(HOW_TO_READ);
-    wsHow['!cols'] = [{
-      wch: 104
-    }];
-    XLSX.utils.book_append_sheet(wb, wsHow, 'How to read');
-
-    // ── One timesheet per worker, each on its own tab ──────────────────
-    // The grid above is the office's copy: every name, one page, posted
-    // or filed. This is the worker's copy — hours per day, their leave
-    // broken out by type, and a line for three signatures — which is the
-    // thing a part-timer is actually paid against and the thing somebody
-    // queries when the money looks wrong.
+    // ══ ONE TAB PER WORKER — TIMESHEET ON TOP, SESSIONS BELOW ══════════
+    // Theirs to sign and theirs to query. The block at the top is the
+    // month in figures; everything under it is the evidence for those
+    // figures, session by session, with the clock times beside the
+    // rostered ones.
     //
-    // Hours, not letters. A letter says a day happened; payroll needs
-    // how long it was.
+    // IT USED TO BE TWO TABS AND THE REASON WAS COLUMN WIDTHS. The old
+    // timesheet was a day grid — thirty-one columns four characters
+    // wide, right for a letter and useless for "09:00-11:00" or
+    // "Awaiting review" — so the posting could not share a sheet with
+    // it without being clipped in every row. The grid has gone to the
+    // Masterfile, where a month across the top belongs, and what is
+    // left here is a block of totals that needs two wide columns and
+    // nothing else. One tab, and nothing lost.
     const postByCrew = {};
     posting.forEach(p => {
       postByCrew[p.crew_id] = p;
     });
     const activeTypes = (leaveTypes || []).filter(t => t.is_active !== false).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.label).localeCompare(String(b.label)));
     const num = v => v ? Number(Number(v).toFixed(2)) : '';
-    // Zero is an answer on the posting -- a session that was scheduled
-    // and credited nothing. num() blanks it, which reads as "not worked
-    // out yet" rather than "worked out, and it came to nothing".
+    // Zero is an answer here -- a session scheduled and credited
+    // nothing. num() blanks it, which reads as "not worked out yet"
+    // rather than "worked out, and it came to nothing".
     const num0 = v => Number(Number(v || 0).toFixed(2));
-    // TWO SHEETS PER WORKER NOW, so the cap is what the old one was in
-    // tabs, not in people. Past about sixty tabs Excel stops being a
-    // document and starts being a filing cabinet.
-    const SHEET_CAP = 30;
+    // ONE TAB PER WORKER AGAIN, so the cap goes back up. Past about
+    // sixty tabs Excel stops being a document and starts being a filing
+    // cabinet.
+    const SHEET_CAP = 50;
     const used = {};
-    const tabName = (prefix, name) => {
+    const tabName = name => {
       // Excel: 31 characters, and none of : \ / ? * [ ].
-      let t = (prefix + name).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31).trim();
+      let t = name.replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31).trim();
       let n = 2;
       while (used[t.toLowerCase()]) {
         const suf = ' ' + n++;
@@ -33108,59 +33420,114 @@ function AttendanceReportView({
       used[t.toLowerCase()] = true;
       return t;
     };
+    const periodRow = {};
+    monthRows.forEach(m => {
+      periodRow[m.crew_id] = m;
+    });
     sheetRows.slice(0, SHEET_CAP).forEach(r => {
+      const post = postByCrew[r.crew_id] || null;
+      const per = periodRow[r.crew_id] || {};
       const t = [];
-      const row = (label, byDay, totalOverride) => {
-        const vals = days.map(d => num(byDay[toDateStr(d)]));
-        const total = totalOverride !== undefined ? totalOverride : vals.reduce((n, v) => n + (Number(v) || 0), 0);
-        t.push([label].concat(vals, [num(total)]));
-      };
-      t.push(['MONTHLY TIMESHEET']);
-      t.push(['Staff member', r.worker, '', 'Employee #', r.empNo, '', 'Approver', '']);
-      t.push(['Position', r.position, '', 'Department', r.department, '', 'Date', '']);
-      t.push(['Period', rangeLabel, '', 'Signature', '', '', 'Signature', '']);
+      const kv = (a, b, c, d) => t.push([a, b === undefined ? '' : b, '', c === undefined ? '' : c, d === undefined ? '' : d]);
+
+      // ── The header, in the shape the payroll office already reads ──
+      t.push(['ATTENDANCE TIMESHEET']);
+      t.push(['STAR SWIM SDN. BHD. (202501001260)']);
+      kv('Employee Name', r.worker, 'Employee #', r.empNo);
+      kv('Department', r.department, 'Position', r.position);
+      kv('Period', rangeLabel, 'Prepared', new Date().toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      }));
       t.push([]);
-      t.push([''].concat(days.map(d => DOW[d.getDay()]), ['']));
-      t.push(['Day'].concat(dayCols, ['Total']));
-      row('Hours worked', r.hrsBy);
-      row('Sessions', r.sessBy);
-      row('Late (minutes)', r.lateBy);
-      row('Left early (minutes)', r.earlyBy);
+
+      // ── The month in figures ───────────────────────────────────────
+      // SCHEDULED FIRST AND CLOCKED SECOND, always in that order,
+      // because the first is the one that is paid and the second is
+      // there to check it. A sheet that led with the clock would invite
+      // somebody to pay it.
+      t.push(['THE MONTH IN FIGURES']);
+      kv('Total hours SCHEDULED', post ? num0(post.sched) : num0(r.hours), 'this is the pay figure');
+      kv('Total hours ACTUAL', post && post.actualKnown ? num0(post.actual) : '—', 'evidence only, never paid on');
+      kv('Total hours CREDITED', post ? num0(post.credited) : '', 'scheduled, less what the office deducted');
+      kv('Sessions', post ? post.sessions : r.scheduled, 'of which complete', post ? post.completed : '');
+      if (post && post.pending) kv('Sessions awaiting review', post.pending, 'not complete, and not cleared to pay');
+      if (post && post.amended) kv('Sessions with times corrected', post.amended, 'the corrected times are what counts');
+      kv('Days worked', per.daysWorked === undefined ? '' : Math.round(per.daysWorked * 100) / 100, 'of days rostered', per.daysScheduled === undefined ? '' : per.daysScheduled);
+      kv('Days on approved leave', r.leave, 'of which unpaid', r.unpaid);
+      kv('Public holidays', per.daysHoliday === undefined ? '' : per.daysHoliday, 'of which worked', per.daysOnHoliday === undefined ? '' : per.daysOnHoliday);
+      kv('Rest days', per.daysRest === undefined ? '' : per.daysRest);
+      kv('Late', r.lateCount + ' session(s)', 'minutes', r.lateMin);
+      kv('Left early', r.earlyCount + ' session(s)', 'minutes', r.earlyMin);
+      kv('Absent, unexcused', r.absent);
       t.push([]);
-      // Every leave type the company has, including the ones this person
-      // did not take. A row reading zero is an answer; a missing row is a
-      // question about whether it was counted at all.
+
+      // Every leave type the company has, including the ones this
+      // person did not take. A row reading nil is an answer; a missing
+      // row is a question about whether it was counted at all.
+      t.push(['LEAVE TAKEN, BY TYPE']);
       activeTypes.forEach(ty => {
         const code = String(ty.code || '').toUpperCase();
-        const byDay = {};
-        days.forEach(d => {
-          const k = toDateStr(d);
-          if (r.lvBy[code + '|' + k]) byDay[k] = 1;
-        });
-        t.push([ty.label + (ty.is_paid === false ? ' (unpaid)' : '')].concat(days.map(d => byDay[toDateStr(d)] ? 1 : ''), [Object.keys(byDay).length || 0]));
+        const n = Object.keys(r.lvBy).filter(k => k.indexOf(code + '|') === 0).length;
+        kv(ty.label + (ty.is_paid === false ? ' (unpaid)' : ''), n, 'day(s)');
       });
-      t.push(['Absent, unexcused'].concat(days.map(d => r.absBy[toDateStr(d)] ? 1 : ''), [r.absent || 0]));
       t.push([]);
-      // The month's figures go in the Total column, under the totals of
-      // the rows above. Dropped into column G they sat in the middle of
-      // the day grid, under the 6th, which reads as a number for that
-      // day.
-      const summary = (label, v) => t.push([label].concat(pad(dayCols.length), [v]));
-      summary('Total hours worked', Number(r.hours.toFixed(2)));
-      summary('Sessions attended', r.worked);
-      summary('Days on approved leave', r.leave);
-      summary('Days unpaid', r.unpaid);
+
+      // ── And the sessions those figures were made of ────────────────
+      if (post) {
+        t.push(['SESSION BY SESSION — SCHEDULED AGAINST ACTUAL']);
+        t.push(['SCHEDULED is the roster and is what pay is worked out from.']);
+        t.push(['ACTUAL is the clock: first check-in to last check-out. It is here so a ' + 'session can be checked, not so somebody is paid less for leaving early.']);
+        t.push(['COMPLETE means settled: clean, forgiven at no deduction, or declared ' + 'leave. A session still awaiting review, or deducted, is not.']);
+        post.weekList.forEach(wk => {
+          t.push([]);
+          t.push(['Week of ' + rosterDay(wk.weekStart), '', '', '', 'Sched h', num0(wk.sched), 'Actual h', wk.actualKnown ? num0(wk.actual) : '—', 'Credited', num0(wk.credited), '', wk.completed + ' of ' + wk.sessions + ' complete']);
+          t.push(['Day', 'Date', 'Class', 'Pool', 'Scheduled', 'Sched h', 'In', 'Out', 'Actual h', 'Diff (min)', 'Credited h', 'Complete', 'Standing']);
+          wk.dayList.forEach(dy => {
+            dy.rows.forEach(x => t.push([x.day.slice(0, 3), x.date, x.category, x.location, x.startT + '–' + x.endT + (x.amended ? ' (amended)' : ''), num(x.sched), x.inAt || '', x.outAt || '', x.actual == null ? '' : num(x.actual), x.driftMin == null ? '' : x.driftMin, num0(x.credited), x.done ? 'YES' : '', x.state]));
+            if (dy.rows.length > 1) t.push(['', dy.date, 'Day total', dy.rows.length + ' sessions', '', num(dy.sched), '', '', dy.actualKnown ? num(dy.actual) : '', '', num0(dy.credited), dy.completed + ' of ' + dy.rows.length]);
+          });
+          t.push(['WEEK TOTAL', '', '', '', '', num0(wk.sched), '', '', wk.actualKnown ? num0(wk.actual) : '', '', num0(wk.credited), wk.completed + ' of ' + wk.sessions + ' complete', Math.round(wk.daysWorked * 100) / 100 + ' of ' + wk.daysScheduled + ' days worked']);
+        });
+        t.push([]);
+        t.push(['PERIOD TOTAL', '', '', '', '', num0(post.sched), '', '', post.actualKnown ? num0(post.actual) : '', '', num0(post.credited), post.completed + ' of ' + post.sessions + ' complete']);
+      } else {
+        t.push(['No sessions were rostered for this person in this period.']);
+      }
       t.push([]);
       t.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
       t.push(['Date', '', '', 'Date', '', '', 'Date']);
+      t.push([]);
+      t.push(['This is a computer-generated document.']);
       const wsT = XLSX.utils.aoa_to_sheet(t);
       wsT['!cols'] = [{
+        wch: 28
+      }, {
+        wch: 12
+      }, {
+        wch: 16
+      }, {
+        wch: 18
+      }, {
+        wch: 17
+      }, {
+        wch: 8
+      }, {
+        wch: 7
+      }, {
+        wch: 7
+      }, {
+        wch: 10
+      }, {
+        wch: 10
+      }, {
+        wch: 11
+      }, {
         wch: 22
-      }].concat(dayCols.map(() => ({
-        wch: 4.5
-      })), [{
-        wch: 9
-      }]);
+      }, {
+        wch: 22
+      }];
       wsT['!merges'] = [{
         s: {
           r: 0,
@@ -33168,111 +33535,25 @@ function AttendanceReportView({
         },
         e: {
           r: 0,
-          c: Math.min(dayCols.length, 9)
+          c: 7
+        }
+      }, {
+        s: {
+          r: 1,
+          c: 0
+        },
+        e: {
+          r: 1,
+          c: 7
         }
       }];
-      XLSX.utils.book_append_sheet(wb, wsT, tabName('TS ', r.worker));
-
-      // ── And the evidence under it, on a sheet of its own ────────────
-      // A SHEET OF ITS OWN BECAUSE OF THE COLUMNS. The timesheet beside
-      // this one is a day grid: thirty-one columns four characters wide,
-      // which is right for a letter and useless for "09:00-11:00" or
-      // "Awaiting review". Dropped onto that sheet this block would be
-      // clipped in every row, so it gets a sheet whose columns are sized
-      // for it.
-      //
-      // Every session the worker was rostered for in the period, by week,
-      // with the roster and the clock side by side -- which is what makes
-      // a day's hours checkable rather than something to be taken on
-      // trust. The totals at the foot are the same figures the timesheet
-      // tab carries, reached a different way, which is the point: if they
-      // disagree, one of them is wrong and that is worth knowing.
-      const post = postByCrew[r.crew_id];
-      if (post) {
-        const q = [];
-        q.push(['SESSION POSTING']);
-        q.push(['Staff member', r.worker, 'Employee #', r.empNo, 'Position', r.position]);
-        q.push(['Period', rangeLabel]);
-        q.push([]);
-        q.push(['SCHEDULED is the roster, and is what pay is worked out from.']);
-        q.push(['ACTUAL is the clock: first check-in to last check-out. It is here so a ' + 'session can be checked, not so somebody is paid less for leaving early.']);
-        q.push(['A session is credited at its SCHEDULED hours, less whatever the office ' + 'decided on it. "Diff" is actual minus scheduled, in minutes.']);
-        q.push(['COMPLETE means settled: clean, forgiven at no deduction, or declared ' + 'leave. A session still awaiting review, or deducted, is not complete.']);
-        q.push(['Where a session was rostered with the wrong times and corrected at ' + 'review, the corrected times are the de facto hours and are what is shown.']);
-        post.weekList.forEach(wk => {
-          q.push([]);
-          q.push(['Week of ' + rosterDay(wk.weekStart)]);
-          q.push(['Day', 'Date', 'Class', 'Pool', 'Scheduled', 'Sched h', 'In', 'Out', 'Actual h', 'Diff (min)', 'Credited h', 'Complete', 'Standing']);
-          wk.dayList.forEach(dy => {
-            dy.rows.forEach(x => q.push([x.day.slice(0, 3), x.date, x.category, x.location, x.startT + '–' + x.endT + (x.amended ? ' (amended)' : ''), num(x.sched), x.inAt || '', x.outAt || '', x.actual == null ? '' : num(x.actual), x.driftMin == null ? '' : x.driftMin, num0(x.credited), x.done ? 'YES' : '', x.state]));
-            // Only where the day held more than one session; on a single
-            // -session day it would repeat the line above it.
-            if (dy.rows.length > 1) q.push(['', dy.date, 'Day total', dy.rows.length + ' sessions', '', num(dy.sched), '', '', dy.actualKnown ? num(dy.actual) : '', '', num0(dy.credited), dy.completed + ' of ' + dy.rows.length]);
-          });
-          // THE END OF THE WEEK, which is what the week is read for.
-          q.push(['WEEK TOTAL', '', '', '', '', num(wk.sched), '', '', wk.actualKnown ? num(wk.actual) : '', '', num0(wk.credited), wk.completed + ' of ' + wk.sessions + ' complete', Math.round(wk.daysWorked * 100) / 100 + ' of ' + wk.daysScheduled + ' days worked']);
-        });
-        q.push([]);
-        q.push(['PERIOD TOTAL', '', '', '', '', num(post.sched), '', '', post.actualKnown ? num(post.actual) : '', '', num0(post.credited), post.completed + ' of ' + post.sessions + ' complete']);
-        if (post.pending) q.push(['', post.pending + ' session(s) are still awaiting review. Until one ' + 'is settled it is not counted as complete, and its hours are not ' + 'cleared to pay.']);
-        if (post.amended) q.push(['', post.amended + ' session(s) had their times corrected at review. ' + 'The corrected times are the hours that count \u2014 they are what is ' + 'printed above.']);
-        q.push([]);
-        q.push(['Checked by', '', '', 'Date', '', '', 'Worker signature']);
-        const wsP = XLSX.utils.aoa_to_sheet(q);
-        wsP['!cols'] = [{
-          wch: 5
-        }, {
-          wch: 11
-        }, {
-          wch: 16
-        }, {
-          wch: 18
-        }, {
-          wch: 16
-        }, {
-          wch: 8
-        }, {
-          wch: 7
-        }, {
-          wch: 7
-        }, {
-          wch: 9
-        }, {
-          wch: 10
-        }, {
-          wch: 10
-        }, {
-          wch: 22
-        }, {
-          wch: 22
-        }];
-        wsP['!merges'] = [{
-          s: {
-            r: 0,
-            c: 0
-          },
-          e: {
-            r: 0,
-            c: 7
-          }
-        }].concat([4, 5, 6, 7, 8].map(r => ({
-          s: {
-            r,
-            c: 0
-          },
-          e: {
-            r,
-            c: 10
-          }
-        })));
-        XLSX.utils.book_append_sheet(wb, wsP, tabName('SP ', r.worker));
-      }
+      XLSX.utils.book_append_sheet(wb, wsT, tabName(r.worker));
     });
     if (sheetRows.length > SHEET_CAP) {
       // Said in the file rather than in an alert nobody keeps. Excel will
       // open a workbook with two hundred tabs and nobody will use it.
       const over = sheetRows.slice(SHEET_CAP).map(r => [r.worker]);
-      const wsO = XLSX.utils.aoa_to_sheet([['Timesheets and session postings were written for the first ' + SHEET_CAP + ' workers by name.'], ['These ' + over.length + ' are on the Attendance sheet, the Totals tab and the ' + 'Session posting tab, which carries every session for everybody \u2014 but they ' + 'have no tabs of their own. Narrow the period or ask Claude to raise the cap.'], []].concat(over));
+      const wsO = XLSX.utils.aoa_to_sheet([['Timesheets were written for the first ' + SHEET_CAP + ' workers by name.'], ['These ' + over.length + ' are on the Masterfile, in Summary and days, and on the ' + 'Session posting tab, which carries every session for everybody \u2014 but they ' + 'have no tab of their own. Narrow the period or ask Claude to raise the cap.'], []].concat(over));
       wsO['!cols'] = [{
         wch: 60
       }];
@@ -35595,6 +35876,7 @@ function AttendanceLocationsView({
     setGeoErr('');
     setModal({
       name: '',
+      short_code: '',
       lat: '',
       lng: '',
       radius_m: defaultRadius,
@@ -35607,6 +35889,7 @@ function AttendanceLocationsView({
     setModal({
       id: l.id,
       name: l.name || '',
+      short_code: l.short_code || '',
       lat: String(l.lat ?? ''),
       lng: String(l.lng ?? ''),
       radius_m: l.radius_m || defaultRadius,
@@ -35635,11 +35918,22 @@ function AttendanceLocationsView({
   }
   async function submit() {
     const name = (modal.name || '').trim();
+    // UPPER CASED HERE, not left to whoever is typing. The masterfile
+    // grid groups on this, and "gt" and "GT" would be two pools.
+    const code = (modal.short_code || '').trim().toUpperCase();
     const lat = Number(modal.lat),
       lng = Number(modal.lng),
       radius = Number(modal.radius_m);
     if (!name) {
       alert('Give the location a name.');
+      return;
+    }
+    if (code.length > 8) {
+      alert('A pool code is at most 8 characters — GT, KLABZ, PATZ.');
+      return;
+    }
+    if (code && (locations || []).some(l => l.id !== modal.id && l.is_active !== false && String(l.short_code || '').toUpperCase() === code)) {
+      alert(`${code} is already the code for another pool.\n\n` + 'Two pools sharing a code would put both their hours in one column ' + 'of the masterfile with no way to tell which was which.');
       return;
     }
     if (!isFinite(lat) || lat < -90 || lat > 90) {
@@ -35657,6 +35951,7 @@ function AttendanceLocationsView({
     setBusy(true);
     await saveLocation({
       name,
+      short_code: code || null,
       lat,
       lng,
       radius_m: Math.round(radius),
@@ -35697,13 +35992,20 @@ function AttendanceLocationsView({
     className: "table-wrap"
   }, /*#__PURE__*/React.createElement("table", {
     className: "table"
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Name"), /*#__PURE__*/React.createElement("th", null, "Coordinates"), /*#__PURE__*/React.createElement("th", null, "Radius"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, locations.map(l => /*#__PURE__*/React.createElement("tr", {
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Name"), /*#__PURE__*/React.createElement("th", null, "Code"), /*#__PURE__*/React.createElement("th", null, "Coordinates"), /*#__PURE__*/React.createElement("th", null, "Radius"), /*#__PURE__*/React.createElement("th", null, "Status"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, locations.map(l => /*#__PURE__*/React.createElement("tr", {
     key: l.id
   }, /*#__PURE__*/React.createElement("td", {
     style: {
       fontWeight: 600
     }
-  }, l.name), /*#__PURE__*/React.createElement("td", {
+  }, l.name), /*#__PURE__*/React.createElement("td", null, l.short_code ? /*#__PURE__*/React.createElement("code", {
+    style: {
+      fontWeight: 800,
+      fontSize: 12
+    }
+  }, l.short_code) : /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, "— not set —")), /*#__PURE__*/React.createElement("td", {
     className: "small subtle"
   }, Number(l.lat).toFixed(5), ", ", Number(l.lng).toFixed(5)), /*#__PURE__*/React.createElement("td", null, l.radius_m, " m"), /*#__PURE__*/React.createElement("td", null, l.is_active === false ? /*#__PURE__*/React.createElement("span", {
     className: "small",
@@ -35775,6 +36077,27 @@ function AttendanceLocationsView({
       name: e.target.value
     })
   })), /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", null, "Code for the masterfile"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    value: modal.short_code,
+    placeholder: "GT",
+    maxLength: 8,
+    style: {
+      textTransform: 'uppercase',
+      fontWeight: 700,
+      width: 120
+    },
+    onChange: e => setModal({
+      ...modal,
+      short_code: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginTop: 4
+    }
+  }, "What the monthly grid prints for this pool — GT, KLABZ, PATZ. Every other screen keeps the full name. Leave it blank and the grid shows the full name instead, which is long but never wrong.")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 10
