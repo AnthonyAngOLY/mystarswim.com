@@ -9,8 +9,8 @@
 --  WHY
 --  The masterfile the office keeps by hand writes a venue as GT, KLABZ,
 --  PATZ, SBIS, CENTRO. It has to: a month grid is one column pair per
---  instructor and there is no room for "Asia Pacific Garden Supplies (M)
---  Sdn Bhd, Jalan Sultan Abdul Jalil".
+--  instructor and there is no room for a pool whose name in the punch
+--  records runs to a company name, a street and a postcode.
 --
 --  WHAT KEEPING THEM BY HAND COSTS
 --  In the sheet as it stands, one venue is spelled five ways —
