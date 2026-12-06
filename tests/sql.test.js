@@ -2985,6 +2985,70 @@ const FILES = [
       callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time)');
       mayCall('mark_sessions_as_leave(uuid[], uuid, text)');
     } },
+  { file: 'supabase_clear_november_alerts.sql',
+    probe: () => {
+      // A FILE THAT SETTLES ALERTS IN BULK IS THE ONE THAT MUST NOT REACH
+      // PAST ITS RANGE. The dates are typed twice in it, and a clearance
+      // meant for one month that quietly settles a year would look
+      // exactly like success.
+      const emp = q(`select id from admin_employees limit 1`);
+      const loc = q(`select id from locations limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      const mk = (d, status) => {
+        const sh = q(`insert into shifts (crew_id, shift_date, start_time, end_time,
+                                          location_id, category_id, status)
+                      values ('${emp}', date '${d}', '09:00', '11:00', '${loc}',
+                              '${cat}', 'absent') returning id`);
+        return q(`insert into alerts (shift_id, crew_id, type, status, pay_treatment)
+                  values ('${sh}','${emp}','absent','${status}',
+                          ${status === 'resolved' ? "'full'" : 'null'}) returning id`);
+      };
+      const inNov    = mk('2026-11-12', 'open');
+      const edgeIn   = mk('2026-11-30', 'open');
+      const edgeOut  = mk('2026-12-01', 'open');
+      const octOut   = mk('2026-10-31', 'open');
+      const settled  = mk('2026-11-15', 'resolved');
+
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_clear_november_alerts.sql')}`);
+
+      const st = id => q(`select status from alerts where id = '${id}'`);
+      if (st(inNov) !== 'resolved' || st(edgeIn) !== 'resolved')
+        throw new Error('a November alert was left open');
+      if (st(edgeOut) !== 'open')
+        throw new Error('1 December was swept in; the range is inclusive of 30 Nov '
+          + 'and nothing after it');
+      if (st(octOut) !== 'open')
+        throw new Error('31 October was swept in');
+
+      // A CLEARANCE IS NOT A REVERSAL. One already settled with a
+      // deduction keeps it.
+      if (q(`select pay_treatment from alerts where id = '${settled}'`) !== 'full')
+        throw new Error('an alert already settled with a deduction was overwritten');
+      if (q(`select coalesce(resolution_action,'') from alerts where id = '${settled}'`)
+          === 'bulk_cleared')
+        throw new Error('it re-settled something that was already decided');
+
+      // NOTHING WAS LOST. The kind, the date and the reason are what the
+      // report's Exceptions table still reads.
+      if (q(`select type from alerts where id = '${inNov}'`) !== 'absent')
+        throw new Error('a cleared alert forgot what it was');
+      if (!/first month on the system/.test(
+            q(`select remark from alerts where id = '${inNov}'`)))
+        throw new Error('a cleared alert does not say why it was cleared');
+      if (q(`select pay_treatment from alerts where id = '${inNov}'`) !== 'none')
+        throw new Error('it was cleared at something other than no deduction');
+
+      // And no session moved: this settles alerts, it does not rewrite
+      // what happened.
+      if (q(`select count(*) from shifts where shift_date = date '2026-11-12'
+               and status <> 'absent'`) !== '0')
+        throw new Error('a session changed status, which a clearance must not do');
+
+      // Re-running finds nothing left to do rather than widening.
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${path.join(WORK, 'supabase_clear_november_alerts.sql')}`);
+      if (st(edgeOut) !== 'open')
+        throw new Error('a second run reached past the range');
+    } },
   { file: 'supabase_alert_leave_kind.sql',
     probe: () => {
       const emp = q(`select id from admin_employees limit 1`);

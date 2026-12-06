@@ -654,6 +654,13 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  -- Data only, and bounded to one month: it settles alerts that already
+  -- exist and leaves nothing behind to find. Re-running it is harmless
+  -- because it touches only OPEN ones, and by the time anybody re-runs
+  -- it there are none left in range.
+  (109, 'supabase_clear_november_alerts.sql',
+        'November 2026 settled in one go, at no deduction',
+      'CHECK BY EYE'),
   (108, 'supabase_alert_leave_kind.sql',
         'an alert settled as leave names which leave, on its pill',
       case when exists (select 1 from information_schema.columns
