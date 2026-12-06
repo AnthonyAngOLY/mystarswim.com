@@ -134,10 +134,22 @@ hanging as (
 sums as (
   select
     (select coalesce(sum(credits_added), 0) from ledger)                     as ledger_net,
+    -- POSITIVE IS NOT THE SAME AS PURCHASED. Un-marking a class puts a
+    -- credit back, and it lands in the ledger as a +1 beside the +4 that
+    -- somebody paid for. Added together they report nine credits bought
+    -- when eight were, and hide the un-mark that is often the fault.
     (select coalesce(sum(credits_added), 0) from ledger
-      where credits_added > 0)                                              as ledger_in,
+      where credits_added > 0 and coalesce(source, '') not like 'attendance%')
+                                                                            as bought,
     (select coalesce(sum(credits_added), 0) from ledger
-      where credits_added < 0)                                              as ledger_out,
+      where credits_added > 0 and coalesce(source, '') like 'attendance%')
+                                                                            as returned,
+    (select coalesce(-sum(credits_added), 0) from ledger
+      where credits_added < 0)                                              as taken,
+    (select count(*) from ledger
+      where credits_added < 0)                                              as n_taken,
+    (select count(*) from ledger
+      where credits_added > 0 and coalesce(source, '') like 'attendance%')   as n_returned,
     (select coalesce(sum(b.remaining_balance), 0)
        from student_credit_balances b
       where b.student_id in (select id from target))                        as cache_balance,
@@ -342,14 +354,62 @@ select part, item, detail from (
 
   -- ── 7. The arithmetic ────────────────────────────────────────────────
   union all
-  select 700, '', '7 · the arithmetic', 'Credits issued',
-         '+' || s.ledger_in || ' over the life of the account'
+  select 700, '', '7 · the arithmetic', 'Credits bought',
+         '+' || s.bought || ' paid for, across the life of the account'
     from sums s
   union all
-  select 710, '', '7 · the arithmetic', 'Credits consumed',
-         s.ledger_out || ' · ' || s.n_attended || ' attended, '
+  select 702, '', '7 · the arithmetic', 'Credits put back',
+         case when s.returned = 0 then 'none'
+              else '+' || s.returned || ' returned by ' || s.n_returned
+                || ' un-marking(s) — a class marked and then un-marked' end
+    from sums s
+  union all
+  select 710, '', '7 · the arithmetic', 'Credits taken',
+         '-' || s.taken || ' across ' || s.n_taken || ' deduction(s)'
+    from sums s
+  union all
+  select 712, '', '7 · the arithmetic', 'Net consumed',
+         (s.taken - s.returned) || ' (taken ' || s.taken
+      || ' less ' || s.returned || ' put back)'
+    from sums s
+  union all
+  select 714, '', '7 · the arithmetic', 'Classes that consume a credit',
+         (s.n_attended + s.n_absent) || ' · ' || s.n_attended || ' attended, '
       || s.n_absent || ' absent (both take one), '
       || s.n_cancelled || ' cancelled (take none)'
+    from sums s
+  union all
+  -- ── THE QUESTION THE WHOLE FILE IS FOR ───────────────────────────────
+  -- Every credit taken should answer to a class on the record. When it
+  -- does not, this is the line that says so, and by how many -- rather
+  -- than leaving somebody to count two columns and subtract.
+  --
+  -- A credit taken with no class behind it is the commonest cause of a
+  -- balance one short, and it nearly always comes from the same place: a
+  -- class marked, un-marked and marked again, where one of the marks
+  -- never got its credit back.
+  select 716, '', '7 · the arithmetic',
+         case when (s.taken - s.returned) = (s.n_attended + s.n_absent)
+              then 'CREDITS AND CLASSES AGREE'
+              else 'CREDITS AND CLASSES DO NOT AGREE' end,
+         case when (s.taken - s.returned) = (s.n_attended + s.n_absent)
+              then 'Every credit taken answers to a class on the record. '
+                || 'Whatever the balance is, it was not reached by taking '
+                || 'a credit for a class that did not happen.'
+              when (s.taken - s.returned) > (s.n_attended + s.n_absent)
+              then ((s.taken - s.returned) - (s.n_attended + s.n_absent))
+                || ' credit(s) MORE have been taken than there are classes to '
+                || 'account for them. The balance is that many too LOW. Look at '
+                || 'section 4 for a date carrying more deductions than section 5 '
+                || 'has classes on it -- a class marked, un-marked and re-marked '
+                || 'leaves a deduction behind when one of the marks never gave '
+                || 'its credit back. Put it right with adjust_credit(), which '
+                || 'writes a ledger row and moves the balance together.'
+              else ((s.n_attended + s.n_absent) - (s.taken - s.returned))
+                || ' class(es) have been marked with no credit taken for them, '
+                || 'so the balance is that many too HIGH. Usually a class marked '
+                || 'while the swimmer had no balance row, or marked by a path '
+                || 'that did not go through credit_move().' end
     from sums s
   union all
   select 720, '', '7 · the arithmetic', 'Ledger says the balance is',

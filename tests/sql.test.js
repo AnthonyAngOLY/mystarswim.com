@@ -3044,11 +3044,13 @@ const FILES = [
       const S1 = 'f0000000-0000-0000-0000-0000000000a1';
       const S2 = 'f0000000-0000-0000-0000-0000000000a2';
       const S3 = 'f0000000-0000-0000-0000-0000000000a3';
+      const S4 = 'f0000000-0000-0000-0000-0000000000a4';
       q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute,
                                       duration_minutes, lesson_type_id)
            values ('${S1}', date '2026-11-23', 1, 600, 60, '${LT}'),
                   ('${S2}', date '2026-11-23', 3, 600, 60, '${LT}'),
-                  ('${S3}', date '2026-11-23', 4, 600, 60, '${LT}');
+                  ('${S3}', date '2026-11-23', 4, 600, 60, '${LT}'),
+                  ('${S4}', date '2026-11-30', 1, 600, 60, '${LT}');
          update weekly_sessions set cancelled_at = now(), cancelled_reason = 'Pool closed'
           where id = '${S3}';
          insert into weekly_session_students (session_id, student_id, student_name,
@@ -3056,7 +3058,11 @@ const FILES = [
            values ('${S1}', '${ST}', 'Audit Fixture Swimmer', 'attended',
                    timestamptz '2026-11-23 10:50+08'),
                   ('${S2}', '${ST}', 'Audit Fixture Swimmer', 'pending', null),
-                  ('${S3}', '${ST}', 'Audit Fixture Swimmer', 'pending', null);
+                  ('${S3}', '${ST}', 'Audit Fixture Swimmer', 'pending', null),
+                  -- ABSENT TAKES A CREDIT TOO. With it, the two
+                  -- deductions in the ledger answer to two classes and
+                  -- the reconciliation balances.
+                  ('${S4}', '${ST}', 'Audit Fixture Swimmer', 'absent', null);
          insert into replacement_requests (student_id, lesson_type_id, original_label,
                                            requested_at, notice_hours, is_emergency,
                                            policy_hours, status)
@@ -3080,6 +3086,13 @@ const FILES = [
         return (r.stdout || '').trim().split('\n');
       };
 
+      // EVERY EXIT PATH PUTS THE FIXTURE BACK. The first version cleaned
+      // up on the last line, so the moment one assertion here threw, a
+      // swimmer and a lesson type were left in the database and three
+      // grading probes went red -- in a part of the suite with nothing
+      // to do with credits, which reads as a syllabus fault and is not
+      // one. A failing test must fail alone.
+      try {
       const out = run('Audit Fixture Swimmer');
       const text = out.join('\n');
 
@@ -3131,6 +3144,69 @@ const FILES = [
       if (!/Classes past and still unmarked\|1\./.test(text))
         throw new Error('the count of unmarked past classes is wrong');
 
+      // ── THE RECONCILIATION, WHICH IS WHAT THE FILE IS FOR ─────────
+      // Four bought, two taken, one attended and one absent. The two
+      // deductions answer to the two classes, so they agree.
+      if (!/Credits bought\|\+4 /.test(text))
+        throw new Error('credits bought is not 4: ' + text);
+      if (!/CREDITS AND CLASSES AGREE/.test(text))
+        throw new Error('two deductions against one attended and one absent class '
+          + 'should reconcile, and the file says they do not');
+
+      // A CREDIT TAKEN WITH NO CLASS BEHIND IT. This is the real fault
+      // the file exists to find: a class marked, un-marked and marked
+      // again, leaving a deduction that never got its credit back.
+      q(`insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${ST}', '${LT}', date '2026-12-06', -1, 'attendance', 'Marked from the office');
+         update student_credit_balances set remaining_balance = 1
+          where student_id = '${ST}';`);
+      const odd = run('Audit Fixture Swimmer').join('\n');
+      if (!/CREDITS AND CLASSES DO NOT AGREE/.test(odd))
+        throw new Error('three deductions against two classes was not reported as a '
+          + 'disagreement. A credit taken with no class behind it is the whole '
+          + 'reason this file exists.');
+      if (!/1 credit\(s\) MORE have been taken/.test(odd))
+        throw new Error('the file does not say by how many, or which way round: ' + odd);
+      if (!/balance is that many too LOW/.test(odd))
+        throw new Error('the file does not say which way the balance is wrong, which '
+          + 'is the only thing the office needs from it');
+
+      // AND THE OTHER WAY ROUND, because the two are not symmetrical and
+      // saying "too low" when it is too high sends somebody to refund a
+      // credit that was never taken.
+      // Take the extra deduction back out AND one of the real ones, so
+      // one credit was taken for two classes.
+      q(`delete from credit_purchases
+          where student_id = '${ST}'
+            and purchase_date in (date '2026-12-06', date '2026-12-05');`);
+      const other = run('Audit Fixture Swimmer').join('\n');
+      if (!/class\(es\) have been marked with no credit taken/.test(other))
+        throw new Error('classes marked with no credit taken is not reported');
+      if (!/balance is that many too HIGH/.test(other))
+        throw new Error('the file reports the wrong direction when the balance is high');
+      q(`insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${ST}', '${LT}', date '2026-12-05', -1, 'attendance', 'Marked absent');
+         update student_credit_balances set remaining_balance = 2
+          where student_id = '${ST}';`);
+
+      // AN UN-MARK IS NOT A PURCHASE. It lands in the ledger as a
+      // positive beside the +4 somebody paid for; added together they
+      // report five credits bought when four were, and hide the un-mark
+      // that is usually the fault being looked for.
+      q(`insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${ST}', '${LT}', date '2026-11-24', 1, 'attendance', 'Un-marked, was attended');`);
+      const unmark = run('Audit Fixture Swimmer').join('\n');
+      if (!/Credits bought\|\+4 /.test(unmark))
+        throw new Error('an un-mark was counted as a credit bought. Bought is what '
+          + 'was paid for; a credit handed back by un-marking a class is not.');
+      if (!/Credits put back\|\+1 returned by 1 un-marking/.test(unmark))
+        throw new Error('the un-mark is not reported on its own line: ' + unmark);
+      q(`delete from credit_purchases where student_id = '${ST}'
+          and purchase_date = date '2026-11-24';`);
+
       // ── The replacement that is still hanging ──
       if (!/STILL HANGING/.test(text))
         throw new Error('a replacement asked for and never placed is not reported');
@@ -3163,16 +3239,14 @@ const FILES = [
         throw new Error('running it a second time gave a different answer, so it '
           + 'is not read-only');
 
+      } finally {
       // ── PUT THE FIXTURE BACK ──────────────────────────────────────
       // Every probe after this one shares the database, and several of
-      // them reach for a row with `limit 1` and no order. A swimmer and
-      // a lesson type left lying about here turned three grading probes
-      // red, in a part of the suite that has nothing to do with credits
-      // -- which reads as a syllabus fault and is not one.
+      // them reach for a row with `limit 1` and no order.
       q(`delete from replacement_pending  where student_id = '${ST}';
          delete from replacement_requests where student_id = '${ST}';
          delete from weekly_session_students where student_id = '${ST}';
-         delete from weekly_sessions where id in ('${S1}','${S2}','${S3}');
+         delete from weekly_sessions where id in ('${S1}','${S2}','${S3}','${S4}');
          delete from pending_credits where student_id = '${ST}';
          delete from credit_purchases where student_id = '${ST}';
          delete from student_credit_balances where student_id = '${ST}';
@@ -3182,7 +3256,9 @@ const FILES = [
          delete from invoices where id = '${INV}';
          delete from students where id = '${ST}';
          delete from parent_accounts where id = '${AC}';
+         delete from students where id = 'f0000000-0000-0000-0000-0000000000d2';
          delete from scheduler_lesson_types where id = '${LT}';`);
+      }
     } },
 
   { file: 'supabase_clear_november_alerts.sql',
