@@ -25,7 +25,8 @@
 const {
   useState,
   useEffect,
-  useMemo
+  useMemo,
+  useRef
 } = React;
 // Section navigation used by Accounts / Settings / Directory sidebars:
 // desktop keeps the left-column button nav; phones get a native dropdown
@@ -1170,6 +1171,12 @@ function App({
   const [attReportAnchor, setAttReportAnchor] = useState(todayStr());
   const [attReportShifts, setAttReportShifts] = useState([]);
   const [attReportAlerts, setAttReportAlerts] = useState([]);
+  // The punch times behind the report's session posting. Kept apart from
+  // the shifts they belong to because a shift row holds what was ROSTERED
+  // and the minutes we judged it by -- never the clock readings
+  // themselves, which live in punches and are the thing somebody disputing
+  // an hour actually wants to see.
+  const [attReportPunches, setAttReportPunches] = useState([]);
   // The holiday calendar. Loaded with the report rather than at sign-in
   // because it is only ever read here and on the Holidays screen.
   const [holidays, setHolidays] = useState([]);
@@ -3031,12 +3038,19 @@ function App({
       })
     };
   }, [attReportMode, attReportAnchor]);
+
+  // The shift ids the period's punches are fetched against. A ref rather
+  // than state because the fetch below runs in the same pass that sets it
+  // -- a state update would not be visible until the next render.
+  const attReportShiftIds = useRef([]);
   async function loadAttendanceReport() {
+    attReportShiftIds.current = [];
     try {
       const rows = await selectAllRows('shifts', '*', `&is_void=eq.false&shift_date=gte.${attReportRange.from}&shift_date=lte.${attReportRange.to}&order=shift_date.asc`);
       // Reasons live on the alerts, and payroll wants to read them next to
       // the exception rather than hunting for them in another tab.
       const ids = (rows || []).map(r => r.id);
+      attReportShiftIds.current = ids;
       let al = [];
       if (ids.length) al = await selectAlerts(`&shift_id=in.(${ids.join(',')})`);
       setAttReportShifts(rows || []);
@@ -3046,6 +3060,28 @@ function App({
       setAttReportShifts([]);
       setAttReportAlerts([]);
       setAttBlocked(true);
+    }
+    // ── The punches, in its OWN try, and in chunks ────────────────────
+    // Its own try for the same reason the holiday read has one: a payroll
+    // screen must not go blank because one read of one table failed. With
+    // no punches the posting still prints every rostered session and says
+    // the clock readings could not be loaded, which is the truth and is
+    // still useful.
+    //
+    // In chunks because a month of sessions is several hundred ids and
+    // they go in the URL. PostgREST takes them, but proxies have a line
+    // limit and the failure looks like an empty table rather than an
+    // error, which is the worst of both.
+    try {
+      const ids = attReportShiftIds.current || [];
+      const out = [];
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = await selectAllRows('punches', 'shift_id,type,punched_at,source', `&accepted=is.true&shift_id=in.(${ids.slice(i, i + 100).join(',')})` + `&order=punched_at.asc`);
+        out.push.apply(out, part || []);
+      }
+      setAttReportPunches(out);
+    } catch (_) {
+      setAttReportPunches([]);
     }
     // SEPARATE, AND ALLOWED TO FAIL ON ITS OWN. A database that has not
     // run supabase_public_holidays.sql yet answers 404 here; the report
@@ -7953,6 +7989,7 @@ function App({
   }), !attBlocked && attendanceSection === 'report' && /*#__PURE__*/React.createElement(AttendanceReportView, {
     shifts: attReportShifts,
     alerts: attReportAlerts,
+    punches: attReportPunches,
     locations: attLocations,
     categories: attCategories,
     employees: adminEmployees
@@ -31889,6 +31926,7 @@ function AttendanceLiveView({
 function AttendanceReportView({
   shifts,
   alerts,
+  punches,
   locations,
   categories,
   employees,
@@ -32327,6 +32365,229 @@ function AttendanceReportView({
   // 1, ½, ¼ and the like read instantly; 0.5 reads as a measurement.
   const creditText = c => c >= 0.999 ? '1' : c <= 0.001 ? '0' : Math.abs(c - 0.5) < 0.01 ? '½' : Math.abs(c - 0.25) < 0.01 ? '¼' : Math.abs(c - 0.75) < 0.01 ? '¾' : c.toFixed(2).replace(/0$/, '');
   const d1 = n => (Math.round(n * 10) / 10).toFixed(1);
+
+  // ══ THE POSTING: EVERY SESSION, SCHEDULED AGAINST ACTUAL ════════════
+  // The tables above are rollups. This is the thing underneath them --
+  // one line per session, per worker, in weeks -- so that a day's hours
+  // can be VERIFIED rather than taken on trust. A coach who disputes a
+  // figure is shown the sessions it was made of; an auditor who asks how
+  // 42 hours arose can count them.
+  //
+  // TWO HOUR FIGURES, AND THEY ARE NOT THE SAME THING.
+  //   Scheduled -- the roster: end_time minus start_time. This is what
+  //                pay is worked out from, here as everywhere else in
+  //                the system.
+  //   Actual    -- the clock: last check-out minus first check-in. This
+  //                is EVIDENCE, not a pay figure. It is here so that a
+  //                session can be checked, not so that somebody can be
+  //                paid eleven minutes less for leaving at 10:49.
+  // Showing them side by side is the whole point: the gap between them
+  // is what a review is about, and a column that quietly blended the two
+  // would hide exactly the thing being verified.
+  //
+  // FIRST IN, LAST OUT. A worker who taps twice arrived once. Taking the
+  // earliest 'in' and the latest 'out' is the reading that cannot be
+  // argued with; taking the last 'in' would shorten a session because
+  // somebody double-tapped.
+  const locById = useMemo(() => {
+    const m = {};
+    (locations || []).forEach(l => {
+      m[l.id] = l;
+    });
+    return m;
+  }, [locations]);
+  const punchByShift = useMemo(() => {
+    const m = {};
+    (punches || []).forEach(p => {
+      const b = m[p.shift_id] = m[p.shift_id] || {};
+      if (p.type === 'in') {
+        if (!b.in || p.punched_at < b.in.punched_at) b.in = p;
+      } else {
+        if (!b.out || p.punched_at > b.out.punched_at) b.out = p;
+      }
+    });
+    return m;
+  }, [punches]);
+  const hhmm = t => String(t || '').slice(0, 5);
+  // The punch is a timestamp with a zone; the roster is a wall clock.
+  // Rendering the punch in the browser's own zone is what puts the two
+  // on the same footing -- the office and the pool are in the same one.
+  const clockOf = ts => {
+    if (!ts) return null;
+    const d = new Date(ts);
+    if (isNaN(d)) return null;
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
+  const DOWS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const DOWFULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dayLabel = ds => {
+    const d = fromDateStr(ds);
+    return DOWS[d.getDay()] + ' ' + d.getDate() + ' ' + d.toLocaleDateString('en-GB', {
+      month: 'short'
+    });
+  };
+  // THE ROSTER'S OWN HEADING, to the digit: 20/11/26 Monday. Somebody
+  // checking a week here has the roster open beside it, and a date
+  // written two ways between the two screens is a date they have to
+  // convert in their head before they can compare anything.
+  const rosterDay = ds => {
+    const d = fromDateStr(ds);
+    const p2 = n => String(n).padStart(2, '0');
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + String(d.getFullYear()).slice(2) + ' ' + DOWFULL[d.getDay()];
+  };
+  const SESSION_STATE = {
+    clean: 'Complete',
+    settled: 'Complete, settled',
+    part: 'Part deduction',
+    lost: 'Not credited',
+    pending: 'Awaiting review',
+    leave: 'Complete, approved leave'
+  };
+
+  // worker -> weeks -> days -> sessions, with a subtotal at each level.
+  const posting = useMemo(() => {
+    const byWorker = {};
+    (shifts || []).forEach(s => {
+      const e = empById[s.crew_id] || {};
+      const w = byWorker[s.crew_id] = byWorker[s.crew_id] || {
+        crew_id: s.crew_id,
+        worker: e.full_name || 'Unknown worker',
+        empNo: e.emp_no || '',
+        position: e.position || '',
+        weeks: {},
+        sessions: 0,
+        sched: 0,
+        actual: 0,
+        credited: 0,
+        actualKnown: 0,
+        completed: 0,
+        pending: 0,
+        amended: 0
+      };
+      const ws = weekStartStr(s.shift_date);
+      const wk = w.weeks[ws] = w.weeks[ws] || {
+        weekStart: ws,
+        days: {},
+        sessions: 0,
+        sched: 0,
+        actual: 0,
+        credited: 0,
+        actualKnown: 0,
+        completed: 0,
+        pending: 0,
+        amended: 0
+      };
+      const dy = wk.days[s.shift_date] = wk.days[s.shift_date] || {
+        date: s.shift_date,
+        rows: [],
+        sessions: 0,
+        sched: 0,
+        actual: 0,
+        credited: 0,
+        actualKnown: 0,
+        completed: 0,
+        pending: 0,
+        amended: 0
+      };
+      const f = sessionFacts(s);
+      const as = alertsByShift[s.id] || [];
+      const pb = punchByShift[s.id] || {};
+      const inAt = pb.in ? pb.in.punched_at : null;
+      const outAt = pb.out ? pb.out.punched_at : null;
+      const actual = inAt && outAt ? Math.max(0, (new Date(outAt) - new Date(inAt)) / 3600000) : null;
+      const sched = f.kind === 'leave' ? 0 : f.rostered;
+
+      // ── COMPLETE MEANS SETTLED, NOT PUNCHED ──────────────────────
+      // Anthony's rule, in his words: once a session is settled without
+      // deduction, or declared medical, unpaid or annual leave, it is
+      // counted as complete and its hours are the SCHEDULED hours. A
+      // coach who forgot to tap out and was forgiven completed their
+      // session; the missing tap was the evidence, not the work.
+      //
+      // So what is NOT complete is the short list: a session still
+      // waiting on a decision, and one the office decided against --
+      // deducted in part or in full. Those are the only two the week
+      // line leaves out of the count, and the Standing column on the
+      // row says which it was.
+      const done = f.kind === 'clean' || f.kind === 'settled' || f.kind === 'leave';
+      // AND WHERE THE ROSTER ITSELF WAS WRONG, the corrected times are
+      // the de facto hours -- correct_shift_times() has already rewritten
+      // start_time and end_time, so hoursOf() is reading the right
+      // figure. What it cannot show is that it HAS been corrected, which
+      // is the one thing somebody verifying the week needs to be told.
+      const amended = as.some(a => a.resolution_action === 'roster_corrected');
+      const row = {
+        id: s.id,
+        date: s.shift_date,
+        day: dayLabel(s.shift_date),
+        done,
+        amended,
+        startT: hhmm(s.start_time),
+        endT: hhmm(s.end_time),
+        category: (catById[s.category_id] || {}).name || '—',
+        location: (locById[s.location_id] || {}).name || '—',
+        inAt: clockOf(inAt),
+        outAt: clockOf(outAt),
+        // An admin-entered punch is still the truth, but it is OUR
+        // truth rather than the worker's tap, and anybody verifying a
+        // figure is entitled to know which it was.
+        inManual: !!(pb.in && pb.in.source === 'admin'),
+        outManual: !!(pb.out && pb.out.source === 'admin'),
+        sched,
+        actual,
+        credited: f.credited,
+        kind: f.kind,
+        state: SESSION_STATE[f.kind] || f.kind,
+        lateMin: s.late_min || 0,
+        earlyMin: s.early_min || 0,
+        // The gap, in minutes, between the two hour figures. Signed:
+        // negative is short of the roster, positive is over it.
+        driftMin: actual == null ? null : Math.round((actual - sched) * 60)
+      };
+      [dy, wk, w].forEach(o => {
+        o.sched += sched;
+        o.credited += f.credited;
+        if (actual != null) {
+          o.actual += actual;
+          o.actualKnown += 1;
+        }
+        if (done) o.completed += 1;
+        if (f.kind === 'pending') o.pending += 1;
+        if (amended) o.amended += 1;
+      });
+      wk.sessions += 1;
+      w.sessions += 1;
+      dy.sessions = (dy.sessions || 0) + 1;
+      dy.rows.push(row);
+    });
+
+    // DAYS WORKED COMES FROM THE SAME PLACE THE WEEK TABLE GETS IT.
+    // Counting days again here would give a second figure under the same
+    // word, and the first person to notice the two disagreeing would be
+    // right to stop trusting both.
+    const wkDays = {};
+    weekRows.forEach(x => {
+      wkDays[x.crew_id + '|' + x.weekStart] = x;
+    });
+    return Object.values(byWorker).map(w => Object.assign(w, {
+      weekList: Object.values(w.weeks).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map(wk => Object.assign(wk, {
+        daysWorked: (wkDays[w.crew_id + '|' + wk.weekStart] || {}).daysWorked || 0,
+        daysScheduled: (wkDays[w.crew_id + '|' + wk.weekStart] || {}).daysScheduled || 0,
+        dayList: Object.values(wk.days).sort((a, b) => a.date.localeCompare(b.date)).map(d => Object.assign(d, {
+          rows: d.rows.sort((x, y) => x.startT.localeCompare(y.startT))
+        }))
+      }))
+    })).sort((a, b) => a.worker.localeCompare(b.worker));
+  }, [shifts, punchByShift, empById, catById, locById, alertsByShift, weekRows]);
+
+  // Nobody reads a month of every worker at once. One at a time by
+  // default, with every name still reachable, and the export carrying
+  // the lot regardless of what is on screen.
+  const [postWorker, setPostWorker] = useState('');
+  useEffect(() => {
+    if (postWorker && !posting.some(p => p.crew_id === postWorker)) setPostWorker('');
+  }, [posting, postWorker]);
+  const postingShown = postWorker ? posting.filter(p => p.crew_id === postWorker) : posting;
   const FIELDS = [['worker', 'Worker'], ['category', 'Category'], ['scheduled', 'Scheduled'], ['attended', 'Attended'], ['absent', 'Absent'], ['lateCount', 'Late'], ['lateMin', 'Late min'], ['earlyCount', 'Left early'], ['earlyMin', 'Early min'], ['hours', 'Hours'], ['onLeave', 'On leave'], ['unpaidLeave', 'Unpaid leave']];
   function exportRows() {
     return rows.map(r => {
@@ -32351,6 +32612,7 @@ function AttendanceReportView({
     csv += block('BY DAY', DAY_HEAD, dayExport());
     csv += block('BY WEEK', WEEK_HEAD, weekExport());
     csv += block(mode === 'week' ? 'WEEK TOTAL' : 'MONTH TOTAL', PERIOD_HEAD, periodExport());
+    csv += block('SESSION POSTING — SCHEDULED AGAINST ACTUAL', POST_HEAD, postExport());
     if (exceptions.length) {
       csv += '\n\nEXCEPTIONS\n' + EXC_HEAD.join(',') + '\n' + excRows().map(o => EXC_HEAD.map(h => esc(o[h])).join(',')).join('\n');
     }
@@ -32423,7 +32685,42 @@ function AttendanceReportView({
   }));
   // The same words as the screen's panel. A spreadsheet that leaves the
   // office is read by somebody who never saw the screen.
-  const HOW_TO_READ = [['How to read this file'], [], ['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or early are'], ['a matter for the review, not the payslip. What moves the number is the decision made on it:'], ['   no deduction  = the whole session counts'], ['   half          = half of it counts'], ['   full          = none of it counts'], [], ['A session nobody has reviewed yet is PENDING, not fine. Its day reads "Awaiting review" and'], ['its hours are listed under Pending. Clear those before paying anybody.'], [], ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the decisions. A full'], ['deduction on one of two equal sessions leaves half a day. To put a day back to whole, reverse'], ['the deduction on the session itself \u2014 there is no day-level override, so the two cannot disagree.'], [], ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence under it.'], [], ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'], ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'], [], ['PUBLIC HOLIDAYS and REST DAYS are counted apart, from the calendar in Attendance > Holidays.'], ['A gazetted day is a paid entitlement under s.60D of the Act; a rest day is not. A holiday'], ['somebody actually WORKED is not in the Public holidays column -- it is a day worked, and it'], ['is counted again under "Days worked on a public holiday", because s.60D pays it differently.'], [], ['THE CALENDAR IS ONLY AS COMPLETE AS SOMEBODY MADE IT. The five fixed dates are seeded.'], ['Chinese New Year, the Raya holidays, Deepavali, Wesak, Thaipusam and the Sultan of Perak\u2019s'], ['birthday all move every year and must be entered from the gazette. A day missing from the'], ['calendar is counted here as an ordinary rest day.']];
+  const HOW_TO_READ = [['How to read this file'], [], ['A session is credited at its ROSTERED hours, not at the stopwatch. Minutes late or early are'], ['a matter for the review, not the payslip. What moves the number is the decision made on it:'], ['   no deduction  = the whole session counts'], ['   half          = half of it counts'], ['   full          = none of it counts'], [], ['A session nobody has reviewed yet is PENDING, not fine. Its day reads "Awaiting review" and'], ['its hours are listed under Pending. Clear those before paying anybody.'], [], ['DAY CREDIT is the share of that day\u2019s rostered hours that survived the decisions. A full'], ['deduction on one of two equal sessions leaves half a day. To put a day back to whole, reverse'], ['the deduction on the session itself \u2014 there is no day-level override, so the two cannot disagree.'], [], ['DAYS WORKED is what salary is calculated from. Sessions and hours are the evidence under it.'], [], ['SESSION POSTING is that evidence, one line per session, by worker and by week. It carries two'], ['hour figures and they are not the same thing. SCHEDULED is the roster -- end time minus start'], ['time -- and is what pay is worked out from. ACTUAL is the clock: first check-in to last'], ['check-out. Actual hours are for CHECKING a session, never for paying it: nobody is paid four'], ['minutes less for leaving at 10:56. Where the two differ, "Diff" says by how many minutes, and'], ['the session\u2019s Standing says what the office decided about it.'], ['A session with no check-in or no check-out has no actual hours. It is still scheduled and'], ['still credited -- what it is missing is the evidence, which is exactly what an alert is for.'], [], ['COMPLETE means SETTLED, not punched. A session is complete once it ran clean, or its alert'], ['was settled at no deduction, or it was declared medical, unpaid or annual leave. A coach who'], ['forgot to tap out and was forgiven completed their session. What is NOT complete is a session'], ['still awaiting review, and one the office deducted in part or in full.'], [], ['WHERE THE ROSTER ITSELF WAS WRONG and the times were corrected at review, the corrected times'], ['are the de facto hours. They are what the posting shows and what the session is credited at.'], ['Those rows are marked "Times amended at review".'], [], ['LIMITS are the Employment Act 1955: 8 hours a day with the break inside it, 43 hours a week.'], ['They are measured on ROSTERED hours \u2014 the limit applies to what was asked of somebody.'], [], ['PUBLIC HOLIDAYS and REST DAYS are counted apart, from the calendar in Attendance > Holidays.'], ['A gazetted day is a paid entitlement under s.60D of the Act; a rest day is not. A holiday'], ['somebody actually WORKED is not in the Public holidays column -- it is a day worked, and it'], ['is counted again under "Days worked on a public holiday", because s.60D pays it differently.'], [], ['THE CALENDAR IS ONLY AS COMPLETE AS SOMEBODY MADE IT. The five fixed dates are seeded.'], ['Chinese New Year, the Raya holidays, Deepavali, Wesak, Thaipusam and the Sultan of Perak\u2019s'], ['birthday all move every year and must be entered from the gazette. A day missing from the'], ['calendar is counted here as an ordinary rest day.']];
+
+  // The posting, flattened. Every session in the period for everybody,
+  // whatever one worker is on screen -- an export is evidence, and
+  // evidence filtered to the name somebody happened to be looking at is
+  // not evidence.
+  const POST_HEAD = ['Worker', 'Employee #', 'Week from', 'Date', 'Day', 'Scheduled start', 'Scheduled end', 'Scheduled hours', 'Checked in', 'Checked out', 'Actual hours', 'Difference (min)', 'Late (min)', 'Left early (min)', 'Credited hours', 'Complete', 'Standing', 'Class', 'Pool', 'Times amended at review', 'Punch entered by'];
+  const postExport = () => {
+    const out = [];
+    posting.forEach(w => w.weekList.forEach(wk => wk.dayList.forEach(dy => dy.rows.forEach(r => {
+      out.push({
+        'Worker': w.worker,
+        'Employee #': w.empNo,
+        'Week from': wk.weekStart,
+        'Date': r.date,
+        'Day': r.day.slice(0, 3),
+        'Scheduled start': r.startT,
+        'Scheduled end': r.endT,
+        'Scheduled hours': Number(r.sched.toFixed(2)),
+        'Checked in': r.inAt || '',
+        'Checked out': r.outAt || '',
+        'Actual hours': r.actual == null ? '' : Number(r.actual.toFixed(2)),
+        'Difference (min)': r.driftMin == null ? '' : r.driftMin,
+        'Late (min)': r.lateMin || '',
+        'Left early (min)': r.earlyMin || '',
+        'Credited hours': Number(r.credited.toFixed(2)),
+        'Complete': r.done ? 'YES' : '',
+        'Standing': r.state,
+        'Class': r.category,
+        'Pool': r.location,
+        'Times amended at review': r.amended ? 'YES' : '',
+        'Punch entered by': r.inManual || r.outManual ? 'Office' : ''
+      });
+    }))));
+    return out;
+  };
   const EXC_HEAD = ['Date', 'Worker', 'What happened', 'Location', 'Reason given', 'Admin note', 'Decision'];
   const excRows = () => exceptions.map(x => ({
     'Date': x.date,
@@ -32706,6 +33003,9 @@ function AttendanceReportView({
     addSheet(mode === 'week' ? 'Week total' : 'Month total', PERIOD_HEAD, periodExport());
     addSheet('By week', WEEK_HEAD, weekExport());
     addSheet('By day', DAY_HEAD, dayExport(), 'Worker');
+    // Every session in the period, one row each, so the figures on the
+    // three tabs above can be added up by hand if anybody wants to.
+    addSheet('Session posting', POST_HEAD, postExport(), 'Worker');
 
     // Exceptions ride along as their own sheet — the totals say how much,
     // this says why, and payroll needs both in the same file.
@@ -32738,13 +33038,24 @@ function AttendanceReportView({
     //
     // Hours, not letters. A letter says a day happened; payroll needs
     // how long it was.
+    const postByCrew = {};
+    posting.forEach(p => {
+      postByCrew[p.crew_id] = p;
+    });
     const activeTypes = (leaveTypes || []).filter(t => t.is_active !== false).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.label).localeCompare(String(b.label)));
     const num = v => v ? Number(Number(v).toFixed(2)) : '';
-    const SHEET_CAP = 50;
+    // Zero is an answer on the posting -- a session that was scheduled
+    // and credited nothing. num() blanks it, which reads as "not worked
+    // out yet" rather than "worked out, and it came to nothing".
+    const num0 = v => Number(Number(v || 0).toFixed(2));
+    // TWO SHEETS PER WORKER NOW, so the cap is what the old one was in
+    // tabs, not in people. Past about sixty tabs Excel stops being a
+    // document and starts being a filing cabinet.
+    const SHEET_CAP = 30;
     const used = {};
-    const tabName = name => {
+    const tabName = (prefix, name) => {
       // Excel: 31 characters, and none of : \ / ? * [ ].
-      let t = ('TS ' + name).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31).trim();
+      let t = (prefix + name).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31).trim();
       let n = 2;
       while (used[t.toLowerCase()]) {
         const suf = ' ' + n++;
@@ -32816,13 +33127,108 @@ function AttendanceReportView({
           c: Math.min(dayCols.length, 9)
         }
       }];
-      XLSX.utils.book_append_sheet(wb, wsT, tabName(r.worker));
+      XLSX.utils.book_append_sheet(wb, wsT, tabName('TS ', r.worker));
+
+      // ── And the evidence under it, on a sheet of its own ────────────
+      // A SHEET OF ITS OWN BECAUSE OF THE COLUMNS. The timesheet beside
+      // this one is a day grid: thirty-one columns four characters wide,
+      // which is right for a letter and useless for "09:00-11:00" or
+      // "Awaiting review". Dropped onto that sheet this block would be
+      // clipped in every row, so it gets a sheet whose columns are sized
+      // for it.
+      //
+      // Every session the worker was rostered for in the period, by week,
+      // with the roster and the clock side by side -- which is what makes
+      // a day's hours checkable rather than something to be taken on
+      // trust. The totals at the foot are the same figures the timesheet
+      // tab carries, reached a different way, which is the point: if they
+      // disagree, one of them is wrong and that is worth knowing.
+      const post = postByCrew[r.crew_id];
+      if (post) {
+        const q = [];
+        q.push(['SESSION POSTING']);
+        q.push(['Staff member', r.worker, 'Employee #', r.empNo, 'Position', r.position]);
+        q.push(['Period', rangeLabel]);
+        q.push([]);
+        q.push(['SCHEDULED is the roster, and is what pay is worked out from.']);
+        q.push(['ACTUAL is the clock: first check-in to last check-out. It is here so a ' + 'session can be checked, not so somebody is paid less for leaving early.']);
+        q.push(['A session is credited at its SCHEDULED hours, less whatever the office ' + 'decided on it. "Diff" is actual minus scheduled, in minutes.']);
+        q.push(['COMPLETE means settled: clean, forgiven at no deduction, or declared ' + 'leave. A session still awaiting review, or deducted, is not complete.']);
+        q.push(['Where a session was rostered with the wrong times and corrected at ' + 'review, the corrected times are the de facto hours and are what is shown.']);
+        post.weekList.forEach(wk => {
+          q.push([]);
+          q.push(['Week of ' + rosterDay(wk.weekStart)]);
+          q.push(['Day', 'Date', 'Class', 'Pool', 'Scheduled', 'Sched h', 'In', 'Out', 'Actual h', 'Diff (min)', 'Credited h', 'Complete', 'Standing']);
+          wk.dayList.forEach(dy => {
+            dy.rows.forEach(x => q.push([x.day.slice(0, 3), x.date, x.category, x.location, x.startT + '–' + x.endT + (x.amended ? ' (amended)' : ''), num(x.sched), x.inAt || '', x.outAt || '', x.actual == null ? '' : num(x.actual), x.driftMin == null ? '' : x.driftMin, num0(x.credited), x.done ? 'YES' : '', x.state]));
+            // Only where the day held more than one session; on a single
+            // -session day it would repeat the line above it.
+            if (dy.rows.length > 1) q.push(['', dy.date, 'Day total', dy.rows.length + ' sessions', '', num(dy.sched), '', '', dy.actualKnown ? num(dy.actual) : '', '', num0(dy.credited), dy.completed + ' of ' + dy.rows.length]);
+          });
+          // THE END OF THE WEEK, which is what the week is read for.
+          q.push(['WEEK TOTAL', '', '', '', '', num(wk.sched), '', '', wk.actualKnown ? num(wk.actual) : '', '', num0(wk.credited), wk.completed + ' of ' + wk.sessions + ' complete', Math.round(wk.daysWorked * 100) / 100 + ' of ' + wk.daysScheduled + ' days worked']);
+        });
+        q.push([]);
+        q.push(['PERIOD TOTAL', '', '', '', '', num(post.sched), '', '', post.actualKnown ? num(post.actual) : '', '', num0(post.credited), post.completed + ' of ' + post.sessions + ' complete']);
+        if (post.pending) q.push(['', post.pending + ' session(s) are still awaiting review. Until one ' + 'is settled it is not counted as complete, and its hours are not ' + 'cleared to pay.']);
+        if (post.amended) q.push(['', post.amended + ' session(s) had their times corrected at review. ' + 'The corrected times are the hours that count \u2014 they are what is ' + 'printed above.']);
+        q.push([]);
+        q.push(['Checked by', '', '', 'Date', '', '', 'Worker signature']);
+        const wsP = XLSX.utils.aoa_to_sheet(q);
+        wsP['!cols'] = [{
+          wch: 5
+        }, {
+          wch: 11
+        }, {
+          wch: 16
+        }, {
+          wch: 18
+        }, {
+          wch: 16
+        }, {
+          wch: 8
+        }, {
+          wch: 7
+        }, {
+          wch: 7
+        }, {
+          wch: 9
+        }, {
+          wch: 10
+        }, {
+          wch: 10
+        }, {
+          wch: 22
+        }, {
+          wch: 22
+        }];
+        wsP['!merges'] = [{
+          s: {
+            r: 0,
+            c: 0
+          },
+          e: {
+            r: 0,
+            c: 7
+          }
+        }].concat([4, 5, 6, 7, 8].map(r => ({
+          s: {
+            r,
+            c: 0
+          },
+          e: {
+            r,
+            c: 10
+          }
+        })));
+        XLSX.utils.book_append_sheet(wb, wsP, tabName('SP ', r.worker));
+      }
     });
     if (sheetRows.length > SHEET_CAP) {
       // Said in the file rather than in an alert nobody keeps. Excel will
       // open a workbook with two hundred tabs and nobody will use it.
       const over = sheetRows.slice(SHEET_CAP).map(r => [r.worker]);
-      const wsO = XLSX.utils.aoa_to_sheet([['Timesheets were written for the first ' + SHEET_CAP + ' workers by name.'], ['These ' + over.length + ' are on the Attendance sheet and the Totals tab, ' + 'but have no tab of their own. Narrow the period or ask Claude to raise the cap.'], []].concat(over));
+      const wsO = XLSX.utils.aoa_to_sheet([['Timesheets and session postings were written for the first ' + SHEET_CAP + ' workers by name.'], ['These ' + over.length + ' are on the Attendance sheet, the Totals tab and the ' + 'Session posting tab, which carries every session for everybody \u2014 but they ' + 'have no tabs of their own. Narrow the period or ask Claude to raise the cap.'], []].concat(over));
       wsO['!cols'] = [{
         wch: 60
       }];
@@ -33331,7 +33737,250 @@ function AttendanceReportView({
       color: '#047857',
       fontWeight: 700
     }
-  }, "Yes"))))))), /*#__PURE__*/React.createElement("details", {
+  }, "Yes"))))))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      margin: '26px 0 8px',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 10,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("span", null, "Schedule and attendance, session by session"), /*#__PURE__*/React.createElement("select", {
+    className: "input small",
+    style: {
+      width: 'auto',
+      minWidth: 200
+    },
+    value: postWorker,
+    onChange: e => setPostWorker(e.target.value)
+  }, /*#__PURE__*/React.createElement("option", {
+    value: ""
+  }, "Every worker (", posting.length, ")"), posting.map(p => /*#__PURE__*/React.createElement("option", {
+    key: p.crew_id,
+    value: p.crew_id
+  }, p.worker))), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle",
+    style: {
+      fontWeight: 400
+    }
+  }, "— scheduled hours beside the hours actually clocked")), !posting.length && /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      padding: '6px 2px'
+    }
+  }, "Nothing rostered in this period."), !!posting.length && /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      margin: '0 2px 10px',
+      maxWidth: 820,
+      lineHeight: 1.6
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Scheduled"), " is the roster and is what pay is worked out from.", /*#__PURE__*/React.createElement("b", null, " Actual"), " is the clock — first check-in to last check-out — and is here so a session can be verified, not so somebody is paid less for leaving four minutes early. Where they differ, the difference is a matter for the review, and the session's standing says how it was settled.", ' ', /*#__PURE__*/React.createElement("b", null, "Complete"), " means settled — clean, forgiven at no deduction, or declared leave. A forgotten tap that was forgiven is a session completed; one still awaiting review is not. Where a session was rostered wrongly and its times corrected at review, the corrected times are the hours it counts for, and the row is marked ✎.", !(punches || []).length && /*#__PURE__*/React.createElement(React.Fragment, null, " ", /*#__PURE__*/React.createElement("span", {
+    style: {
+      color: '#B45309',
+      fontWeight: 700
+    }
+  }, ' ', "No punch records loaded for this period, so no clock readings are shown. The schedule below is still complete."))), postingShown.map(w => /*#__PURE__*/React.createElement("details", {
+    key: w.crew_id,
+    open: !!postWorker || postingShown.length === 1,
+    style: {
+      border: '1px solid var(--border)',
+      borderRadius: 10,
+      padding: '10px 12px',
+      marginBottom: 10
+    }
+  }, /*#__PURE__*/React.createElement("summary", {
+    style: {
+      cursor: 'pointer',
+      fontWeight: 800
+    }
+  }, w.worker, /*#__PURE__*/React.createElement("span", {
+    className: "small subtle",
+    style: {
+      fontWeight: 400,
+      marginLeft: 8
+    }
+  }, w.empNo ? w.empNo + ' · ' : '', d1(w.sched), " h scheduled", ' · ', w.completed, " of ", w.sessions, " sessions complete", ' · ', d1(w.credited), " h credited"), !!w.pending && /*#__PURE__*/React.createElement("span", {
+    style: {
+      marginLeft: 8
+    }
+  }, /*#__PURE__*/React.createElement(Chip, {
+    tone: "amber"
+  }, w.pending, " awaiting review"))), w.weekList.map(wk => /*#__PURE__*/React.createElement("div", {
+    key: wk.weekStart,
+    style: {
+      marginTop: 14,
+      border: '1px solid var(--border)',
+      borderRadius: 9,
+      overflow: 'hidden'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: '#F8FAFC',
+      padding: '7px 11px',
+      borderBottom: '1px solid var(--border)',
+      fontWeight: 800
+    }
+  }, "Week of ", rosterDay(wk.weekStart)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: '2px 0'
+    }
+  }, wk.dayList.map(dy => /*#__PURE__*/React.createElement("div", {
+    key: dy.date,
+    style: {
+      padding: '7px 11px',
+      borderBottom: '1px solid var(--border-soft,#EEF2F6)'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'baseline',
+      gap: 8,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      fontSize: 13
+    }
+  }, rosterDay(dy.date)), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginLeft: 'auto'
+    }
+  }, dy.sessions, " session", dy.sessions === 1 ? '' : 's', ' · ', d1(dy.sched), " h scheduled", dy.actualKnown ? ' · ' + d1(dy.actual) + ' h clocked' : '')), dy.rows.map(r => {
+    const edge = r.kind === 'pending' ? '#F59E0B' : r.kind === 'lost' || r.kind === 'part' ? '#DC2626' : r.kind === 'leave' ? '#94A3B8' : '#10B981';
+    return /*#__PURE__*/React.createElement("div", {
+      key: r.id,
+      style: {
+        display: 'flex',
+        gap: 10,
+        flexWrap: 'wrap',
+        alignItems: 'baseline',
+        borderLeft: `4px solid ${edge}`,
+        borderRadius: 6,
+        background: 'var(--surface)',
+        padding: '4px 9px',
+        marginTop: 5
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontWeight: 700,
+        minWidth: 150
+      }
+    }, r.location, r.category && r.category !== '—' && /*#__PURE__*/React.createElement("span", {
+      className: "subtle",
+      style: {
+        fontWeight: 400
+      }
+    }, " · ", /*#__PURE__*/React.createElement("i", null, r.category))), /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        minWidth: 118,
+        fontWeight: 700
+      }
+    }, r.startT, "–", r.endT, r.amended && /*#__PURE__*/React.createElement("span", {
+      className: "subtle",
+      style: {
+        fontWeight: 400
+      },
+      title: "These times were corrected at review. They are the hours this session counts for."
+    }, ' ', "✎")), /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        minWidth: 184
+      }
+    }, r.kind === 'leave' ? /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, "no session — on leave") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, "in "), r.inAt ? /*#__PURE__*/React.createElement("b", null, r.inAt) : /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: '#B45309'
+      }
+    }, "not tapped"), /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, " · out "), r.outAt ? /*#__PURE__*/React.createElement("b", null, r.outAt) : /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: '#B45309'
+      }
+    }, "not tapped"))), /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        minWidth: 132
+      }
+    }, /*#__PURE__*/React.createElement("b", null, d1(r.sched), " h"), /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, " scheduled · "), r.actual == null ? /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, "— clocked") : /*#__PURE__*/React.createElement("span", null, d1(r.actual), " h", /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, " clocked"))), /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        marginLeft: 'auto',
+        textAlign: 'right'
+      }
+    }, r.kind === 'clean' && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: '#047857',
+        fontWeight: 700
+      }
+    }, "✓ complete"), r.kind === 'settled' && /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: '#047857',
+        fontWeight: 700
+      }
+    }, "✓ complete · settled"), r.kind === 'leave' && /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, "✓ complete · approved leave"), r.kind === 'part' && /*#__PURE__*/React.createElement(Chip, {
+      tone: "red"
+    }, "Part deduction"), r.kind === 'lost' && /*#__PURE__*/React.createElement(Chip, {
+      tone: "red"
+    }, "Not credited"), r.kind === 'pending' && /*#__PURE__*/React.createElement(Chip, {
+      tone: "amber"
+    }, "Awaiting review"), r.kind !== 'leave' && r.credited !== r.sched && /*#__PURE__*/React.createElement("div", {
+      className: "subtle",
+      style: {
+        fontSize: 11
+      }
+    }, "credited ", d1(r.credited), " h")));
+  })))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: '#F8FAFC',
+      padding: '8px 11px',
+      borderTop: '1px solid var(--border)',
+      display: 'flex',
+      gap: 16,
+      flexWrap: 'wrap',
+      alignItems: 'baseline'
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontWeight: 800
+    }
+  }, "Week total"), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, d1(wk.sched), " h"), /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, " scheduled")), /*#__PURE__*/React.createElement("span", null, wk.actualKnown ? /*#__PURE__*/React.createElement("b", null, d1(wk.actual), " h") : /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, "—"), /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, " clocked")), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, wk.completed, " of ", wk.sessions), /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, " sessions complete")), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, Math.round(wk.daysWorked * 100) / 100, " of ", wk.daysScheduled), /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, " days worked")), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", null, d1(wk.credited), " h"), /*#__PURE__*/React.createElement("span", {
+    className: "subtle"
+  }, " credited")), /*#__PURE__*/React.createElement("span", {
+    style: {
+      marginLeft: 'auto'
+    }
+  }, !!wk.pending && /*#__PURE__*/React.createElement(Chip, {
+    tone: "amber"
+  }, wk.pending, " awaiting review"), !wk.pending && wk.sched > WEEK_MAX_H && /*#__PURE__*/React.createElement(Chip, {
+    tone: "red"
+  }, "over ", WEEK_MAX_H, "h scheduled"))))))), /*#__PURE__*/React.createElement("details", {
     style: {
       margin: '22px 0 0'
     }

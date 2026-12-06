@@ -3229,8 +3229,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       // The guide is a <details>, and innerText leaves a collapsed one out
       // -- which is exactly right, and means the test has to open it the
       // way a person would rather than read through the fold.
-      const det = host.querySelector('details');
-      if (det) det.open = true;
+      // EVERY <details>, not the first. The report grew a per-worker
+      // posting above the guide, so "the first details" stopped being
+      // the guide and this read through a fold that was still shut.
+      [...host.querySelectorAll('details')].forEach(d => { d.open = true; });
       const screen = host.innerText;
       let wb = null;
       const real = XLSX.writeFile;
@@ -3447,6 +3449,406 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/move every year and must be entered from the gazette/.test(text))
       throw new Error('the guide does not warn that the moveable holidays are missing '
         + 'until somebody enters them');
+  });
+
+  // ── The session posting: scheduled against actual ─────────────────────
+  // Anthony asked for a full schedule posting per employee -- every week,
+  // every session, with the check-in and check-out times -- "so that every
+  // daily schedule and work hours can be verified".
+  //
+  // The thing that can go wrong here is not a missing column. It is the
+  // two hour figures bleeding into one another: the moment an actual hour
+  // changes a credited hour, somebody is being paid off a stopwatch, which
+  // is the one rule this report has always had. So most of what follows
+  // holds the two apart under conditions designed to tempt them together.
+  //
+  // Punch times are built from a local Date rather than written as an
+  // offset string. The browser renders a timestamp in ITS zone, and a
+  // fixture written "+08:00" would read as 01:00 on a runner in UTC and
+  // pass or fail by accident.
+  const POST = await (async () => {
+    return await page.evaluate(async () => {
+      const P = 'p1aaaaaa-0000-0000-0000-000000000001';
+      const Q = 'q1aaaaaa-0000-0000-0000-000000000002';
+      const iso = (d, h, m) => new Date(2026, 10, d, h, m, 0).toISOString();
+      const sh = (crew, date, start, end, extra) => Object.assign(
+        { id: crew + date + start, crew_id: crew, category_id: 'cat1', shift_date: date,
+          start_time: start, end_time: end, status: 'on_time', late_min: 0, early_min: 0,
+          is_unpaid_leave: false, is_void: false, location_id: 'loc1' }, extra || {});
+      const pu = (shift, type, d, h, m, source) =>
+        ({ shift_id: shift, type, punched_at: iso(d, h, m), source: source || 'worker' });
+
+      const props = {
+        employees: [
+          { id: P, full_name: 'Pang Sue Lin', emp_no: 'C010', position: 'Coach' },
+          { id: Q, full_name: 'Quek Boon Hui', emp_no: 'C011', position: 'Coach' }
+        ],
+        categories: [{ id: 'cat1', name: 'Regular' }],
+        locations: [{ id: 'loc1', name: 'Main Pool' }],
+        leaveTypes: [], leaveRequests: [], holidays: [],
+        shifts: [
+          // Mon 2 Nov -- clean, and clocked five minutes over.
+          sh(P, '2026-11-02', '09:00', '11:00'),
+          // Tue 3 Nov -- a quarter hour late, SETTLED at no deduction.
+          // Clocked 1.75 hours. Credited 2. This is the rule.
+          sh(P, '2026-11-03', '09:00', '11:00', { status: 'late', late_min: 15 }),
+          // Wed 4 Nov -- checked in, never checked out.
+          sh(P, '2026-11-04', '09:00', '11:00', { status: 'incomplete' }),
+          // Thu 5 Nov -- tapped in twice. First in, last out.
+          sh(P, '2026-11-05', '09:00', '11:00'),
+          // Fri 6 Nov -- two sessions in the day, so there is a day total.
+          sh(P, '2026-11-06', '09:00', '11:00'),
+          sh(P, '2026-11-06', '14:00', '16:00'),
+          // SECOND WEEK, so the grouping has something to group.
+          // Mon 9 Nov -- absent, no punches at all.
+          sh(P, '2026-11-09', '09:00', '11:00', { status: 'absent' }),
+          // Tue 10 Nov -- rostered 09:00-11:00, corrected at review to
+          // 09:00-10:00 because the roster was wrong. The shift carries
+          // the CORRECTED times, so one scheduled hour is the de facto
+          // figure and the posting must show that, not the original two.
+          sh(P, '2026-11-10', '09:00', '10:00', { status: 'incomplete' }),
+          // Wed 11 Nov -- late, alert still open. Not complete.
+          sh(P, '2026-11-11', '09:00', '11:00', { status: 'late', late_min: 12 }),
+          // Another worker entirely, to prove the export is not filtered
+          // to whoever happens to be on screen.
+          sh(Q, '2026-11-02', '15:00', '16:30')
+        ],
+        punches: [
+          pu(P + '2026-11-0209:00', 'in',  2,  8, 57),
+          pu(P + '2026-11-0209:00', 'out', 2, 11,  2),
+          pu(P + '2026-11-0309:00', 'in',  3,  9, 15),
+          pu(P + '2026-11-0309:00', 'out', 3, 11,  0),
+          pu(P + '2026-11-0409:00', 'in',  4,  8, 58),
+          // Two check-ins ten minutes apart. Taking the LAST would shorten
+          // the session by ten minutes and quietly accuse somebody.
+          pu(P + '2026-11-0509:00', 'in',  5,  8, 55),
+          pu(P + '2026-11-0509:00', 'in',  5,  9,  5),
+          pu(P + '2026-11-0509:00', 'out', 5, 11,  0),
+          pu(P + '2026-11-0609:00', 'in',  6,  9,  0),
+          pu(P + '2026-11-0609:00', 'out', 6, 11,  0),
+          pu(P + '2026-11-0614:00', 'in',  6, 14,  0),
+          // Entered by the office rather than tapped by the worker.
+          pu(P + '2026-11-0614:00', 'out', 6, 16,  0, 'admin'),
+          pu(P + '2026-11-1009:00', 'in', 10,  8, 59),
+          pu(P + '2026-11-1109:00', 'in', 11,  9, 12),
+          pu(P + '2026-11-1109:00', 'out', 11, 11,  0),
+          pu(Q + '2026-11-0215:00', 'in',  2, 15,  1),
+          pu(Q + '2026-11-0215:00', 'out', 2, 16, 29)
+        ],
+        alerts: [
+          { id: 'a1', shift_id: P + '2026-11-0309:00', type: 'late',
+            status: 'resolved', pay_treatment: 'none' },
+          // The absence, settled against them. Without an alert row an
+          // absent session reads as nobody having looked at it yet --
+          // which in the live system cannot happen, because the
+          // five-minute job raises one.
+          { id: 'a2', shift_id: P + '2026-11-0909:00', type: 'absent',
+            status: 'resolved', pay_treatment: 'full' },
+          // A session rostered to the wrong end time and CORRECTED at
+          // review. The shift below already carries the corrected times,
+          // which is what correct_shift_times() does; this is the alert
+          // it closed, and the only thing that says the roster moved.
+          { id: 'a3', shift_id: P + '2026-11-1009:00', type: 'no_checkout',
+            status: 'resolved', pay_treatment: 'none',
+            resolution_action: 'roster_corrected' },
+          // Raised and nobody has decided. Not complete.
+          { id: 'a4', shift_id: P + '2026-11-1109:00', type: 'late',
+            status: 'open', pay_treatment: null }
+        ],
+        mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
+        rangeLabel: 'November 2026', from: '2026-11-01', to: '2026-11-30'
+      };
+
+      const host = document.createElement('div');
+      host.id = '__post-host';
+      document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(AttendanceReportView, props));
+      await new Promise(r => setTimeout(r, 300));
+
+      // innerText leaves a collapsed <details> out, which is right -- so
+      // the posting is opened the way a person opens it.
+      [...host.querySelectorAll('details')].forEach(d => { d.open = true; });
+      await new Promise(r => setTimeout(r, 60));
+      const screen = host.innerText;
+      const picker = [...host.querySelectorAll('select')]
+        .find(x => /Every worker/.test(x.textContent));
+
+      let wb = null;
+      const real = XLSX.writeFile;
+      XLSX.writeFile = (w) => { wb = w; };
+      const btn = [...host.querySelectorAll('button')].find(b => /Excel/.test(b.textContent));
+      if (!btn) { XLSX.writeFile = real; return { error: 'no Excel button' }; }
+      btn.click();
+      XLSX.writeFile = real;
+      if (!wb) return { error: 'nothing written' };
+
+      const sheets = {};
+      const aoa = {};
+      wb.SheetNames.forEach(n => {
+        sheets[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '' });
+        aoa[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', blankrows: true });
+      });
+      root.unmount(); host.remove();
+      return { names: wb.SheetNames, sheets, aoa, screen,
+               pickerOptions: picker ? [...picker.options].map(o => o.textContent) : null };
+    });
+  })();
+
+  const postRow = (date, start) => (POST.sheets['Session posting'] || [])
+    .filter(r => r.Date === date && r['Scheduled start'] === start)[0];
+
+  await step('the workbook carries a session posting for every session', async () => {
+    if (POST.error) throw new Error(POST.error);
+    if (!POST.names.includes('Session posting'))
+      throw new Error('no "Session posting" sheet: ' + POST.names.join(', '));
+    const rows = POST.sheets['Session posting'];
+    if (rows.length !== 10)
+      throw new Error('10 sessions were rostered, the posting has ' + rows.length);
+  });
+
+  await step('each worker gets a posting sheet of their own', async () => {
+    for (const n of ['SP Pang Sue Lin', 'SP Quek Boon Hui']) {
+      if (!POST.names.includes(n))
+        throw new Error('no "' + n + '" sheet: ' + POST.names.join(', '));
+    }
+    // And the day-grid timesheet is still beside it, not replaced by it.
+    if (!POST.names.includes('TS Pang Sue Lin'))
+      throw new Error('the posting sheet displaced the timesheet');
+  });
+
+  await step('a session shows the roster and the clock as two separate figures', async () => {
+    const r = postRow('2026-11-02', '09:00');
+    if (!r) throw new Error('no row for 2 November');
+    if (r['Scheduled hours'] !== 2)
+      throw new Error('09:00-11:00 is not 2 scheduled hours: ' + r['Scheduled hours']);
+    if (r['Checked in'] !== '08:57' || r['Checked out'] !== '11:02')
+      throw new Error('the punch times are not on the row: '
+        + r['Checked in'] + ' / ' + r['Checked out']);
+    // 08:57 to 11:02 is 2 hours 5 minutes.
+    if (Math.abs(r['Actual hours'] - 2.08) > 0.01)
+      throw new Error('actual hours came out as ' + r['Actual hours'] + ', not 2.08');
+    if (r['Difference (min)'] !== 5)
+      throw new Error('the difference reads ' + r['Difference (min)'] + ', not 5');
+  });
+
+  // THE ONE THAT MATTERS. A quarter hour late, forgiven, and clocked
+  // 1.75 hours. If the posting ever credits the clock, this is the row
+  // that says so.
+  await step('actual hours never move credited hours', async () => {
+    const r = postRow('2026-11-03', '09:00');
+    if (!r) throw new Error('no row for 3 November');
+    if (Math.abs(r['Actual hours'] - 1.75) > 0.01)
+      throw new Error('the clock should read 1.75 hours: ' + r['Actual hours']);
+    if (r['Credited hours'] !== 2)
+      throw new Error('a session settled at no deduction credited ' + r['Credited hours']
+        + ' hours instead of its rostered 2. Credit comes from the ROSTER, and the '
+        + 'actual column is evidence, not a pay figure.');
+    if (r['Difference (min)'] !== -15)
+      throw new Error('the shortfall reads ' + r['Difference (min)'] + ', not -15');
+  });
+
+  await step('a session with no check-out has no actual hours, and is still credited', async () => {
+    const r = postRow('2026-11-04', '09:00');
+    if (!r) throw new Error('no row for 4 November');
+    if (r['Checked in'] !== '08:58')
+      throw new Error('the check-in is missing: ' + r['Checked in']);
+    if (r['Checked out'] !== '' || r['Actual hours'] !== '')
+      throw new Error('a session nobody checked out of reported actual hours: '
+        + JSON.stringify(r));
+    if (r['Scheduled hours'] !== 2 || r['Credited hours'] !== 2)
+      throw new Error('a missing punch cost somebody their hours: ' + JSON.stringify(r));
+  });
+
+  await step('two check-ins are one arrival, and it is the earlier one', async () => {
+    const r = postRow('2026-11-05', '09:00');
+    if (!r) throw new Error('no row for 5 November');
+    if (r['Checked in'] !== '08:55')
+      throw new Error('the posting took the second tap as the arrival: ' + r['Checked in']
+        + '. First in, last out -- somebody who taps twice arrived once.');
+    if (Math.abs(r['Actual hours'] - 2.08) > 0.01)
+      throw new Error('the double tap shortened the session to ' + r['Actual hours'] + ' hours');
+  });
+
+  await step('an absent session is posted, scheduled, and credited nothing', async () => {
+    const r = postRow('2026-11-09', '09:00');
+    if (!r) throw new Error('an absent session is missing from the posting entirely');
+    if (r['Scheduled hours'] !== 2)
+      throw new Error('an absence lost its rostered hours: ' + JSON.stringify(r));
+    if (r['Credited hours'] !== 0)
+      throw new Error('an absence credited ' + r['Credited hours'] + ' hours');
+    if (r['Checked in'] !== '' || r['Actual hours'] !== '')
+      throw new Error('an absence has clock readings: ' + JSON.stringify(r));
+    if (r.Complete === 'YES')
+      throw new Error('a session deducted in full is counted as complete');
+  });
+
+  // ── COMPLETE MEANS SETTLED, NOT PUNCHED ───────────────────────────────
+  // Anthony's rule, and the one most likely to be quietly undone by a
+  // later change, because "complete" reads like "they tapped out".
+  await step('a forgiven session with a missing tap is COMPLETE', async () => {
+    const r = postRow('2026-11-04', '09:00');
+    if (r['Checked out'] !== '')
+      throw new Error('the fixture no longer tests a missing tap');
+    if (r.Complete !== 'YES')
+      throw new Error('a session nobody deducted is not counted as complete merely '
+        + 'because a tap is missing. Complete means SETTLED: clean, forgiven, or '
+        + 'declared leave.');
+    if (r['Credited hours'] !== 2)
+      throw new Error('a missing tap cost somebody their scheduled hours');
+  });
+
+  await step('a session still awaiting review is NOT complete', async () => {
+    const r = postRow('2026-11-11', '09:00');
+    if (!r) throw new Error('no row for 11 November');
+    if (r.Complete === 'YES')
+      throw new Error('a session with an open alert is counted as complete. Until '
+        + 'somebody decides, it is pending.');
+    if (r.Standing !== 'Awaiting review')
+      throw new Error('its standing reads "' + r.Standing + '"');
+  });
+
+  // ── THE AMENDED ROSTER IS THE DE FACTO ROSTER ─────────────────────────
+  // "the correct hours in the report should follow the amended hours at
+  // the review as the de facto correct hours."
+  await step('corrected times are the hours the session counts for', async () => {
+    const r = postRow('2026-11-10', '09:00');
+    if (!r) throw new Error('no row for 10 November');
+    if (r['Scheduled end'] !== '10:00')
+      throw new Error('the posting shows ' + r['Scheduled end'] + ' as the end time; '
+        + 'the roster was corrected to 10:00 and that is the de facto figure');
+    if (r['Scheduled hours'] !== 1 || r['Credited hours'] !== 1)
+      throw new Error('the corrected session is not 1 hour: ' + JSON.stringify(r));
+    if (r['Times amended at review'] !== 'YES')
+      throw new Error('nothing on the row says the times were corrected, so a figure '
+        + 'that disagrees with the published roster cannot be explained');
+    if (r.Complete !== 'YES')
+      throw new Error('a session closed by correcting the roster is settled, so it '
+        + 'is complete');
+  });
+
+  await step('a punch the office entered is marked as such', async () => {
+    const r = postRow('2026-11-06', '14:00');
+    if (!r) throw new Error('no row for the afternoon session');
+    if (r['Punch entered by'] !== 'Office')
+      throw new Error('an admin-entered punch reads as the worker’s own tap');
+    const morning = postRow('2026-11-06', '09:00');
+    if (morning['Punch entered by'] !== '')
+      throw new Error('a worker’s own tap is labelled as the office’s');
+  });
+
+  await step('the posting is grouped into weeks, and they are the roster’s weeks', async () => {
+    const weeks = [...new Set((POST.sheets['Session posting'] || [])
+      .filter(r => r.Worker === 'Pang Sue Lin').map(r => r['Week from']))].sort();
+    // 2 to 6 November is one Monday week; 9 November starts the next.
+    if (weeks.join(',') !== '2026-11-02,2026-11-09')
+      throw new Error('the weeks came out as ' + weeks.join(',')
+        + ', not the two Monday weeks the sessions fall in');
+    // And 9, 10 and 11 November are all in the SECOND one.
+    const second = (POST.sheets['Session posting'] || [])
+      .filter(r => r['Week from'] === '2026-11-09').map(r => r.Date).sort();
+    if (second.join(',') !== '2026-11-09,2026-11-10,2026-11-11')
+      throw new Error('the second week holds ' + second.join(','));
+  });
+
+  await step('the export carries every worker, not the one on screen', async () => {
+    const names = [...new Set((POST.sheets['Session posting'] || []).map(r => r.Worker))];
+    if (names.length !== 2)
+      throw new Error('the posting export holds ' + names.join(' and ')
+        + '. An export is evidence; evidence filtered to whoever was on screen is not.');
+    if (POST.pickerOptions && !POST.pickerOptions.some(o => /Pang Sue Lin/.test(o)))
+      throw new Error('the worker picker does not list the workers');
+  });
+
+  // ── THE LAYOUT READS LIKE THE ROSTER ──────────────────────────────────
+  // Anthony's shape, to the digit:
+  //     20/11/26 Monday
+  //     Kinderlabs   9am - 2pm  (checked)
+  // The date written any other way is a date somebody has to convert in
+  // their head before they can compare this screen with the roster.
+  await step('the posting reads like the roster: the day, then its sessions', async () => {
+    const t = POST.screen;
+    if (!/02\/11\/26 Monday/.test(t))
+      throw new Error('the day heading is not in the roster’s own form '
+        + '(02/11/26 Monday). Screen was: ' + t.slice(0, 1200));
+    if (!/Week of 02\/11\/26 Monday/.test(t))
+      throw new Error('the week heading does not name its Monday the same way');
+    // The session line: place and class first, then the time, the way a
+    // roster cell reads.
+    if (!/Main Pool/.test(t) || !/09:00–11:00/.test(t))
+      throw new Error('a session line is missing its pool or its time');
+    if (!t.includes('08:57') || !t.includes('11:02'))
+      throw new Error('the check-in and check-out times are not on the session line');
+    if (!/scheduled/.test(t) || !/clocked/.test(t))
+      throw new Error('the two hour figures are not labelled on the session line');
+    // The sentence that stops somebody paying the smaller of the two.
+    if (!/is the roster and is what pay is worked out from/.test(t))
+      throw new Error('the screen does not say which of the two hour figures pay comes from');
+  });
+
+  await step('the week ends with its hours, its sessions and its days worked', async () => {
+    const t = POST.screen;
+    if (!/Week total/.test(t))
+      throw new Error('a week does not end with a total line');
+    // 2 to 6 November: 09:00-11:00 four times plus a second 14:00-16:00
+    // on the Friday. Twelve scheduled hours.
+    if (!/12\.0 h\s*scheduled/.test(t))
+      throw new Error('the week total does not carry the scheduled hours. Screen: '
+        + t.slice(0, 2000));
+    if (!/sessions complete/.test(t))
+      throw new Error('the week total does not say how many sessions were completed');
+    if (!/days worked/.test(t))
+      throw new Error('the week total does not say how many days were worked');
+  });
+
+  // The same word must not mean two things on one screen. Days worked on
+  // the week line is read off the By week table's own figure.
+  await step('days worked on the week line is the By week table’s figure', async () => {
+    const wk = (POST.sheets['By week'] || [])
+      .filter(r => r.Worker === 'Pang Sue Lin' && r['Week from'] === '2026-11-02')[0];
+    if (!wk) throw new Error('no By week row to agree with');
+    const want = Math.round(wk['Days worked'] * 100) / 100;
+    const re = new RegExp(want + ' of ' + wk['Days rostered'] + '\\s*days worked');
+    if (!re.test(POST.screen))
+      throw new Error('the week line does not show ' + want + ' of '
+        + wk['Days rostered'] + ' days worked, which is what the By week table says. '
+        + 'Two figures under one word is how a report stops being trusted.');
+  });
+
+  await step('a day of two sessions carries a day total', async () => {
+    const a = POST.aoa['SP Pang Sue Lin'] || [];
+    const tot = a.find(r => r.some(c => c === 'Day total'));
+    if (!tot) throw new Error('no day total on a day that held two sessions');
+    // 09:00-11:00 and 14:00-16:00: four scheduled hours in the day.
+    if (tot[5] !== 4)
+      throw new Error('the day total reads ' + tot[5] + ' scheduled hours, not 4');
+    // And a single-session day must NOT carry one, or every day grows a
+    // second line repeating itself.
+    const totals = a.filter(r => r.some(c => c === 'Day total'));
+    if (totals.length !== 1)
+      throw new Error(totals.length + ' day totals for one multi-session day');
+  });
+
+  await step('the worker’s own sheet totals the period', async () => {
+    const a = POST.aoa['SP Pang Sue Lin'] || [];
+    const tot = a.find(r => r[0] === 'PERIOD TOTAL');
+    if (!tot) throw new Error('no period total on the worker’s posting sheet');
+    // Eight sessions of two hours, and one corrected down to one: 17.
+    if (tot[5] !== 17)
+      throw new Error('the period total reads ' + tot[5] + ' scheduled hours, not 17');
+    const text = a.map(r => r.join(' ')).join('\n');
+    if (!/SCHEDULED is the roster/.test(text) || !/ACTUAL is the clock/.test(text))
+      throw new Error('the worker’s sheet does not say what the two hour columns are');
+  });
+
+  await step('the guide explains the two hour figures', async () => {
+    const text = (POST.aoa['How to read'] || []).map(r => r.join(' ')).join('\n');
+    if (!/Actual hours are for CHECKING a session, never for paying it/.test(text))
+      throw new Error('the guide does not say that actual hours are not a pay figure');
+    if (!/COMPLETE means SETTLED, not punched/.test(text))
+      throw new Error('the guide does not define complete');
+    if (!/the corrected times\s*\n?are the de facto hours|corrected at review, the corrected times/.test(text))
+      throw new Error('the guide does not say that corrected times win');
   });
 
   // ── Two outcomes that are not a pay decision ──────────────────────────
