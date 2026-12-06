@@ -3582,6 +3582,41 @@ function App({ currentUser, onLogout }){
         }
       }
       // ────────────────────────────────────────────────────────────────
+      // ── WHAT THE ATTENDANCE WAS, ACCORDING TO THE DATABASE ──────────
+      // Read HERE, a moment before the rows are deleted and written
+      // again, because this is the only reading of it that can be
+      // trusted.
+      //
+      // THE FAULT THIS REPLACES, AND IT COST A CUSTOMER A CREDIT. The
+      // credit delta below used to be worked out against
+      // m.originalAttendance -- a copy of the attendance taken when this
+      // window was OPENED. Anything that happened in between was
+      // invisible to it: a coach marking the class on their phone, the
+      // same window saved twice, a second tab, a page left open over
+      // lunch. Each save then compared the new state against a stale
+      // "before", decided the swimmer was still unmarked, and took
+      // ANOTHER credit for the same lesson.
+      //
+      // One swimmer's 30 November class carried three deductions and one
+      // return for a lesson taught once. Reading the live row shrinks the
+      // window from "however long somebody left the dialog open" to the
+      // few milliseconds of the save itself.
+      //
+      // mark_attendance() never had this fault: it reads the old state
+      // in the database and returns early when nothing changed. This is
+      // the office path catching up with the poolside one.
+      let liveBefore = null;
+      if(m.id){
+        try{
+          const live = await selectRows('weekly_session_students',
+            'student_id,attendance_status', `&session_id=eq.${m.id}`);
+          liveBefore = {};
+          (live || []).forEach(r => {
+            if(r.student_id) liveBefore[r.student_id] = r.attendance_status || 'pending';
+          });
+        } catch(_){ liveBefore = null; }
+      }
+
       if(m.id){
         const updated = await patchRows('weekly_sessions', { id: m.id }, payload);
         sessionId = updated?.[0]?.id || m.id;
@@ -3662,18 +3697,32 @@ function App({ currentUser, onLogout }){
         await loadCreditBalances();
       }
       if(sessionId && lt?.id){
-        const orig = m.originalAttendance || {};
-        const allSavedRows = [...rows, ...replRows.map(r => ({ studentId: r.studentId, attendance: r.attendance || 'pending' }))];
-        const isConsuming = (s) => s === 'attended' || s === 'absent';
-        for(const r of allSavedRows){
-          if(!r.studentId) continue;
-          const oldS = orig[r.studentId] || 'pending';
-          const newS = r.attendance || 'pending';
-          if(oldS === newS) continue;
-          if(!isConsuming(oldS) && isConsuming(newS)){
-            await adjustCredit(r.studentId, lt.id, -1);
-          } else if(isConsuming(oldS) && !isConsuming(newS)){
-            await adjustCredit(r.studentId, lt.id, 1);
+        // AN EXISTING SESSION WHOSE LIVE STATE COULD NOT BE READ MOVES NO
+        // CREDITS. Guessing from the screen's copy is what took a credit
+        // twice; a class marked with no credit taken is the cheaper
+        // mistake of the two, it is visible on the Reports sweep, and it
+        // is said out loud here rather than discovered in a complaint.
+        if(m.id && !liveBefore){
+          alert('The attendance was saved, but the credits were NOT moved for it.\n\n'
+            + 'This session\u2019s current attendance could not be read from the '
+            + 'database, and working the credits out from the screen instead is how '
+            + 'a swimmer gets charged twice for one lesson.\n\n'
+            + 'Open the session again and set the attendance once more — the credits '
+            + 'will move then.');
+        } else {
+          const orig = liveBefore || {};
+          const allSavedRows = [...rows, ...replRows.map(r => ({ studentId: r.studentId, attendance: r.attendance || 'pending' }))];
+          const isConsuming = (s) => s === 'attended' || s === 'absent';
+          for(const r of allSavedRows){
+            if(!r.studentId) continue;
+            const oldS = orig[r.studentId] || 'pending';
+            const newS = r.attendance || 'pending';
+            if(oldS === newS) continue;
+            if(!isConsuming(oldS) && isConsuming(newS)){
+              await adjustCredit(r.studentId, lt.id, -1);
+            } else if(isConsuming(oldS) && !isConsuming(newS)){
+              await adjustCredit(r.studentId, lt.id, 1);
+            }
           }
         }
       }

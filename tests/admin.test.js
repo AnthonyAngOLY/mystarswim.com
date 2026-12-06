@@ -4808,6 +4808,62 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
 
+  // ── THE CREDIT DELTA MUST COME FROM THE DATABASE ──────────────────────
+  // A real customer was charged twice for one lesson, and this is where
+  // it happened. saveSession worked out whether to take a credit by
+  // comparing the new attendance against m.originalAttendance -- a copy
+  // made when the session window was OPENED. Anything that happened in
+  // between was invisible: a coach marking the class on their phone, the
+  // same window saved twice, a second tab, a dialog left open over
+  // lunch. Each save decided the swimmer was still unmarked and took
+  // ANOTHER credit.
+  //
+  // One swimmer's 30 November class ended up with three deductions and
+  // one return for a lesson taught once.
+  //
+  // This is a source check rather than a behavioural one, and it is
+  // worth saying so: driving the real dialog would mean standing up the
+  // whole scheduler. What it holds is the one rule that must not come
+  // back -- the "before" state is read from the database, not from the
+  // screen -- which is precisely the line somebody would undo while
+  // tidying.
+  await step('the session dialog takes the attendance it compares against from the database', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const start = src.indexOf('async function saveSession');
+    if (start < 0) throw new Error('saveSession is gone — this guard needs rewriting');
+    const end = src.indexOf('\n  async function ', start + 10);
+    const body = src.slice(start, end > 0 ? end : start + 20000);
+
+    // The live read, and it must happen BEFORE the rows are deleted:
+    // after the delete there is nothing left to read.
+    const readAt = body.indexOf("selectRows('weekly_session_students'");
+    const delAt  = body.indexOf("deleteRows('weekly_session_students'");
+    if (readAt < 0)
+      throw new Error('saveSession no longer reads the live attendance before saving. '
+        + 'Without it the credit delta is worked out against a copy made when the '
+        + 'dialog opened, and a class marked twice takes two credits.');
+    if (delAt >= 0 && readAt > delAt)
+      throw new Error('the live attendance is read AFTER the rows are deleted, so it '
+        + 'reads nothing and every swimmer looks unmarked');
+
+    // And the credit loop must use it rather than the screen's copy.
+    const credAt = body.indexOf('adjustCredit(');
+    const block = body.slice(Math.max(0, credAt - 1600), credAt + 400);
+    if (!/liveBefore/.test(block))
+      throw new Error('the credit loop does not use the live attendance');
+    if (/orig\s*=\s*m\.originalAttendance/.test(block))
+      throw new Error('the credit delta is being worked out from m.originalAttendance '
+        + 'again. That is a copy taken when the dialog opened; comparing against it '
+        + 'is what charged a swimmer twice for one lesson.');
+
+    // A read that failed must move no credits at all. Guessing from the
+    // screen is the fault; a class marked with no credit taken is the
+    // cheaper mistake and it is visible on the sweep.
+    if (!/if\(m\.id && !liveBefore\)/.test(body))
+      throw new Error('a session whose live attendance could not be read still moves '
+        + 'credits on a guess');
+  });
+
   // ── Handing somebody the app is part of taking them on ────────────────
   // The Staff app card was a tab on ATTENDANCE, which is the screen for
   // watching today's register. Nobody sets up a new coach from there:

@@ -796,6 +796,24 @@ alter table students add column if not exists is_active boolean default true;
 alter table student_credit_balances add column if not exists initial_balance numeric;
 alter table student_credit_balances add column if not exists updated_at timestamptz;
 
+-- ONE BALANCE ROW PER SWIMMER PER LESSON TYPE, which production enforces
+-- and the stub above did not. credit_move() upserts with
+-- `on conflict (student_id, lesson_type_id)`, and without the constraint
+-- that is not a slow path or a duplicate row -- it is an outright error,
+-- "no unique or exclusion constraint matching the ON CONFLICT
+-- specification", so every credit movement fails. A fixture that lets
+-- two balance rows exist for one swimmer cannot test the function whose
+-- whole job is to keep there being one.
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conname = 'student_credit_balances_student_lt_key') then
+    alter table student_credit_balances
+      add constraint student_credit_balances_student_lt_key
+      unique (student_id, lesson_type_id);
+  end if;
+end $$;
+
 -- supabase_coach_roster.sql adds these two and is not in FILES, so
 -- nothing here would create them otherwise.
 alter table weekly_session_students add column if not exists marked_by_crew_id uuid;

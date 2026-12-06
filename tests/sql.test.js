@@ -2995,6 +2995,203 @@ const FILES = [
   // produce a confident, readable, incorrect answer, which is the worst
   // kind of fault in a file whose whole job is to settle an argument
   // about somebody's money.
+  // ── The sweep, and the one-credit correction it points at ────────────
+  // THE PAIR IS THE POINT. The sweep must find the fault, the fix must
+  // clear it, and re-running the fix must not hand out a second credit.
+  // Each on its own proves nothing: a sweep that finds everything and a
+  // fix that credits endlessly would both pass a test of their own.
+  //
+  // The fixture is the live account, row for row, as the audit reported
+  // it: eight credits bought, five taken, one put back, three classes
+  // taught. One credit short.
+  { file: 'supabase_credit_drop_sweep.sql',
+    probe: () => {
+      // credit_move lives in supabase_class_credit_policy.sql, which
+      // needs lesson_type_is_training from the training file. Neither is
+      // in FILES, so the probe installs them for itself.
+      for (const f of ['supabase_training_programmes.sql',
+                       'supabase_class_credit_policy.sql']) {
+        const src = path.join(ROOT, f);
+        if (!fs.existsSync(src)) throw new Error(f + ' is gone');
+        const to = path.join(WORK, f);
+        fs.copyFileSync(src, to); fs.chmodSync(to, 0o644);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${to}`);
+        if (r.status !== 0)
+          throw new Error(f + ' would not install: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      }
+      if (q(`select count(*) from pg_proc where proname = 'credit_move'`) !== '1')
+        throw new Error('credit_move is not installed, so nothing below is tested');
+
+      const K  = '64173480-0000-0000-0000-00000000c0c0';
+      const LT = '11111111-0000-0000-0000-0000000000aa';
+      const AC = '23fc51aa-0000-0000-0000-00000000c0c0';
+      const C1 = 'cccc0000-0000-0000-0000-0000000000c1';
+      const C2 = 'cccc0000-0000-0000-0000-0000000000c2';
+      const C3 = 'cccc0000-0000-0000-0000-0000000000c3';
+
+      const mv = (d, n, note) =>
+        `('${K}','${LT}', date '${d}', ${n}, '${n > 0 && !/^Un-/.test(note)
+           ? 'pending_credit_confirmed' : 'attendance'}', '${note}')`;
+
+      try {
+      q(`insert into scheduler_lesson_types (id, name) values ('${LT}','Personal LTS')
+           on conflict (id) do nothing;
+         insert into parent_accounts (id) values ('${AC}') on conflict (id) do nothing;
+         insert into students (id, name, account_id, guardian_name, guardian_phone, is_active)
+           values ('${K}','Credit Sweep Fixture','${AC}','A Guardian','0120000000', true);
+         insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ${[mv('2026-11-18',  4, 'Confirmed'),
+                     mv('2026-11-30', -1, 'Marked from the office'),
+                     mv('2026-11-30', -1, 'Marked from the office'),
+                     mv('2026-11-30',  1, 'Un-marked, was attended'),
+                     mv('2026-11-30', -1, 'Marked attended'),
+                     mv('2026-12-04', -1, 'Marked from the office'),
+                     mv('2026-12-04', -1, 'Marked from the office'),
+                     mv('2026-12-04',  4, 'Confirmed')].join(',')};
+         insert into student_credit_balances (student_id, lesson_type_id,
+                                              initial_balance, remaining_balance)
+           values ('${K}','${LT}', 8, 4);
+         insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                      duration_minutes, lesson_type_id)
+           values ('${C1}', date '2026-11-30', 1, 600, 60, '${LT}'),
+                  ('${C2}', date '2026-11-30', 3, 600, 60, '${LT}'),
+                  ('${C3}', date '2026-11-30', 4, 600, 60, '${LT}');
+         insert into weekly_session_students (session_id, student_id, student_name,
+                                              attendance_status)
+           values ('${C1}','${K}','Credit Sweep Fixture','attended'),
+                  ('${C2}','${K}','Credit Sweep Fixture','attended'),
+                  ('${C3}','${K}','Credit Sweep Fixture','attended');`);
+
+      const sweep = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f `
+          + path.join(WORK, 'supabase_credit_drop_sweep.sql'));
+        if (r.status !== 0)
+          throw new Error('the sweep did not run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        return (r.stdout || '').trim();
+      };
+
+      // ── IT FINDS HIM, AND SAYS WHICH WAY ROUND ──
+      const before = sweep();
+      if (!/SHORT BY 1 credit/.test(before))
+        throw new Error('the sweep did not find a swimmer charged for a lesson that '
+          + 'is not on their record: ' + before);
+      if (!/Credit Sweep Fixture/.test(before))
+        throw new Error('the sweep found something but does not name who');
+      if (!/5 deduction\(s\) worth 5, 1 put back, against 3 class/.test(before))
+        throw new Error('the sweep does not show the working: ' + before);
+      // A swimmer who is simply new must not be listed, or the handful
+      // that matter are buried.
+      q(`insert into students (id, name) values
+           ('64173480-0000-0000-0000-00000000c0c1','Brand New Swimmer');`);
+      if (/Brand New Swimmer/.test(sweep()))
+        throw new Error('a swimmer with no credits and no classes is listed as a fault');
+      q(`delete from students where id = '64173480-0000-0000-0000-00000000c0c1'`);
+      } finally {
+        q(`delete from weekly_session_students where student_id = '${K}';
+           delete from weekly_sessions where id in ('${C1}','${C2}','${C3}');
+           delete from credit_purchases where student_id = '${K}';
+           delete from student_credit_balances where student_id = '${K}';
+           delete from students where id in ('${K}','64173480-0000-0000-0000-00000000c0c1');
+           delete from parent_accounts where id = '${AC}';
+           delete from scheduler_lesson_types where id = '${LT}';`);
+      }
+    } },
+
+  // The correction itself, against the same story. It is kept apart from
+  // the sweep's probe because what is under test here is different: that
+  // it puts back exactly one credit, that it leaves the ledger and the
+  // balance agreeing, and that running it twice is harmless.
+  { file: 'supabase_fix_kuan_shao_cong_credit.sql',
+    probe: () => {
+      const LT = '11111111-0000-0000-0000-0000000000ab';
+      const K  = '64173480-0000-0000-0000-00000000f1f1';
+      const C1 = 'cccc0000-0000-0000-0000-0000000000f1';
+      const C2 = 'cccc0000-0000-0000-0000-0000000000f2';
+      const C3 = 'cccc0000-0000-0000-0000-0000000000f3';
+      const run = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f `
+          + path.join(WORK, 'supabase_fix_kuan_shao_cong_credit.sql'));
+        if (r.status !== 0)
+          throw new Error('the fix did not run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        return ((r.stdout || '') + (r.stderr || '')).trim();
+      };
+      try {
+      // THE FILE NAMES ONE SWIMMER, so the fixture has to carry that
+      // name. If the live swimmer is ever renamed this probe goes red,
+      // which is right: the file would stop working too.
+      q(`insert into scheduler_lesson_types (id, name) values ('${LT}','Personal LTS 2')
+           on conflict (id) do nothing;
+         insert into students (id, name, is_active)
+           values ('${K}', 'Kuan Shao Cong', true);
+         insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${K}','${LT}', date '2026-11-18',  4, 'pending_credit_confirmed','Confirmed'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-11-30',  1, 'attendance','Un-marked, was attended'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked attended'),
+                  ('${K}','${LT}', date '2026-12-04', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-12-04', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-12-04',  4, 'pending_credit_confirmed','Confirmed');
+         insert into student_credit_balances (student_id, lesson_type_id,
+                                              initial_balance, remaining_balance)
+           values ('${K}','${LT}', 8, 4);
+         insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                      duration_minutes, lesson_type_id)
+           values ('${C1}', date '2026-11-30', 1, 600, 60, '${LT}'),
+                  ('${C2}', date '2026-11-30', 3, 600, 60, '${LT}'),
+                  ('${C3}', date '2026-11-30', 4, 600, 60, '${LT}');
+         insert into weekly_session_students (session_id, student_id, student_name,
+                                              attendance_status)
+           values ('${C1}','${K}','Kuan Shao Cong','attended'),
+                  ('${C2}','${K}','Kuan Shao Cong','attended'),
+                  ('${C3}','${K}','Kuan Shao Cong','attended');`);
+
+      const first = run();
+      if (!/Balance now\|5/.test(first))
+        throw new Error('the balance did not go from 4 to 5: ' + first);
+      if (!/\+1  attendance/.test(first))
+        throw new Error('no correction row was written to the ledger: ' + first);
+      if (!/3 credit\(s\) consumed against 3 class\(es\)/.test(first))
+        throw new Error('credits and classes still do not reconcile after the fix: '
+          + first);
+
+      // THE LEDGER AND THE BALANCE MOVED TOGETHER. Had the file typed a
+      // number into the balance instead of going through credit_move,
+      // this is the assertion that would catch it.
+      const net = q(`select coalesce(sum(credits_added),0) from credit_purchases
+                      where student_id = '${K}'`);
+      const bal = q(`select remaining_balance from student_credit_balances
+                      where student_id = '${K}'`);
+      if (Number(net) !== Number(bal))
+        throw new Error('the ledger says ' + net + ' and the balance says ' + bal
+          + '. They must move together, which is the whole reason this goes '
+          + 'through credit_move() rather than an update.');
+
+      // RUN TWICE, CREDIT ONCE.
+      const second = run();
+      if (!/Already put right/.test(second))
+        throw new Error('a second run did not recognise its own work: ' + second);
+      if (!/Balance now\|5/.test(second))
+        throw new Error('running it twice handed out a second credit — the balance '
+          + 'is now ' + (second.match(/Balance now\|(\S+)/) || [])[1]);
+      if (q(`select count(*) from credit_purchases where student_id = '${K}'
+              and notes like 'Correction: double deduction%'`) !== '1')
+        throw new Error('a second correction row was written');
+      } finally {
+        q(`delete from weekly_session_students where student_id = '${K}';
+           delete from weekly_sessions where id in ('${C1}','${C2}','${C3}');
+           delete from credit_purchases where student_id = '${K}';
+           delete from student_credit_balances where student_id = '${K}';
+           delete from students where id = '${K}';
+           delete from scheduler_lesson_types where id = '${LT}';`);
+      }
+    } },
+
   { file: 'supabase_swimmer_credit_audit.sql',
     probe: () => {
       const LT = 'f0000000-0000-0000-0000-0000000000aa';

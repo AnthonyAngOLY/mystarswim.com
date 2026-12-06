@@ -403,8 +403,10 @@ select part, item, detail from (
                 || 'section 4 for a date carrying more deductions than section 5 '
                 || 'has classes on it -- a class marked, un-marked and re-marked '
                 || 'leaves a deduction behind when one of the marks never gave '
-                || 'its credit back. Put it right with adjust_credit(), which '
-                || 'writes a ledger row and moves the balance together.'
+                || 'its credit back. Put it right with credit_move(), which writes '
+                || 'a ledger row and moves the balance together. NOT adjust_credit(): '
+                || 'that one checks for an office login and the SQL editor has none, '
+                || 'so it refuses here.'
               else ((s.n_attended + s.n_absent) - (s.taken - s.returned))
                 || ' class(es) have been marked with no credit taken for them, '
                 || 'so the balance is that many too HIGH. Usually a class marked '

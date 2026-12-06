@@ -654,6 +654,15 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  -- Reads only: the same arithmetic as the audit, asked of everybody.
+  (112, 'supabase_credit_drop_sweep.sql',
+        'Every swimmer whose credits and classes do not add up',
+      'CHECK BY EYE'),
+  -- Data only, and bounded to one swimmer. It checks whether it has
+  -- already been run and refuses to hand out a second credit.
+  (111, 'supabase_fix_kuan_shao_cong_credit.sql',
+        'One credit returned: the 30 Nov 2026 double deduction',
+      'CHECK BY EYE'),
   -- Reads only: a diagnostic you run when a balance is questioned. It
   -- creates nothing, so there is nothing for this check to find.
   (110, 'supabase_swimmer_credit_audit.sql',
