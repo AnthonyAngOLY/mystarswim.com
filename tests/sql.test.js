@@ -3090,6 +3090,93 @@ const FILES = [
       }
     } },
 
+  // ── One day, one person, one answer ──────────────────────────────────
+  // The resolver is the whole file. A roster that tints a day and a
+  // payslip that counts it must not each work it out, because two
+  // implementations of one rule is how a screen and a payslip come to
+  // disagree about the same Tuesday.
+  { file: 'supabase_rest_day_module.sql',
+    probe: () => {
+      const E = (q(`select id from admin_employees limit 1`) || '').trim();
+      if (!E) throw new Error('no crew row to test against');
+      const before = q(`select coalesce(rest_days::text, 'NULL')
+                          from admin_employees where id = '${E}'`);
+      const is = (d) => q(`select crew_is_rest_day('${E}', date '${d}')`);
+      try {
+      // Mondays off. 2026-11-02 is a Monday, 2026-11-05 a Thursday.
+      q(`update admin_employees set rest_days = array[1]::smallint[] where id = '${E}';
+         delete from crew_rest_overrides where crew_id = '${E}';`);
+      if (is('2026-11-02') !== 't') throw new Error('the weekday pattern is not read');
+      if (is('2026-11-05') !== 'f') throw new Error('a working day came back as a rest');
+
+      // ── A SWAP IS TWO FACTS, and recording one leaves somebody with
+      // six working days or with two rests.
+      q(`insert into crew_rest_overrides (crew_id, on_date, is_rest, reason)
+           values ('${E}', date '2026-11-02', false, 'Covering for Sally'),
+                  ('${E}', date '2026-11-05', true,  'Moved from Monday');`);
+      if (is('2026-11-02') !== 'f')
+        throw new Error('a rest day moved away is still reading as a rest day');
+      if (is('2026-11-05') !== 't')
+        throw new Error('a rest day moved to a Thursday is not reading as one');
+      // The week still has exactly one rest in it, which is the point of
+      // writing both halves.
+      const week = ['2026-11-02','2026-11-03','2026-11-04','2026-11-05',
+                    '2026-11-06','2026-11-07','2026-11-08']
+        .filter(d => is(d) === 't');
+      if (week.length !== 1)
+        throw new Error('the week has ' + week.length + ' rest days after a swap: '
+          + week.join(', '));
+
+      // ── ONE ROW PER PERSON PER DAY ──
+      let twice = false;
+      try {
+        q(`insert into crew_rest_overrides (crew_id, on_date, is_rest)
+             values ('${E}', date '2026-11-02', true)`);
+        twice = true;
+      } catch (_) {}
+      if (twice)
+        throw new Error('two rows were allowed for one person on one day. They can '
+          + 'say opposite things, and the answer would depend on which came back '
+          + 'first.');
+
+      // Nobody with no pattern and no override has a rest day, and that
+      // is false rather than null -- a null would make every caller
+      // handle a third case that never means anything useful.
+      q(`delete from crew_rest_overrides where crew_id = '${E}';
+         update admin_employees set rest_days = null where id = '${E}';`);
+      if (is('2026-11-02') !== 'f')
+        throw new Error('somebody with nothing recorded came back as having a rest '
+          + 'day, or as null');
+
+      // ── THE ANON KEY MUST NOT BE ABLE TO ASK ──
+      // It is printed in every page we serve, and this answers a
+      // question about a named member of staff.
+      if (q(`select has_function_privilege('anon', 'public.crew_is_rest_day(uuid,date)',
+                                           'execute')`) === 't')
+        throw new Error('crew_is_rest_day is callable with the anon key');
+      // And the Edge Functions must be able to: revoke from public takes
+      // it from service_role too, which security definer does not undo.
+      if (q(`select has_function_privilege('service_role',
+               'public.crew_is_rest_day(uuid,date)', 'execute')`) !== 't')
+        throw new Error('service_role cannot call crew_is_rest_day, so an Edge '
+          + 'Function would answer "we could not check that just now"');
+      if (q(`select has_function_privilege('authenticated',
+               'public.crew_is_rest_day(uuid,date)', 'execute')`) !== 't')
+        throw new Error('the website cannot call crew_is_rest_day');
+
+      // The table is locked.
+      if (q(`select relrowsecurity from pg_class
+              where relname = 'crew_rest_overrides'`) !== 't')
+        throw new Error('crew_rest_overrides has no row security, and the anon key '
+          + 'is printed in every page we serve');
+      } finally {
+        q(`delete from crew_rest_overrides where crew_id = '${E}';
+           update admin_employees set rest_days = `
+          + (before === 'NULL' ? 'null' : `'${before}'::smallint[]`)
+          + ` where id = '${E}'`);
+      }
+    } },
+
   { file: 'supabase_undo_double_correction.sql',
     probe: () => {
       const K  = '64173480-0000-0000-0000-0000000000d7';

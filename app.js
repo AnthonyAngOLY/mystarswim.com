@@ -5262,6 +5262,19 @@ function App({ currentUser, onLogout }){
       {!isMobile && <button className={`sub-tab ${scheduleSection==='week'?'active':''}`} onClick={()=>setScheduleSection('week')}>Weekly</button>}
       <button className={`sub-tab ${scheduleSection==='day'?'active':''}`} onClick={()=>setScheduleSection('day')}>Daily</button>
       <button className={`sub-tab ${scheduleSection==='month'?'active':''}`} onClick={()=>setScheduleSection('month')}>Monthly</button>
+      {/* MARKING A CLASS IS A SCHEDULE MATTER, NOT AN HR ONE. This tab
+          sat under Attendance, which is the staff side of the system —
+          punches, shifts, leave, payroll. What it marks is SWIMMERS,
+          and a register of children filed under the module about their
+          coaches' hours is in the wrong drawer.
+          It is not simply deleted because it is the only place the
+          office can see a whole day across every session and put a mark
+          right, and because it goes through mark_attendance(), which
+          reads the database before it moves a credit. The session
+          dialog's own path did not, and took two credits for one lesson
+          in November. Removing the careful route and leaving the other
+          would have been the wrong half to drop. */}
+      <button className={`sub-tab ${scheduleSection==='marks'?'active':''}`} onClick={()=>setScheduleSection('marks')}>Class marks</button>
       {/* Inline week navigation — keeps Prev/Range/Next/This Week sticky with the sub-bar */}
       {(scheduleSection==='week' || scheduleSection==='day') && <div className="sub-bar-spacer">
         <div className={`period-stepper ${isMobile?'stepper-sm':''}`} style={{margin:0}}>
@@ -5399,6 +5412,12 @@ function App({ currentUser, onLogout }){
         selectedItems={selectedItems}
       />}
 
+      {!loading && view==='schedule' && scheduleSection==='marks' && <ClassMarksView
+        sessions={sessions}
+        options={options}
+        onReloadSessions={loadSessions}
+      />}
+
       {/* ── Programme views ── */}
       {!loading && view==='programme' && programmeSection==='week' && <ProgrammeWeekView
         programmeWeekDays={programmeWeekDays}
@@ -5517,7 +5536,6 @@ function App({ currentUser, onLogout }){
             Alerts{attOpenAlertCount>0 && <span style={{marginLeft:6,background:'#EF4444',color:'#fff',
               fontSize:10,fontWeight:800,borderRadius:999,padding:'1px 6px'}}>{attOpenAlertCount}</span>}
           </button>
-          <button className={`sub-tab ${attendanceSection==='marks'?'active':''}`} onClick={()=>setAttendanceSection('marks')}>Class marks</button>
           <button className={`sub-tab ${attendanceSection==='report'?'active':''}`} onClick={()=>setAttendanceSection('report')}>Report</button>
           <button className={`sub-tab ${attendanceSection==='locations'?'active':''}`} onClick={()=>setAttendanceSection('locations')}>Locations</button>
           <button className={`sub-tab ${attendanceSection==='holidays'?'active':''}`} onClick={()=>setAttendanceSection('holidays')}>Holidays</button>
@@ -5530,11 +5548,6 @@ function App({ currentUser, onLogout }){
           <div style={{fontWeight:700,marginBottom:4}}>Attendance data is not available for this login.</div>
           <div className="small">These tables require a Supabase Auth session. Sign out and sign in again to pick one up; if it still fails, the Phase 2 SQL and the updated <code>login</code> function may not be deployed yet.</div>
         </div>}
-        {attendanceSection==='marks' && <ClassMarksView
-          sessions={sessions}
-          options={options}
-          onReloadSessions={loadSessions}
-        />}
         {!attBlocked && attendanceSection==='live' && <AttendanceLiveView
           shifts={attToday}
           punches={attPunches}

@@ -5250,6 +5250,38 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('a day of approved leave is listed as a worked session');
   });
 
+  // ── Class marks belong to the schedule, not to HR ─────────────────────
+  // Attendance is the STAFF side of this system: punches, shifts, leave,
+  // payroll. What Class marks marks is SWIMMERS, and a register of
+  // children filed under the module about their coaches' hours is in the
+  // wrong drawer.
+  //
+  // IT IS MOVED AND NOT DELETED, and the reason is worth holding on to.
+  // It is the only place the office can see a whole day across every
+  // session and put a mark right, and it goes through mark_attendance(),
+  // which reads the database before it moves a credit. The session
+  // dialog's own path did not, and took two credits for one lesson in
+  // November. Dropping the careful route and keeping the careless one
+  // would have been the wrong half to lose.
+  await step('Class marks is on the Schedule, not under Attendance', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    if (/attendanceSection==='marks'/.test(src))
+      throw new Error('Class marks is still a tab under Attendance, which is the '
+        + 'staff module — punches, shifts, leave. It marks swimmers.');
+    if (!/scheduleSection==='marks'/.test(src))
+      throw new Error('Class marks is not on the Schedule either, so it has been '
+        + 'lost rather than moved');
+    // And it still goes through the function that reads the database
+    // before moving a credit.
+    const start = src.indexOf('function ClassMarksView');
+    if (start < 0) throw new Error('ClassMarksView is gone');
+    const body = src.slice(start, start + 4000);
+    if (!/rpc\/mark_attendance/.test(body))
+      throw new Error('Class marks no longer goes through mark_attendance(), which '
+        + 'is the path that reads the old state before it moves a credit. The other '
+        + 'path is the one that charged a swimmer twice for one lesson.');
+  });
+
   // ── Handing somebody the app is part of taking them on ────────────────
   // The Staff app card was a tab on ATTENDANCE, which is the screen for
   // watching today's register. Nobody sets up a new coach from there:

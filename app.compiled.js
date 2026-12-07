@@ -7633,7 +7633,10 @@ function App({
   }, "Daily"), /*#__PURE__*/React.createElement("button", {
     className: `sub-tab ${scheduleSection === 'month' ? 'active' : ''}`,
     onClick: () => setScheduleSection('month')
-  }, "Monthly"), (scheduleSection === 'week' || scheduleSection === 'day') && /*#__PURE__*/React.createElement("div", {
+  }, "Monthly"), /*#__PURE__*/React.createElement("button", {
+    className: `sub-tab ${scheduleSection === 'marks' ? 'active' : ''}`,
+    onClick: () => setScheduleSection('marks')
+  }, "Class marks"), (scheduleSection === 'week' || scheduleSection === 'day') && /*#__PURE__*/React.createElement("div", {
     className: "sub-bar-spacer"
   }, /*#__PURE__*/React.createElement("div", {
     className: `period-stepper ${isMobile ? 'stepper-sm' : ''}`,
@@ -7838,6 +7841,10 @@ function App({
     setRemarkDraft: setRemarkDraft,
     saveRemark: saveRemark,
     selectedItems: selectedItems
+  }), !loading && view === 'schedule' && scheduleSection === 'marks' && /*#__PURE__*/React.createElement(ClassMarksView, {
+    sessions: sessions,
+    options: options,
+    onReloadSessions: loadSessions
   }), !loading && view === 'programme' && programmeSection === 'week' && /*#__PURE__*/React.createElement(ProgrammeWeekView, {
     programmeWeekDays: programmeWeekDays,
     pools: activePools(),
@@ -7980,9 +7987,6 @@ function App({
       padding: '1px 6px'
     }
   }, attOpenAlertCount)), /*#__PURE__*/React.createElement("button", {
-    className: `sub-tab ${attendanceSection === 'marks' ? 'active' : ''}`,
-    onClick: () => setAttendanceSection('marks')
-  }, "Class marks"), /*#__PURE__*/React.createElement("button", {
     className: `sub-tab ${attendanceSection === 'report' ? 'active' : ''}`,
     onClick: () => setAttendanceSection('report')
   }, "Report"), /*#__PURE__*/React.createElement("button", {
@@ -8004,11 +8008,7 @@ function App({
     }
   }, "Attendance data is not available for this login."), /*#__PURE__*/React.createElement("div", {
     className: "small"
-  }, "These tables require a Supabase Auth session. Sign out and sign in again to pick one up; if it still fails, the Phase 2 SQL and the updated ", /*#__PURE__*/React.createElement("code", null, "login"), " function may not be deployed yet.")), attendanceSection === 'marks' && /*#__PURE__*/React.createElement(ClassMarksView, {
-    sessions: sessions,
-    options: options,
-    onReloadSessions: loadSessions
-  }), !attBlocked && attendanceSection === 'live' && /*#__PURE__*/React.createElement(AttendanceLiveView, {
+  }, "These tables require a Supabase Auth session. Sign out and sign in again to pick one up; if it still fails, the Phase 2 SQL and the updated ", /*#__PURE__*/React.createElement("code", null, "login"), " function may not be deployed yet.")), !attBlocked && attendanceSection === 'live' && /*#__PURE__*/React.createElement(AttendanceLiveView, {
     shifts: attToday,
     punches: attPunches,
     locations: attLocations,

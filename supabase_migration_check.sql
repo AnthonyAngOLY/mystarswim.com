@@ -660,6 +660,10 @@ chk (ord, file, adds, state) as (values
         'One credit back off: the 30 Nov fault was corrected twice',
       'CHECK BY EYE'),
   -- Reads only: one swimmer's credits and marks on a single timeline.
+  (117, 'supabase_rest_day_module.sql',
+        'rest days you can move for one week, and why somebody worked one',
+      case when to_regclass('public.crew_rest_overrides') is not null
+           then 'IN' else 'NOT IN' end),
   (116, 'supabase_rest_days_and_lumpsum.sql',
         'rest days per person, and a session paid as a lump sum',
       case when exists (select 1 from col where t='admin_employees' and c='rest_days')
