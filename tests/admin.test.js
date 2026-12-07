@@ -3122,13 +3122,19 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const { rows, col } = mf();
     const c = col('Chuah Wei Tong');
     const row = (label) => rows.find(r => r[3] === label);
-    const hours = row('MONTH — hours');
+    // WORKED AND PAID ARE TWO LINES NOW, because they part company on a
+    // forgiven absence (paid, not worked) and on a deduction (worked,
+    // not paid) -- and one figure could not say both.
+    const hours = row('MONTH — hours worked');
     if (!hours) throw new Error('no month totals at the foot of the masterfile');
+    if (!row('MONTH — hours paid'))
+      throw new Error('the foot says what was worked and not what was paid, so a '
+        + 'forgiven absence and a deduction both read the same as an ordinary day');
     // Chuah: five 2-hour sessions rostered, one of them on_leave (which
     // is no hours), so 8 scheduled hours.
     if (Number(hours[c]) !== 0 && !(Number(hours[c]) > 0))
       throw new Error('the month hours total is empty for a worker who worked');
-    for (const label of ['MONTH — sessions', 'MONTH — days worked',
+    for (const label of ['MONTH — hours paid', 'MONTH — sessions', 'MONTH — days worked',
                          'MONTH — days on leave', 'MONTH — days off / PH']) {
       if (!row(label)) throw new Error('no "' + label + '" line');
     }
@@ -5077,19 +5083,37 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         locations: [{ id: 'loc1', name: 'Greentown Pool', short_code: 'GT' },
                     { id: 'loc2', name: 'Kinderlabs', short_code: 'KLABZ' },
                     { id: 'loc3', name: 'PATZ Pool', short_code: 'PATZ' }],
-        alerts: [],
+        alerts: [
+          // A no-show reviewed as medical leave -> yellow, MC / rostered.
+          { id: 'd1', shift_id: E + '2026-11-03' + '10:45', type: 'absent',
+            status: 'resolved', resolution_action: 'marked_as_leave',
+            leave_type_id: 'lt3', pay_treatment: 'none' },
+          // Late, settled at NO deduction -> work fulfilled, stays black.
+          { id: 'd2', shift_id: Z + '2026-11-10' + '09:00', type: 'late',
+            status: 'resolved', pay_treatment: 'none' }
+        ],
         punches: [ pu(E + '2026-11-02' + '09:00', 'in', 2, 9, 1),
                    pu(E + '2026-11-02' + '09:00', 'out', 2, 10, 2) ],
         holidays: [{ holiday_date: '2026-11-11', name: 'Deepavali',
                      kind: 'national', is_active: true }],
         leaveTypes: [{ id: 'lt3', code: 'MC', label: 'Medical leave', is_paid: true,
-                       sort_order: 1, is_active: true }],
+                       sort_order: 1, is_active: true },
+                     { id: 'lt1', code: 'AL', label: 'Annual leave', is_paid: true,
+                       sort_order: 2, is_active: true }],
         leaveRequests: [{ crew_id: Z, leave_type_id: 'lt3', start_date: '2026-11-12',
                           end_date: '2026-11-12', days: 1, status: 'approved' }],
         shifts: [
           sh(E, '2026-11-02', '09:00', '10:00'),
           sh(E, '2026-11-02', '11:30', '12:30', { location_id: 'loc2' }),
-          sh(E, '2026-11-03', '10:45', '13:15', { location_id: 'loc3' }),
+          // Reviewed as MC: the shift carries the leave status and the
+          // alert above says which leave it became.
+          sh(E, '2026-11-03', '10:45', '13:15',
+             { location_id: 'loc3', status: 'on_leave' }),
+          // AN ABSENCE WITH NO ALERT AGAINST IT. In production the
+          // five-minute job raises one, so this hardly ever shows; on a
+          // grid somebody is paid from, hardly ever is not good enough.
+          // It used to print as a black, fulfilled 2.
+          sh(E, '2026-11-12', '09:00', '11:00', { status: 'absent' }),
           // Monday 9 November: Ein's rest day, and she worked it.
           sh(E, '2026-11-09', '14:00', '17:30', { location_id: 'loc3' }),
           sh(S, '2026-11-02', '14:00', '15:00', { location_id: 'loc2' }),
@@ -5097,7 +5121,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
           sh(S, '2026-11-05', '08:00', '13:00',
              { location_id: 'loc3', lumpsum_amount: '350.00', lumpsum_note: 'School gala' }),
           // Zoe works a Monday too, and has no rest days recorded.
-          sh(Z, '2026-11-09', '09:00', '11:00')
+          sh(Z, '2026-11-09', '09:00', '11:00'),
+          // Late in, forgiven. Work fulfilled.
+          sh(Z, '2026-11-10', '09:00', '11:00', { status: 'late', late_min: 12 })
         ],
         mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
         rangeLabel: 'November 2026', from: '2026-11-01', to: '2026-11-13'
@@ -5183,6 +5209,67 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/Rest days are not recorded for 1 of these instructors/.test(h))
       throw new Error('the sheet does not say that somebody’s rest days are '
         + 'unknown, so an uncoloured row has two meanings and no way to tell them apart');
+  });
+
+  // ── WHAT BECAME OF THE ROSTERED HOURS ─────────────────────────────────
+  // The grid used to print the roster and nothing else, so a session
+  // nobody turned up to looked exactly like one that was taught.
+  await step('an absence reads 0 against its rostered hours, whoever looked at it', async () => {
+    const h = DOCS.mf;
+    const row = h.slice(h.indexOf('>12-11-26<'), h.indexOf('>13-11-26<'));
+    if (!row) throw new Error('no block for 12 November');
+    if (!/class="hr[^"]*bad"/.test(row))
+      throw new Error('a session nobody turned up to is not marked');
+    if (!/<b>0<\/b><span class="of">\/2<\/span>/.test(row))
+      throw new Error('an absence should read 0 against its rostered hours. "0" alone '
+        + 'says nothing was worked; "0 / 2" says two were promised and none happened, '
+        + 'which is the figure payroll is looking at.');
+    // AND IT MUST NOT DEPEND ON AN ALERT EXISTING. This one has none
+    // against it: the status alone says nobody came. Reading it off the
+    // pay decision printed a black, fulfilled 2, because nothing had
+    // been deducted so nothing looked wrong.
+    if (/>2</.test(row.replace(/class="of">\/2</g, '')) && !/bad/.test(row))
+      throw new Error('an absence with no alert against it printed as fulfilled');
+  });
+
+  await step('a no-show settled as leave carries its code, not a zero', async () => {
+    const h = DOCS.mf;
+    const row = h.slice(h.indexOf('>03-11-26<'), h.indexOf('>04-11-26<'));
+    if (!/class="hr[^"]*lv"/.test(row))
+      throw new Error('a session settled as leave is not tinted');
+    if (!/<b>MC<\/b><span class="of">\/2\.5<\/span>/.test(row))
+      throw new Error('leave should read its own code against the rostered hours '
+        + '(MC/2.5), so the sheet says which leave it was rather than just that the '
+        + 'hours went');
+  });
+
+  // ── LATE IN AND EARLY OUT ARE NOT FAULTS HERE ─────────────────────────
+  // Anthony's rule: unless the review deducted, they are work fulfilled.
+  await step('late but not deducted stays black, like any fulfilled session', async () => {
+    const h = DOCS.mf;
+    const row = h.slice(h.indexOf('>10-11-26<'), h.indexOf('>11-11-26<'));
+    if (/class="hr[^"]*(bad|lv|half)"/.test(row))
+      throw new Error('a session that ran late but was settled at no deduction is '
+        + 'tinted. Unless the review deducted, it is work fulfilled and the cell '
+        + 'stays black.');
+    if (!/>2</.test(row))
+      throw new Error('its rostered hours are not shown');
+  });
+
+  await step('the foot says hours worked and hours paid apart', async () => {
+    const h = DOCS.mf;
+    if (!/MONTH &mdash; hours worked/.test(h) || !/MONTH &mdash; hours paid/.test(h))
+      throw new Error('the two are not separated');
+    // Khor Yong Ein: 2h and 3.5h taught, one 2.5h day as MC, and a 2h
+    // absence forgiven. Worked 5.5, paid 7.5 -- and the pair parting
+    // company is exactly what somebody checking a payslip needs to see.
+    const worked = h.slice(h.indexOf('MONTH &mdash; hours worked'));
+    const paid   = h.slice(h.indexOf('MONTH &mdash; hours paid'));
+    if (!/<b>5\.5<\/b>/.test(worked.slice(0, 400)))
+      throw new Error('hours worked is not 5.5: ' + worked.slice(0, 300));
+    if (!/<b>7\.5<\/b>/.test(paid.slice(0, 400)))
+      throw new Error('hours paid is not 7.5, so a forgiven absence reads the same '
+        + 'as a day nobody was paid for: ' + paid.slice(0, 300));
   });
 
   await step('a session paid as a lump sum is marked, and its hours still count', async () => {

@@ -16441,11 +16441,19 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
         if (c.sessions.length > k) {
           const x = c.sessions[k];
           const lump = x.lumpsum ? ' p' : '';
-          return '<td class="vn' + tint + lump + '">' + esc(x.venue) + (x.lumpsum ? '<span class="ls">lump sum RM ' + esc(Number(x.lumpsum).toFixed(2)) + '</span>' : '') + '</td>' + '<td class="hr' + tint + lump + '">'
+          // ── THE HOURS CELL SAYS WHAT BECAME OF THE ROSTER ──────────
+          // Fulfilled hours stay black on white, because that is nearly
+          // every cell on the page and a colour on all of them is the
+          // same as a colour on none. Only the exceptions are tinted,
+          // which is what makes them findable.
+          const out = x.outcome;
+          const cls = out === 'absent' ? ' bad' : out === 'leave' ? ' lv' : out === 'part' ? ' half' : '';
+          const figure = out === 'absent' ? '<b>0</b><span class="of">/' + d1(x.hours) + '</span>' : out === 'leave' ? '<b>' + esc(x.code || 'LV') + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : out === 'part' ? '<b>' + d1(x.credited) + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : d1(x.hours);
+          return '<td class="vn' + tint + lump + '">' + esc(x.venue) + (x.lumpsum ? '<span class="ls">lump sum RM ' + esc(Number(x.lumpsum).toFixed(2)) + '</span>' : '') + '</td>' + '<td class="hr' + tint + lump + cls + '">'
           // On a rest day the hours column carries OFF, as the
           // hand-kept sheet does, with the hours beside it so the
           // time is not lost.
-          + (k === 0 && c.restWorked ? '<span class="off">OFF</span><span class="pt">' + d1(c.hours) + 'h</span>' : x.hours == null ? '' : d1(x.hours)) + '</td>';
+          + (k === 0 && c.restWorked ? '<span class="off">OFF</span><span class="pt">' + d1(c.hours) + 'h</span>' : figure) + '</td>';
         }
         if (k === 0 && c.empty) return '<td class="vn' + tint + '">' + esc(c.empty) + '</td>' + '<td class="hr' + tint + '"></td>';
         return '<td class="vn' + tint + '"></td><td class="hr' + tint + '"></td>';
@@ -16462,13 +16470,28 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
     const t = M.totals.find(x => x.id === e.id) || {};
     return '<td class="vn"></td><td class="hr"><b>' + pick(t) + '</b></td>';
   }).join('') + '</tr>';
-  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Working hours ' + esc(rangeLabel) + '</title>\n' + '<style>\n' + '@page{size:A3 landscape;margin:8mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n' + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.sheet{background:#fff;padding:8mm;margin:0 auto;width:max-content;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:6pt}\n' + '.ttl{font-size:10pt;font-weight:700}\n' + '.gen{font-size:7.5pt;font-weight:700}\n' + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n' + '.leg b{color:#000}\n' + '.sw{display:inline-block;width:7pt;height:7pt;border:.5pt solid #777;' + 'vertical-align:-1pt;margin:0 2pt 0 7pt}\n' + '.sw.y{background:#FFFF00}.sw.p{background:#E6D5F2}\n' + 'table{border-collapse:collapse}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.5pt solid #000;padding:1.6pt 3pt;text-align:center;' + 'vertical-align:middle;line-height:1.25}\n'
+  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Working hours ' + esc(rangeLabel) + '</title>\n' + '<style>\n' + '@page{size:A3 landscape;margin:8mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n' + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.sheet{background:#fff;padding:8mm;margin:0 auto;width:max-content;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:6pt}\n' + '.ttl{font-size:10pt;font-weight:700}\n' + '.gen{font-size:7.5pt;font-weight:700}\n' + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n' + '.leg b{color:#000}\n' + '.sw{display:inline-block;width:7pt;height:7pt;border:.5pt solid #777;' + 'vertical-align:-1pt;margin:0 2pt 0 7pt}\n' + '.sw.y{background:#FFFF00}.sw.p{background:#E6D5F2}\n' + '.sw.bad{background:#FEE2E2}.sw.lv{background:#FEF9C3}.sw.half{background:#FFEDD5}\n' + 'table{border-collapse:collapse}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.5pt solid #000;padding:1.6pt 3pt;text-align:center;' + 'vertical-align:middle;line-height:1.25}\n'
   // The green header band the office's own sheet uses down its first two
   // columns.
   + 'th.hd{background:#C6D9A0;font-weight:700;font-size:7.5pt}\n' + 'th.nm{background:#fff;font-weight:700;font-size:7.5pt;letter-spacing:.3px}\n' + 'th.sub{background:#f2f2f2;font-weight:700;font-size:6.5pt}\n' + 'th.v,td.vn{width:62pt}th.h,td.hr{width:30pt}\n' + 'td.dt{font-weight:700;font-size:7pt;white-space:nowrap;width:46pt}\n' + 'td.dy{font-weight:700;font-size:7pt;width:26pt}\n' + 'td.in{font-size:6.5pt;color:#444;width:20pt}\n' + 'td.nt{font-size:6.3pt;width:76pt;line-height:1.2}\n'
   // Venue in the dark red the hand-kept sheet writes it in; hours black
   // and bold, because those are the figures somebody checks.
-  + 'td.vn{color:#8B1A1A;font-weight:700;font-size:6.8pt}\n' + 'td.hr{font-weight:700;font-size:7pt}\n' + 'tr.first td{border-top:.9pt solid #000}\n' + 'tr.sum td.hr{background:#fafafa}\n' + 'tr.mt td{background:#f2f2f2;font-size:7pt}\n' + 'tr.mt td.r{text-align:right;font-weight:700}\n' + '.y{background:#FFFF00}\n' + '.p{background:#E6D5F2}\n' + 'td.vn .ls{display:block;font-weight:400;font-size:5.8pt;color:#5B2C8D}\n' + 'td.hr .off{display:block;font-size:6.5pt}\n' + 'td.hr .pt{display:block;font-weight:400;font-size:5.8pt;color:#444}\n' + '.sig{margin-top:12pt;font-size:7pt}\n' + '.sig td{border:0;padding:12pt 18pt 2pt 0;text-align:left}\n' + '.sig .ln{border-bottom:.5pt solid #000;display:inline-block;width:120pt}\n' + '.ft{margin-top:10pt;text-align:center;font-size:6.5pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body><div class="sheet">' + '<div class="top"><div class="ttl">WORKING HOURS &mdash; ' + esc(rangeLabel.toUpperCase()) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div></div>' + '<div class="leg"><b>STAR SWIM SDN. BHD.</b> (202501001260) &nbsp;&middot;&nbsp; ' + esc(fromTo) + '<br>' + 'Hours are <b>SCHEDULED</b> hours, from the roster, and that is what pay is ' + 'worked out from. &nbsp;OFF = not rostered &nbsp;&middot;&nbsp; PH = public ' + 'holiday &nbsp;&middot;&nbsp; AL / MC / NPL = approved leave &nbsp;&middot;&nbsp; ' + 'IN = instructors in that day' + '<span class="sw y"></span>worked on a rest day' + '<span class="sw p"></span>session paid as a lump sum' + (o.restUnset ? '<br><b>Rest days are not recorded for ' + o.restUnset + ' of these ' + 'instructors, so nothing is highlighted for them.</b>' : '') + '</div>' + '<table><thead>' + '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>' + '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>' + names + '</tr><tr>' + subs + '</tr></thead>' + '<tbody>' + body + '</tbody>' + '<tfoot>' + foot('MONTH &mdash; hours', t => t.hours ? d1(t.hours) : '0') + foot('MONTH &mdash; sessions', t => t.sessions || 0) + foot('MONTH &mdash; days worked', t => t.dWorked || 0) + foot('MONTH &mdash; days on leave', t => t.dLeave || 0) + foot('MONTH &mdash; days off / PH', t => t.dOff || 0) + '</tfoot></table>' + '<table class="sig"><tr>' + '<td>Prepared by<br><span class="ln"></span></td>' + '<td>Checked by<br><span class="ln"></span></td>' + '<td>Approved by<br><span class="ln"></span></td>' + '<td>Date<br><span class="ln"></span></td></tr></table>' + '<div class="ft">This is a computer-generated document.</div>' + '</div></body></html>';
+  + 'td.vn{color:#8B1A1A;font-weight:700;font-size:6.8pt}\n' + 'td.hr{font-weight:700;font-size:7pt}\n' + 'tr.first td{border-top:.9pt solid #000}\n' + 'tr.sum td.hr{background:#fafafa}\n' + 'tr.mt td{background:#f2f2f2;font-size:7pt}\n' + 'tr.mt td.r{text-align:right;font-weight:700}\n' + '.y{background:#FFFF00}\n' + '.p{background:#E6D5F2}\n'
+  // Nobody came and nothing was settled: red, and the only thing on the
+  // page that is. It is the one state that costs somebody money and has
+  // not been looked at.
+  + 'td.hr.bad{background:#FEE2E2;color:#B91C1C}\n'
+  // Settled as leave -- the hours were not worked and are not a fault.
+  + 'td.hr.lv{background:#FEF9C3;color:#854D0E}\n'
+  // Deducted in part.
+  + 'td.hr.half{background:#FFEDD5;color:#9A3412}\n'
+  // The rostered figure behind the slash, smaller, because the thing
+  // being read is what happened and the roster is the comparison.
+  + 'td.hr .of{font-weight:400;font-size:5.8pt;opacity:.75}\n' + 'td.vn .ls{display:block;font-weight:400;font-size:5.8pt;color:#5B2C8D}\n' + 'td.hr .off{display:block;font-size:6.5pt}\n' + 'td.hr .pt{display:block;font-weight:400;font-size:5.8pt;color:#444}\n' + '.sig{margin-top:12pt;font-size:7pt}\n' + '.sig td{border:0;padding:12pt 18pt 2pt 0;text-align:left}\n' + '.sig .ln{border-bottom:.5pt solid #000;display:inline-block;width:120pt}\n' + '.ft{margin-top:10pt;text-align:center;font-size:6.5pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body><div class="sheet">' + '<div class="top"><div class="ttl">WORKING HOURS &mdash; ' + esc(rangeLabel.toUpperCase()) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div></div>' + '<div class="leg"><b>STAR SWIM SDN. BHD.</b> (202501001260) &nbsp;&middot;&nbsp; ' + esc(fromTo) + '<br>' + 'Hours are <b>SCHEDULED</b> hours, from the roster, and that is what pay is ' + 'worked out from. &nbsp;OFF = not rostered &nbsp;&middot;&nbsp; PH = public ' + 'holiday &nbsp;&middot;&nbsp; AL / MC / NPL = approved leave &nbsp;&middot;&nbsp; ' + 'IN = instructors in that day' + '<span class="sw y"></span>worked on a rest day' + '<span class="sw p"></span>session paid as a lump sum' + '<span class="sw bad"></span>not worked, not yet settled (0 / rostered)' + '<span class="sw lv"></span>settled as leave (MC / AL / UL)' + '<span class="sw half"></span>deducted in part' + '<br>A plain black figure is the rostered hours, worked. Late in or early ' + 'out is not a fault here: unless the review deducted, it is work fulfilled.' + (o.restUnset ? '<br><b>Rest days are not recorded for ' + o.restUnset + ' of these ' + 'instructors, so nothing is highlighted for them.</b>' : '') + '</div>' + '<table><thead>' + '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>' + '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>' + names + '</tr><tr>' + subs + '</tr></thead>' + '<tbody>' + body + '</tbody>' + '<tfoot>' + foot('MONTH &mdash; hours worked', t => t.hours ? d1(t.hours) : '0')
+  // PAID IS NOT ALWAYS WORKED, and the two parting company is exactly what
+  // somebody checking a payslip needs to see. A forgiven absence is paid
+  // and not worked; a deduction is worked and not paid.
+  + foot('MONTH &mdash; hours paid', t => t.credited ? d1(t.credited) : '0') + foot('MONTH &mdash; sessions', t => t.sessions || 0) + foot('MONTH &mdash; days worked', t => t.dWorked || 0) + foot('MONTH &mdash; days on leave', t => t.dLeave || 0) + foot('MONTH &mdash; days off / PH', t => t.dOff || 0) + '</tfoot></table>' + '<table class="sig"><tr>' + '<td>Prepared by<br><span class="ln"></span></td>' + '<td>Checked by<br><span class="ln"></span></td>' + '<td>Approved by<br><span class="ln"></span></td>' + '<td>Date<br><span class="ln"></span></td></tr></table>' + '<div class="ft">This is a computer-generated document.</div>' + '</div></body></html>';
   w.document.write(html);
   w.document.close();
   w.focus();
@@ -33154,9 +33177,58 @@ function AttendanceReportView({
         // is dropped.
         const sessions = list.map(sh => {
           const f = sessionFacts(sh);
+          const rostered = hoursOf(sh);
+          // ── WHAT ACTUALLY CAME OF THE ROSTERED HOURS ────────────────
+          // The grid used to print the roster and nothing else, so a
+          // session nobody turned up to looked exactly like one that was
+          // taught. Four outcomes, and each gets its own cell:
+          //
+          //   ok      the hours were fulfilled            2        black
+          //   absent  nobody came and nothing was settled 0 / 2    red
+          //   leave   settled as MC, AL or UL             MC / 2   yellow
+          //   part    settled at half a deduction         1 / 2    amber
+          //
+          // The ROSTERED figure stays on every one of them. "0" alone
+          // says nothing was worked; "0 / 2" says two hours were
+          // promised and none happened, which is the thing payroll is
+          // actually looking at.
+          //
+          // LATE IN AND EARLY OUT ARE NOT OUTCOMES. Anthony's rule: as
+          // long as the review did not deduct, they are work fulfilled.
+          // So they land in `ok` and the cell stays black, and only a
+          // decision to deduct moves it.
+          const as = alertsByShift[sh.id] || [];
+          const asLeave = as.find(a => a.resolution_action === 'marked_as_leave');
+          const code = f.kind === 'leave' || asLeave ? lv && lv.code || asLeave && ((asLeave.leave_types || {}).code || (leaveTypeById[asLeave.leave_type_id] || {}).code) || 'LV' : null;
+          // THE STATUS DECIDES WHETHER THEY CAME, AND NOTHING ELSE DOES.
+          // Reading it off the pay decision instead let an absence with
+          // no alert against it print as a black, fulfilled 2 -- because
+          // nothing had been deducted, so nothing looked wrong. In
+          // production the five-minute job raises an alert on every
+          // absence and the case would hardly ever show; on a grid
+          // somebody is paid from, hardly ever is not good enough.
+          //
+          // AND A FORGIVEN ABSENCE IS STILL AN ABSENCE HERE. The office
+          // settling it at no deduction means they are PAID for it, not
+          // that they taught it, and this column is the hours against
+          // the roster. What they are paid is the credited line at the
+          // foot, which carries it.
+          const outcome = f.kind === 'leave' || asLeave ? 'leave' : sh.status === 'absent' ? 'absent' : f.credited < rostered - 0.001 ? 'part' : 'ok';
+          // Hours WORKED. Nought if nobody came or the day was leave;
+          // otherwise the roster, because late in and early out are work
+          // fulfilled unless somebody deducted.
+          const workedH = outcome === 'absent' || outcome === 'leave' ? 0 : rostered;
           return {
-            venue: f.kind === 'leave' ? lv && lv.code || 'LV' : venueOf(sh.location_id),
-            hours: f.kind === 'leave' ? null : hoursOf(sh),
+            venue: outcome === 'leave' ? code || 'LV' : venueOf(sh.location_id),
+            // The roster, always, whatever became of it.
+            hours: rostered,
+            // What was worked, and separately what is paid. They
+            // part company on a forgiven absence and on a
+            // deduction, and a single figure could not say both.
+            actual: workedH,
+            credited: outcome === 'leave' ? 0 : f.credited,
+            outcome,
+            code,
             // The purple in the hand-kept sheet: a gala, a school
             // event, paid as an agreed sum on top of the day. The
             // HOURS STILL COUNT -- it was still time at a pool,
@@ -33164,10 +33236,17 @@ function AttendanceReportView({
             // under the Act's limit by sleight of hand.
             lumpsum: sh.lumpsum_amount != null ? Number(sh.lumpsum_amount) : null,
             lumpsumNote: sh.lumpsum_note || null,
+            restReason: sh.rest_day_reason || null,
             kind: f.kind
           };
         });
-        const worked = sessions.reduce((n, x) => n + (x.hours || 0), 0);
+        // THE DAY'S TOTAL IS WHAT WAS WORKED, not what was promised. A
+        // day of two rostered hours nobody turned up for is nought, and
+        // a total that said two would be the one figure on the page
+        // somebody could be paid from and should not be.
+        const worked = sessions.reduce((n, x) => n + (x.actual || 0), 0);
+        const credited = sessions.reduce((n, x) => n + (x.credited || 0), 0);
+        const promised = sessions.reduce((n, x) => n + (x.hours || 0), 0);
         let empty = null;
         if (!sessions.length) {
           empty = lv ? lv.code : hol ? 'PH' : 'OFF';
@@ -33184,6 +33263,8 @@ function AttendanceReportView({
           sessions,
           empty,
           hours: worked,
+          credited,
+          promised,
           restWorked,
           isRestDay: !!(rd && rd.indexOf(isoDow) >= 0),
           onLeave: !!lv,
@@ -33213,6 +33294,7 @@ function AttendanceReportView({
     // The month, per person, for the foot of the grid.
     const totals = staff.map(e => {
       let hours = 0,
+        credited = 0,
         sessions = 0,
         dLeave = 0,
         dOff = 0,
@@ -33221,12 +33303,14 @@ function AttendanceReportView({
         const c = r.cells.find(x => x.crew_id === e.id);
         if (!c) return;
         hours += c.hours;
+        credited += c.credited;
         sessions += c.sessions.length;
         if (c.sessions.some(x => x.kind !== 'leave')) dWorked += 1;else if (c.sessions.length || c.empty && c.empty !== 'OFF' && c.empty !== 'PH') dLeave += 1;else dOff += 1;
       });
       return {
         id: e.id,
         hours,
+        credited,
         sessions,
         dLeave,
         dOff,
@@ -33245,7 +33329,7 @@ function AttendanceReportView({
       totals,
       restUnset
     };
-  }, [shifts, employees, empById, locById, leaveByDay, holidayByDate, alertsByShift, from, to]);
+  }, [shifts, employees, empById, locById, leaveByDay, leaveTypeById, holidayByDate, alertsByShift, from, to]);
   const sheet = useMemo(() => {
     const days = [];
     for (let k = from; k <= to; k = addDays(k, 1)) days.push(fromDateStr(k));
@@ -33382,6 +33466,7 @@ function AttendanceReportView({
     aoa.push([]);
     aoa.push(['Hours here are SCHEDULED hours, from the roster, and that is what pay ' + 'is worked out from. ACTUAL hours — the clock — are on each ' + 'person’s own sheet, for checking only.']);
     aoa.push(['OFF = not rostered  ·  PH = public holiday  ·  AL / MC / NPL = approved ' + 'leave, by its own code  \u00b7  IN = how many instructors were in that day']);
+    aoa.push(['An hours cell reads the rostered figure when it was worked. ' + '"0/2" = nobody came and nothing has been settled. "MC/2" = settled as ' + 'leave. "1/2" = deducted in part. Late in or early out is work ' + 'fulfilled unless the review deducted.']);
     aoa.push([]);
 
     // Two header rows: the names across the pairs, then Venue / Hrs.
@@ -33481,7 +33566,11 @@ function AttendanceReportView({
           if (c.sessions.length > k) {
             const x = c.sessions[k];
             r[col] = x.venue;
-            r[col + 1] = x.hours == null ? '' : Number(x.hours.toFixed(2));
+            // THE SHEET CANNOT CARRY THE COLOUR, so it carries the words.
+            // SheetJS drops every fill on write, and a spreadsheet that
+            // printed 2 for a session nobody turned up to would be the
+            // one copy of this grid that lies.
+            r[col + 1] = x.outcome === 'absent' ? '0/' + Number(x.hours.toFixed(2)) : x.outcome === 'leave' ? (x.code || 'LV') + '/' + Number(x.hours.toFixed(2)) : x.outcome === 'part' ? Number(x.credited.toFixed(2)) + '/' + Number(x.hours.toFixed(2)) : x.hours == null ? '' : Number(x.hours.toFixed(2));
           } else if (k === 0 && c.empty) {
             r[col] = c.empty;
           }
@@ -33532,7 +33621,8 @@ function AttendanceReportView({
       });
       aoa.push(r);
     };
-    foot('MONTH — hours', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
+    foot('MONTH — hours worked', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
+    foot('MONTH — hours paid', t => t.credited ? Number(t.credited.toFixed(2)) : 0);
     foot('MONTH — sessions', t => t.sessions || 0);
     foot('MONTH — days worked', t => t.dWorked || 0);
     foot('MONTH — days on leave', t => t.dLeave || 0);
