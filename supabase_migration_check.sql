@@ -654,6 +654,11 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  -- Data only, and it checks the arithmetic before it acts: run it when
+  -- the sums already hold and it stands down.
+  (115, 'supabase_undo_double_correction.sql',
+        'One credit back off: the 30 Nov fault was corrected twice',
+      'CHECK BY EYE'),
   -- Reads only: one swimmer's credits and marks on a single timeline.
   (114, 'supabase_credit_timeline.sql',
         'What happened to one swimmer, in the order it happened',

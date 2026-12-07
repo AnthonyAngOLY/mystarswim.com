@@ -3015,6 +3015,147 @@ const FILES = [
   // Grouped by kind it is three lists and answers nothing, so what is
   // under test is the ORDER: a credit moving, a class being marked and a
   // line in the log have to interleave by the clock.
+  // ── A correction that checks the sums, not its own signature ─────────
+  // The file before this one asked "have I run?" and so could not see a
+  // fix somebody had already made by hand. It fired on a balance that
+  // was already right and took it one too high. This one asks "does the
+  // arithmetic hold?" instead, which is the only question that sees
+  // every correction however it was made.
+  //
+  // So the probe runs it on a state that needs it, and then on the state
+  // it leaves behind. Standing down the second time is the whole point.
+  { file: 'supabase_undo_double_correction.sql',
+    probe: () => {
+      const K  = '64173480-0000-0000-0000-0000000000d7';
+      const LT = '11111111-0000-0000-0000-0000000000ad';
+      const run = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f `
+          + path.join(WORK, 'supabase_undo_double_correction.sql'));
+        if (r.status !== 0)
+          throw new Error('the file did not run: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        return ((r.stdout || '') + (r.stderr || '')).trim();
+      };
+      const bal = () => q(`select remaining_balance from student_credit_balances
+                            where student_id = '${K}'`);
+      // credit_move lives in supabase_class_credit_policy.sql, which needs
+      // lesson_type_is_training from the training file. Neither is in
+      // FILES, and this probe runs before the sweep's does, so it cannot
+      // lean on that one having installed them.
+      for (const f of ['supabase_training_programmes.sql',
+                       'supabase_class_credit_policy.sql']) {
+        const src = path.join(ROOT, f);
+        if (!fs.existsSync(src)) throw new Error(f + ' is gone');
+        const to = path.join(WORK, f);
+        fs.copyFileSync(src, to); fs.chmodSync(to, 0o644);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f ${to}`);
+        if (r.status !== 0)
+          throw new Error(f + ' would not install: '
+            + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      }
+      if (q(`select count(*) from pg_proc where proname = 'credit_move'`) !== '1')
+        throw new Error('credit_move is not installed, so nothing below is tested');
+      try {
+      // The live ledger: 8 bought, the 30 Nov fault, and the fault put
+      // right TWICE. Four classes attended, balance 5, one too high.
+      q(`insert into scheduler_lesson_types (id, name) values ('${LT}','Undo LTS')
+           on conflict (id) do nothing;
+         insert into students (id, name, is_active)
+           values ('${K}', 'Kuan Shao Cong', true);
+         insert into student_credit_balances (student_id, lesson_type_id,
+                                              initial_balance, remaining_balance)
+           values ('${K}', '${LT}', 8, 5);
+         insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${K}','${LT}', date '2026-11-18',  4, 'pending_credit_confirmed','Confirmed'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-11-30',  1, 'attendance','Un-marked, was attended'),
+                  ('${K}','${LT}', date '2026-11-30', -1, 'attendance','Marked attended'),
+                  ('${K}','${LT}', date '2026-12-04', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-12-04', -1, 'attendance','Marked from the office'),
+                  ('${K}','${LT}', date '2026-12-04',  4, 'pending_credit_confirmed','Confirmed'),
+                  ('${K}','${LT}', date '2026-12-06',  1, 'attendance','Credit returned from the office'),
+                  ('${K}','${LT}', date '2026-12-07', -1, 'attendance','Marked attended'),
+                  ('${K}','${LT}', date '2026-12-07',  1, 'attendance','Correction: double deduction 30 Nov 2026.');`);
+      ['d1','d2','d3','d4'].forEach((sfx, i) => {
+        q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                        duration_minutes, lesson_type_id)
+             values ('ccc00000-0000-0000-0000-0000000000${sfx}', date '2026-11-30',
+                     ${i + 1}, 600, 60, '${LT}');
+           insert into weekly_session_students (session_id, student_id, student_name,
+                                                attendance_status)
+             values ('ccc00000-0000-0000-0000-0000000000${sfx}', '${K}',
+                     'Kuan Shao Cong', 'attended');`);
+      });
+
+      if (bal() !== '5') throw new Error('the fixture did not start at 5');
+      const first = run();
+      if (bal() !== '4')
+        throw new Error('the balance did not come back to 4: it reads ' + bal());
+      if (!/One credit taken back/.test(first))
+        throw new Error('the file did not say what it did: ' + first);
+      if (!/IT ADDS UP/.test(first))
+        throw new Error('after the correction the sums still do not reconcile: ' + first);
+
+      // THE LEDGER AND THE BALANCE MOVED TOGETHER. A file that wrote the
+      // balance directly would pass everything above and fail here.
+      const net = q(`select coalesce(sum(credits_added),0) from credit_purchases
+                      where student_id = '${K}'`);
+      if (Number(net) !== Number(bal()))
+        throw new Error('the ledger says ' + net + ' and the balance ' + bal()
+          + '. credit_move moves both or neither.');
+
+      // ── RUN IT AGAIN: IT MUST STAND DOWN ──
+      const second = run();
+      if (bal() !== '4')
+        throw new Error('a second run moved the balance again, to ' + bal()
+          + '. The arithmetic was already right and the file had nothing to do.');
+      if (!/NOTHING HAS BEEN CHANGED/.test(second))
+        throw new Error('a second run did not say it was standing down: ' + second);
+
+      // ── AND IT REFUSES A GAP IT WAS NOT WRITTEN FOR ──
+      // Out by three is not this file's job, and guessing would be worse
+      // than doing nothing. The gap has to be made in CLASSES against
+      // deductions -- buying three more credits moves the balance and
+      // not the reconciliation, which is the distinction the file turns
+      // on and which this step got wrong the first time.
+      ['e1','e2','e3'].forEach((sfx, i) => {
+        q(`insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                        duration_minutes, lesson_type_id)
+             values ('ccc00000-0000-0000-0000-0000000000${sfx}', date '2026-12-07',
+                     ${i + 1}, 600, 60, '${LT}');
+           insert into weekly_session_students (session_id, student_id, student_name,
+                                                attendance_status)
+             values ('ccc00000-0000-0000-0000-0000000000${sfx}', '${K}',
+                     'Kuan Shao Cong', 'attended');`);
+      });
+      const before = bal();
+      const wide = run();
+      if (!/only handles the one-credit case/.test(wide))
+        throw new Error('the file acted on a gap of three, which it was not written '
+          + 'for: ' + wide);
+      if (bal() !== before)
+        throw new Error('it changed the balance anyway, from ' + before
+          + ' to ' + bal());
+      q(`delete from weekly_session_students where session_id in
+           ('ccc00000-0000-0000-0000-0000000000e1',
+            'ccc00000-0000-0000-0000-0000000000e2',
+            'ccc00000-0000-0000-0000-0000000000e3');
+         delete from weekly_sessions where id in
+           ('ccc00000-0000-0000-0000-0000000000e1',
+            'ccc00000-0000-0000-0000-0000000000e2',
+            'ccc00000-0000-0000-0000-0000000000e3');`);
+      } finally {
+        q(`delete from weekly_session_students where student_id = '${K}';
+           delete from weekly_sessions where id in ('ccc00000-0000-0000-0000-0000000000d1','ccc00000-0000-0000-0000-0000000000d2','ccc00000-0000-0000-0000-0000000000d3','ccc00000-0000-0000-0000-0000000000d4');
+           delete from credit_purchases where student_id = '${K}';
+           delete from student_credit_balances where student_id = '${K}';
+           delete from students where id = '${K}';
+           delete from scheduler_lesson_types where id = '${LT}';`);
+      }
+    } },
+
   { file: 'supabase_credit_timeline.sql',
     probe: () => {
       const K  = '64173480-0000-0000-0000-0000000000e1';
