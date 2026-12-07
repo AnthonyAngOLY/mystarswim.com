@@ -1223,6 +1223,88 @@ function App({
     });
     await loadHolidaysAll();
   }
+
+  // ── Rest days ───────────────────────────────────────────────────────
+  // The weekday somebody is normally off, and the single days that
+  // differ from it. Loaded for the roster as well as for the screen,
+  // because the roster tints a rest day and asks before putting a
+  // session on one.
+  //
+  // null means the migration has not been run, which the screen says
+  // rather than drawing an empty table that reads as "nobody rests".
+  const [restOverrides, setRestOverrides] = useState([]);
+  async function loadRestOverrides() {
+    try {
+      const rows = await selectAllRows('crew_rest_overrides', '*', '&order=on_date.asc');
+      setRestOverrides(rows || []);
+    } catch (_) {
+      setRestOverrides(null);
+    }
+  }
+  useEffect(() => {
+    loadRestOverrides();
+  }, []);
+  async function saveRestPattern(crewId, days) {
+    // An empty list is NULL, not an empty array: "nobody has said" and
+    // "they rest on no day" are different answers and the reports lean
+    // on the difference.
+    await patchRows('admin_employees', {
+      id: crewId
+    }, {
+      rest_days: days && days.length ? days : null
+    });
+    await loadAdminAll();
+  }
+  async function setRestOverride(crewId, onDate, isRest, reason) {
+    await rest('crew_rest_overrides?on_conflict=crew_id,on_date', {
+      method: 'POST',
+      headers: {
+        Prefer: 'resolution=merge-duplicates'
+      },
+      body: JSON.stringify([{
+        crew_id: crewId,
+        on_date: onDate,
+        is_rest: !!isRest,
+        reason: reason || null,
+        updated_at: new Date().toISOString()
+      }])
+    });
+    await loadRestOverrides();
+  }
+  async function clearRestOverride(id) {
+    await rest(`crew_rest_overrides?id=eq.${id}`, {
+      method: 'DELETE'
+    });
+    await loadRestOverrides();
+  }
+
+  // THE ONE PLACE THE BROWSER ANSWERS IT, matching crew_is_rest_day() in
+  // the database rule for rule: the day itself wins in whichever
+  // direction it was set, then the weekday pattern, then no.
+  const restByKey = useMemo(() => {
+    const m = {};
+    (restOverrides || []).forEach(o => {
+      m[o.crew_id + '|' + o.on_date] = !!o.is_rest;
+    });
+    return m;
+  }, [restOverrides]);
+  const restPatternOf = useMemo(() => {
+    const m = {};
+    (adminEmployees || []).forEach(e => {
+      if (Array.isArray(e.rest_days) && e.rest_days.length) m[e.id] = e.rest_days.map(Number);
+    });
+    return m;
+  }, [adminEmployees]);
+  const isRestDay = (crewId, dateStr) => {
+    const k = crewId + '|' + dateStr;
+    if (k in restByKey) return restByKey[k];
+    const pat = restPatternOf[crewId];
+    if (!pat) return false;
+    // ISO weekday: 1 = Monday .. 7 = Sunday, the same numbering the
+    // column uses and the same extract(isodow) gives.
+    const iso = (fromDateStr(dateStr).getDay() + 6) % 7 + 1;
+    return pat.indexOf(iso) >= 0;
+  };
   // ── Days in lieu ──────────────────────────────────────────────────
   // Who worked a holiday, what the day was worth, and whether the day
   // back has been granted. Null means the migration has not run, which
@@ -7995,7 +8077,10 @@ function App({
   }, "Locations"), /*#__PURE__*/React.createElement("button", {
     className: `sub-tab ${attendanceSection === 'holidays' ? 'active' : ''}`,
     onClick: () => setAttendanceSection('holidays')
-  }, "Holidays"))), attBlocked && /*#__PURE__*/React.createElement("div", {
+  }, "Holidays"), /*#__PURE__*/React.createElement("button", {
+    className: `sub-tab ${attendanceSection === 'restdays' ? 'active' : ''}`,
+    onClick: () => setAttendanceSection('restdays')
+  }, "Rest days"))), attBlocked && /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       borderColor: '#FCD34D',
@@ -8052,6 +8137,14 @@ function App({
     rangeLabel: attReportRange.label,
     from: attReportRange.from,
     to: attReportRange.to
+  }), attendanceSection === 'restdays' && /*#__PURE__*/React.createElement(AttendanceRestDaysView, {
+    employees: adminEmployees,
+    overrides: restOverrides,
+    savePattern: saveRestPattern,
+    setOverride: setRestOverride,
+    clearOverride: clearRestOverride,
+    isRestDay: isRestDay,
+    canEdit: canUseSettings(currentUser?.role)
   }), attendanceSection === 'holidays' && /*#__PURE__*/React.createElement(AttendanceHolidaysView, {
     rows: holidayAll,
     onRefresh: loadHolidaysAll,
@@ -8065,6 +8158,7 @@ function App({
     retireLocation: attRetireLocation
   }), !attBlocked && attendanceSection === 'roster' && /*#__PURE__*/React.createElement(AttendanceRosterView, {
     holidays: holidayAll || [],
+    isRestDay: isRestDay,
     shifts: attShifts,
     locations: attLocations,
     categories: attCategories,
@@ -35850,6 +35944,297 @@ function AttendanceAlertsView({
 // Geofence centres for the punch Edge Function. Radius is deliberately tight:
 // a circle wide enough to cover a worker's home defeats the whole point, and
 // overlapping branch circles let one punch satisfy two locations.
+// ── Attendance: rest days ────────────────────────────────────────────────
+// WHY THIS IS A SCREEN AND NOT A FIELD ON A PERSON
+// The weekday somebody is normally off is a contract, and it belongs on
+// their record. What this manages is the other half: the weeks where it
+// moved. A centre whose instructors cover for each other has those weeks
+// constantly, and there is nowhere on a person's record to say "this
+// week Zoe swapped her Monday for the Thursday".
+//
+// A SWAP IS TWO FACTS, and the screen writes both. Moving Monday to
+// Thursday is "Monday is not a rest this week" AND "Thursday is".
+// Recording one of them leaves somebody with six working days or with
+// two rests, and nothing downstream can tell which was meant.
+function AttendanceRestDaysView({
+  employees,
+  overrides,
+  savePattern,
+  setOverride,
+  clearOverride,
+  canEdit,
+  isRestDay
+}) {
+  const [busy, setBusy] = useState('');
+  const [swap, setSwap] = useState(null); // {crew_id, name, from, to, reason}
+  const DOW = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
+  const escR = useEscapeClose(() => setSwap(null), {
+    enabled: !!swap
+  });
+
+  // null means the table is not there, which is one migration away and
+  // worth saying rather than drawing an empty screen that reads as
+  // "nobody has any".
+  if (overrides === null) return /*#__PURE__*/React.createElement("div", {
+    className: "card"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      marginBottom: 6
+    }
+  }, "Rest days"), /*#__PURE__*/React.createElement("div", {
+    className: "note warn small"
+  }, "Rest days are not in this database yet. Run", ' ', /*#__PURE__*/React.createElement("code", null, "supabase_rest_day_module.sql"), ", then", ' ', /*#__PURE__*/React.createElement("code", null, "supabase_rls_guard.sql"), " after it."));
+  const staff = (employees || []).filter(e => String(e.status || '') !== 'archived').sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));
+  async function toggleDay(e, d) {
+    if (!canEdit) return;
+    const cur = Array.isArray(e.rest_days) ? e.rest_days.map(Number) : [];
+    const next = cur.indexOf(d) >= 0 ? cur.filter(x => x !== d) : cur.concat([d]).sort();
+    setBusy(e.id);
+    try {
+      await savePattern(e.id, next);
+    } catch (err) {
+      alert(err.message || 'Could not save that.');
+    } finally {
+      setBusy('');
+    }
+  }
+  const upcoming = (overrides || []).filter(o => o.on_date >= addDays(todayStr(), -31)).sort((a, b) => String(a.on_date).localeCompare(String(b.on_date)));
+  const nameOf = id => (staff.find(e => e.id === id) || {}).full_name || 'Unknown';
+  async function commitSwap() {
+    const m = swap;
+    if (!m.from && !m.to) {
+      alert('Give at least one of the two dates.');
+      return;
+    }
+    if (m.from && !isRestDay(m.crew_id, m.from) && !confirm(`${dayLabelLong(m.from)} is not a rest day for ${m.name} anyway.\n\n` + 'Record it as a working day regardless?')) return;
+    setBusy(m.crew_id);
+    try {
+      // BOTH HALVES, IN ONE GO. The point of the dialog.
+      if (m.from) await setOverride(m.crew_id, m.from, false, m.reason);
+      if (m.to) await setOverride(m.crew_id, m.to, true, m.reason);
+      setSwap(null);
+    } catch (err) {
+      alert(err.message || 'Could not save that.');
+    } finally {
+      setBusy('');
+    }
+  }
+  return /*#__PURE__*/React.createElement("div", {
+    className: "card"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 10,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800
+    }
+  }, "Rest days"), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle"
+  }, "The day each instructor is normally off, and the weeks it moved.")), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginBottom: 12,
+      maxWidth: 760,
+      lineHeight: 1.65
+    }
+  }, "The roster tints a rest day and asks for a reason before it will put a session on one — it does not refuse, because the office covers gaps that way. A session worked on a rest day is ", /*#__PURE__*/React.createElement("b", null, "paid as part-time on top of the salary"), ", the day still counts as that person's rest for the week, and the monthly grid highlights it in yellow with the reason beside it."), /*#__PURE__*/React.createElement("div", {
+    className: "table-wrap"
+  }, /*#__PURE__*/React.createElement("table", {
+    className: "table"
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Instructor"), DOW.map(([d, l]) => /*#__PURE__*/React.createElement("th", {
+    key: d,
+    style: {
+      textAlign: 'center',
+      width: 52
+    }
+  }, l)), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 150
+    }
+  }, "This month"), /*#__PURE__*/React.createElement("th", {
+    style: {
+      width: 110
+    }
+  }))), /*#__PURE__*/React.createElement("tbody", null, staff.map(e => {
+    const pat = Array.isArray(e.rest_days) ? e.rest_days.map(Number) : null;
+    const mine = upcoming.filter(o => o.crew_id === e.id);
+    return /*#__PURE__*/React.createElement("tr", {
+      key: e.id,
+      style: !pat ? {
+        background: '#FFFBEB'
+      } : undefined
+    }, /*#__PURE__*/React.createElement("td", {
+      style: {
+        fontWeight: 600
+      }
+    }, e.full_name, !pat && /*#__PURE__*/React.createElement("div", {
+      className: "small",
+      style: {
+        color: '#B45309',
+        fontWeight: 600
+      }
+    }, "not set — the reports say so rather than assume")), DOW.map(([d, l]) => {
+      const on = !!pat && pat.indexOf(d) >= 0;
+      return /*#__PURE__*/React.createElement("td", {
+        key: d,
+        style: {
+          textAlign: 'center'
+        }
+      }, /*#__PURE__*/React.createElement("button", {
+        className: `btn ${on ? 'btn-primary' : 'btn-ghost'} small`,
+        style: {
+          minWidth: 36,
+          padding: '2px 6px',
+          opacity: canEdit ? 1 : .55
+        },
+        disabled: !canEdit || busy === e.id,
+        title: on ? `${l} is a rest day — click to clear` : `Mark ${l} as a rest day`,
+        onClick: () => toggleDay(e, d)
+      }, on ? '●' : '·'));
+    }), /*#__PURE__*/React.createElement("td", {
+      className: "small"
+    }, mine.length ? mine.map(o => /*#__PURE__*/React.createElement("div", {
+      key: o.id,
+      style: {
+        whiteSpace: 'nowrap'
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      style: {
+        color: o.is_rest ? '#047857' : '#B45309',
+        fontWeight: 700
+      }
+    }, o.is_rest ? '+ rest' : '− worked'), ' ', o.on_date, canEdit && /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      style: {
+        marginLeft: 4,
+        padding: '0 5px'
+      },
+      title: "Undo this one day",
+      onClick: () => clearOverride(o.id)
+    }, "✕"))) : /*#__PURE__*/React.createElement("span", {
+      className: "subtle"
+    }, "as usual")), /*#__PURE__*/React.createElement("td", {
+      style: {
+        textAlign: 'right'
+      }
+    }, canEdit && /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: () => setSwap({
+        crew_id: e.id,
+        name: e.full_name,
+        from: '',
+        to: '',
+        reason: ''
+      })
+    }, "Move a day")));
+  })))), !staff.length && /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      padding: '18px 0'
+    }
+  }, "No instructors on the books yet."), swap && /*#__PURE__*/React.createElement("div", {
+    className: "modal-backdrop",
+    onClick: escR.requestClose
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "modal-card",
+    onClick: ev => ev.stopPropagation()
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "modal-head"
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      minWidth: 0,
+      flex: 1
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      fontWeight: 800,
+      lineHeight: 1.1
+    }
+  }, "Move a rest day — ", swap.name)), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    onClick: () => setSwap(null),
+    "aria-label": "Close"
+  }, "✕")), /*#__PURE__*/React.createElement("div", {
+    className: "modal-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginBottom: 12,
+      lineHeight: 1.6
+    }
+  }, "A swap is two facts and this writes both. Filling in only one is allowed — use it to add a rest day, or to take one away — but a move needs the pair, or the week ends up with six working days or with two rests."), /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", null, "Rest day moved FROM (becomes a working day)"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "date",
+    value: swap.from,
+    onChange: ev => setSwap({
+      ...swap,
+      from: ev.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", null, "Rest day moved TO (becomes their rest)"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "date",
+    value: swap.to,
+    onChange: ev => setSwap({
+      ...swap,
+      to: ev.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", null, "Why"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    value: swap.reason,
+    placeholder: "Covering for Sally",
+    onChange: ev => setSwap({
+      ...swap,
+      reason: ev.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginTop: 4
+    }
+  }, "Kept against both days. In a month nobody remembers whose decision it was.")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      marginTop: 16
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary",
+    disabled: !!busy,
+    onClick: commitSwap
+  }, busy ? 'Saving…' : 'Save'), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost",
+    onClick: () => setSwap(null)
+  }, "Cancel"))))));
+}
+
+// Monday 9 November, spelled out, for a confirm box where a bare date
+// is one more thing to decode under time pressure.
+function dayLabelLong(ds) {
+  try {
+    const d = new Date(ds + 'T00:00:00');
+    return d.toLocaleDateString('en-GB', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long'
+    });
+  } catch (_) {
+    return ds;
+  }
+}
+
 // ── Attendance: the holiday calendar ─────────────────────────────────────
 // WHY THIS SCREEN EXISTS AND WHY IT NAGS
 // The report can only tell a public holiday from a rest day if somebody
@@ -36572,6 +36957,7 @@ function AttendanceRosterView({
   leaveRequests,
   leaveTypes,
   holidays,
+  isRestDay,
   weekStart,
   setWeekStart,
   saveShift,
@@ -36766,6 +37152,36 @@ function AttendanceRosterView({
       location_id: modal.location_id,
       category_id: modal.category_id
     };
+
+    // ── ROSTERING SOMEBODY ONTO THEIR REST DAY ──────────────────────
+    // Warned, not refused: the office covers gaps this way and a block
+    // would be in the way on the day somebody genuinely swaps. But it
+    // is a decision, and in a month nobody remembers whose — so it
+    // takes a reason, which the monthly grid prints beside the yellow.
+    //
+    // A SERIES IS CHECKED WEEK BY WEEK. Rostering four Mondays when
+    // Monday is their rest day is four rest days worked, and asking
+    // once about the first would hide the other three.
+    if (isRestDay) {
+      const hits = [];
+      const weeks = !modal.id && repeatWeeks > 1 ? repeatWeeks : 1;
+      for (let i = 0; i < weeks; i++) {
+        const d = addDays(modal.shift_date, i * 7);
+        if (isRestDay(modal.crew_id, d)) hits.push(d);
+      }
+      if (hits.length) {
+        const who = (employees.find(e => e.id === modal.crew_id) || {}).full_name || 'This worker';
+        const said = prompt((hits.length === 1 ? dayLabelLong(hits[0]) + ' is ' + who + '\u2019s rest day.' : hits.length + ' of these dates are ' + who + '\u2019s rest days:\n  ' + hits.map(dayLabelLong).join('\n  ')) + '\n\nThey can be rostered \u2014 it is paid as part-time on top of ' + 'their salary, and the day still counts as their rest for the week.\n\n' + 'Why are they working it?', '');
+        // Cancel means cancel. An empty reason is not a reason: the
+        // whole point is that somebody can read it back in a month.
+        if (said === null) return;
+        if (!String(said).trim()) {
+          alert('A reason is needed, or press Cancel.\n\nIn a month\u2019s time the ' + 'highlight on the report says it happened; the reason is what says it ' + 'was meant.');
+          return;
+        }
+        base.rest_day_reason = String(said).trim();
+      }
+    }
     setBusy(true);
     if (!modal.id && repeatWeeks > 1) await addShiftSeries(base, repeatWeeks);else await saveShift(base, modal.id);
     setBusy(false);
@@ -36926,7 +37342,9 @@ function AttendanceRosterView({
     className: "rost-key rost-leave-approved"
   }), " Leave approved — not in"), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("i", {
     className: "rost-key rost-holiday"
-  }), " Public holiday — working it earns a day back"), /*#__PURE__*/React.createElement("span", {
+  }), " Public holiday — working it earns a day back"), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("i", {
+    className: "rost-key rost-restday"
+  }), " Rest day — can be rostered, asks why, paid as part-time"), /*#__PURE__*/React.createElement("span", {
     className: "subtle"
   }, "Tinted days can still be rostered; leave is sometimes refused or cancelled.")), !!rosteredIds.length && /*#__PURE__*/React.createElement("div", {
     className: "table-wrap"
@@ -36971,16 +37389,21 @@ function AttendanceRosterView({
     const lvNote = !lv ? '' : (lv.status === 'approved' ? 'Approved leave' : 'Leave applied for') + ' — ' + lv.label + (lv.from === lv.to ? '' : ' (' + lv.from + ' to ' + lv.to + ')');
     const hol = holidayByDate[d];
     const holNote = hol ? (hol.kind === 'company' ? 'Company closure' : 'Public holiday') + ' — ' + hol.name + '. Anyone rostered here earns a day back in lieu.' : '';
+    // Leave first, then a holiday, then a rest day: a person on
+    // leave is not in whatever else the day is, and a holiday is
+    // the centre's fact while a rest day is one person's.
+    const rest = isRestDay ? isRestDay(cid, d) : false;
+    const restNote = rest ? 'This is their rest day. Rostering here is allowed and asks for a ' + 'reason; it is paid as part-time on top of the salary.' : '';
     return /*#__PURE__*/React.createElement("td", {
       key: d,
-      className: lv ? lv.status === 'approved' ? 'rost-leave-approved' : 'rost-leave-applied' : hol ? 'rost-holiday' : undefined,
+      className: lv ? lv.status === 'approved' ? 'rost-leave-approved' : 'rost-leave-applied' : hol ? 'rost-holiday' : rest ? 'rost-restday' : undefined,
       style: {
         verticalAlign: 'top',
         position: 'relative',
         padding: '3px 4px',
         cursor: canAdd ? 'pointer' : 'default'
       },
-      title: [holNote, lvNote, canAdd ? 'Add a session' : dayGone ? 'This day has passed' : ''].filter(Boolean).join(' · '),
+      title: [holNote, lvNote, restNote, canAdd ? 'Add a session' : dayGone ? 'This day has passed' : ''].filter(Boolean).join(' · '),
       onClick: () => {
         if (canAdd) openNew(cid, d);
       }

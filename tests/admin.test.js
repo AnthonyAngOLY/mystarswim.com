@@ -5250,6 +5250,78 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('a day of approved leave is listed as a worked session');
   });
 
+  // ── Rostering somebody onto their own rest day ────────────────────────
+  // Warned, not refused: the office covers gaps that way and a block
+  // would be in the way on the day somebody genuinely swaps. What must
+  // hold is that it cannot be done SILENTLY, that an empty reason is
+  // not a reason, and that a repeat series is checked week by week --
+  // rostering four Mondays when Monday is their rest day is four rest
+  // days worked, and asking once about the first hides the other three.
+  await step('the roster asks why before putting a session on a rest day', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const start = src.indexOf('function AttendanceRosterView');
+    if (start < 0) throw new Error('the roster view is gone');
+    const body = src.slice(start, src.indexOf('\n// ── Attendance:', start + 10) + 1
+                                 || start + 40000);
+
+    const sub = body.indexOf('async function submit()');
+    if (sub < 0) throw new Error('the roster has no submit');
+    const save = body.indexOf('saveShift(base', sub);
+    const block = body.slice(sub, save);
+    if (!/isRestDay\(modal\.crew_id, d\)/.test(block))
+      throw new Error('saving a session no longer checks whether it falls on the '
+        + 'worker’s rest day');
+    if (!/rest_day_reason/.test(block))
+      throw new Error('the reason is not carried onto the session, so the monthly '
+        + 'grid has a highlight it cannot explain');
+    // THE SERIES, WEEK BY WEEK.
+    if (!/repeatWeeks > 1\) \? repeatWeeks : 1/.test(block)
+        || !/addDays\(modal\.shift_date, i \* 7\)/.test(block))
+      throw new Error('a repeated session is not checked week by week. Four Mondays '
+        + 'on somebody whose rest day is Monday is four rest days worked, and asking '
+        + 'once about the first hides the other three.');
+    // AN EMPTY REASON IS NOT A REASON.
+    if (!/if\(!String\(said\)\.trim\(\)\)/.test(block))
+      throw new Error('an empty reason is accepted, which defeats the point: in a '
+        + 'month the highlight says it happened and nothing says it was meant');
+    if (!/if\(said === null\) return;/.test(block))
+      throw new Error('cancelling the prompt does not cancel the save');
+
+    // And the cell is tinted, with the same colour the monthly grid uses.
+    if (!/rost-restday/.test(body))
+      throw new Error('a rest day is not tinted on the roster, so a scheduler only '
+        + 'finds out after they have already put a session on it');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
+    if (!/\.rost-restday\s*\{/.test(html))
+      throw new Error('the rest-day tint has no style, so the class does nothing');
+  });
+
+  await step('rest days are managed on a screen, not buried in a record', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    if (!/function AttendanceRestDaysView/.test(src))
+      throw new Error('there is no Rest days screen');
+    if (!/attendanceSection==='restdays'/.test(src))
+      throw new Error('the Rest days screen is not reachable from the sub-bar');
+    const start = src.indexOf('function AttendanceRestDaysView');
+    const body = src.slice(start, start + 9000);
+    // A SWAP IS TWO FACTS AND THE SCREEN WRITES BOTH. Recording one
+    // leaves somebody with six working days or with two rests.
+    if (!/if\(m\.from\) await setOverride\(m\.crew_id, m\.from, false/.test(body)
+        || !/if\(m\.to\)   await setOverride\(m\.crew_id, m\.to,   true/.test(body))
+      throw new Error('moving a rest day does not write both halves');
+    // An empty weekday list is NULL, not an empty array: "nobody has
+    // said" and "they rest on no day" are different answers.
+    if (!/\(days && days\.length\) \? days : null/.test(src))
+      throw new Error('clearing somebody’s rest days writes an empty array '
+        + 'rather than nothing, which reads as "they never rest" instead of '
+        + '"nobody has said"');
+    // And it says so when the migration has not been run, rather than
+    // drawing an empty table that reads as "nobody has any".
+    if (!/overrides === null/.test(body))
+      throw new Error('with the table missing the screen draws a blank rather than '
+        + 'saying which file to run');
+  });
+
   // ── Class marks belong to the schedule, not to HR ─────────────────────
   // Attendance is the STAFF side of this system: punches, shifts, leave,
   // payroll. What Class marks marks is SWIMMERS, and a register of
