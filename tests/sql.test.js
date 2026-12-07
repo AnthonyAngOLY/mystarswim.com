@@ -3010,6 +3010,89 @@ const FILES = [
   // What the file has to get right is not the column -- it is the
   // uniqueness, because two pools sharing GT puts both their hours in
   // one column with no way to tell which, and nobody would see it.
+  // ── The timeline, and the one thing it must not do ───────────────────
+  // It exists to answer "what happened between Thursday and Sunday".
+  // Grouped by kind it is three lists and answers nothing, so what is
+  // under test is the ORDER: a credit moving, a class being marked and a
+  // line in the log have to interleave by the clock.
+  { file: 'supabase_credit_timeline.sql',
+    probe: () => {
+      const K  = '64173480-0000-0000-0000-0000000000e1';
+      const LT = '11111111-0000-0000-0000-0000000000ae';
+      try {
+      q(`insert into scheduler_lesson_types (id, name) values ('${LT}','Timeline LTS')
+           on conflict (id) do nothing;
+         insert into students (id, name, is_active)
+           values ('${K}', 'Kuan Shao Cong', true);
+         insert into student_credit_balances (student_id, lesson_type_id,
+                                              initial_balance, remaining_balance)
+           values ('${K}', '${LT}', 8, 5);
+         insert into weekly_sessions (id, week_start_date, weekday, start_minute,
+                                      duration_minutes, lesson_type_id)
+           values ('ccc00000-0000-0000-0000-0000000000e1', date '2026-11-30', 1, 600, 60, '${LT}');
+         insert into weekly_session_students (session_id, student_id, student_name,
+                                              attendance_status, marked_at)
+           values ('ccc00000-0000-0000-0000-0000000000e1', '${K}', 'Kuan Shao Cong',
+                   'attended', timestamptz '2026-12-07 13:52+08');
+         insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes, created_at)
+           values ('${K}','${LT}', date '2026-11-18',  4, 'pending_credit_confirmed',
+                   'Confirmed', timestamptz '2026-11-18 11:02+08'),
+                  ('${K}','${LT}', date '2026-12-06',  1, 'attendance',
+                   'Credit returned from the office', timestamptz '2026-12-06 16:40+08'),
+                  ('${K}','${LT}', date '2026-12-07', -1, 'attendance',
+                   'Marked attended', timestamptz '2026-12-07 13:52+08');`);
+
+      const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f `
+        + path.join(WORK, 'supabase_credit_timeline.sql'));
+      if (r.status !== 0)
+        throw new Error('the file did not run: '
+          + (r.stderr || '').trim().split('\n').slice(-2).join(' | '));
+      const lines = (r.stdout || '').trim().split('\n');
+      const text = lines.join('\n');
+
+      // ── IPOH TIME. 16:40 local is 08:40 UTC; printed in the server's
+      // zone this file would place an afternoon correction in the
+      // morning and put it on the wrong side of a lunchtime mark.
+      if (!/06 Dec  16:40/.test(text))
+        throw new Error('the timeline is not in Ipoh time: '
+          + (text.match(/06 Dec\s+[0-9:]+/) || ['nothing'])[0]);
+
+      // ── THE ORDER IS THE CLOCK, NOT THE KIND ──
+      const at = (re) => lines.findIndex(l => re.test(l));
+      const bought  = at(/CREDIT BACK  \+4/);
+      const marked  = at(/CLASS MARKED/);
+      const office  = at(/Credit returned from the office/);
+      const taken   = at(/CREDIT TAKEN  -1/);
+      if (bought < 0 || marked < 0 || office < 0 || taken < 0)
+        throw new Error('the timeline is missing one of its four events: ' + text);
+      // 18 Nov purchase, 6 Dec office return, 7 Dec mark — in that order,
+      // with the class mark sitting between credit rows rather than in a
+      // block of its own after them.
+      if (!(bought < office && office < marked))
+        throw new Error('the timeline is grouped by kind rather than ordered by the '
+          + 'clock. A class mark on 7 December is listed before a credit returned on '
+          + '6 December, which is the one thing this file exists to get right:\n' + text);
+
+      // A swimmer who is not there must not read as an empty timeline.
+      const src = fs.readFileSync(path.join(WORK, 'supabase_credit_timeline.sql'), 'utf8')
+        .replace("'Kuan Shao Cong'::text as swimmer_name", "'Nobody Here'::text as swimmer_name");
+      const f = path.join(WORK, 'tl_none.sql');
+      fs.writeFileSync(f, src); fs.chmodSync(f, 0o644);
+      const none = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${f}`);
+      if (!/NO SWIMMER OF THAT NAME/.test(none.stdout || ''))
+        throw new Error('a name matching nobody returns a blank timeline with no sign '
+          + 'that nobody was found');
+      } finally {
+        q(`delete from weekly_session_students where student_id = '${K}';
+           delete from weekly_sessions where id = 'ccc00000-0000-0000-0000-0000000000e1';
+           delete from credit_purchases where student_id = '${K}';
+           delete from student_credit_balances where student_id = '${K}';
+           delete from students where id = '${K}';
+           delete from scheduler_lesson_types where id = '${LT}';`);
+      }
+    } },
+
   { file: 'supabase_location_short_codes.sql',
     probe: () => {
       const L1 = 'a0000000-0000-0000-0000-0000000000c1';

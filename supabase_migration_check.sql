@@ -654,6 +654,10 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.leave_adjustments') is not null
              and to_regprocedure('public.holidays_worked(date,date)') is not null
            then 'IN' else 'NOT IN' end),
+  -- Reads only: one swimmer's credits and marks on a single timeline.
+  (114, 'supabase_credit_timeline.sql',
+        'What happened to one swimmer, in the order it happened',
+      'CHECK BY EYE'),
   (113, 'supabase_location_short_codes.sql',
         'locations.short_code: what the masterfile grid prints',
       case when exists (select 1 from col where t='locations' and c='short_code')
