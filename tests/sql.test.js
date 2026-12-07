@@ -3024,6 +3024,72 @@ const FILES = [
   //
   // So the probe runs it on a state that needs it, and then on the state
   // it leaves behind. Standing down the second time is the whole point.
+  // ── The two facts the masterfile colours in ──────────────────────────
+  // Rest days say which days somebody is normally off; a lump sum says a
+  // session was paid as an agreed amount rather than by the hour. The
+  // constraints are what matter here: a weekday outside 1..7 would
+  // colour the wrong column of a month grid, and a nil or negative lump
+  // sum would print as a payment that is not one.
+  { file: 'supabase_rest_days_and_lumpsum.sql',
+    probe: () => {
+      const E = (q(`select id from admin_employees limit 1`) || '').trim();
+      if (!E) throw new Error('no crew row to test against');
+      const before = q(`select coalesce(rest_days::text, 'NULL')
+                          from admin_employees where id = '${E}'`);
+      try {
+      // NULL IS NOT "WORKS EVERY DAY". It is "nobody has said", and the
+      // reports lean on the difference: assuming no rest days would
+      // paint a false colour on every Sunday of a real month.
+      q(`update admin_employees set rest_days = null where id = '${E}'`);
+      if (q(`select rest_days is null from admin_employees where id = '${E}'`) !== 't')
+        throw new Error('rest_days cannot be left unsaid');
+
+      q(`update admin_employees set rest_days = array[1,7]::smallint[] where id = '${E}'`);
+      if (q(`select array_length(rest_days,1) from admin_employees where id = '${E}'`) !== '2')
+        throw new Error('a two-day rest pattern did not store');
+
+      // ISO weekdays, 1..7. An 8 or a 0 would land outside the grid.
+      for (const bad of ['array[0]::smallint[]', 'array[8]::smallint[]',
+                         'array[1,9]::smallint[]']) {
+        let took = false;
+        try { q(`update admin_employees set rest_days = ${bad} where id = '${E}'`);
+              took = true; } catch (_) {}
+        if (took)
+          throw new Error(bad + ' was accepted as a rest day. Weekdays are 1 = Monday '
+            + 'to 7 = Sunday, the same numbering as weekly_sessions, so that nobody '
+            + 'has to convert between two schemes to answer one question.');
+      }
+      // An empty array is not a rest pattern either.
+      let empty = false;
+      try { q(`update admin_employees set rest_days = array[]::smallint[]
+                where id = '${E}'`); empty = true; } catch (_) {}
+      if (empty) throw new Error('an empty array was accepted; use NULL for "not set"');
+
+      // ── The lump sum ──
+      const sh = q(`select id from shifts limit 1`);
+      if (sh) {
+        q(`update shifts set lumpsum_amount = 250.00, lumpsum_note = 'School gala'
+            where id = '${sh}'`);
+        if (q(`select lumpsum_amount from shifts where id = '${sh}'`) !== '250.00')
+          throw new Error('a lump sum did not store to two decimal places');
+        for (const bad of ['0', '-50']) {
+          let took = false;
+          try { q(`update shifts set lumpsum_amount = ${bad} where id = '${sh}'`);
+                took = true; } catch (_) {}
+          if (took)
+            throw new Error('a lump sum of ' + bad + ' was accepted. It would print as '
+              + 'a payment that is not one; absent means no lump sum, and NULL says it.');
+        }
+        q(`update shifts set lumpsum_amount = null, lumpsum_note = null
+            where id = '${sh}'`);
+      }
+      } finally {
+        q(`update admin_employees set rest_days = `
+          + (before === 'NULL' ? 'null' : `'${before}'::smallint[]`)
+          + ` where id = '${E}'`);
+      }
+    } },
+
   { file: 'supabase_undo_double_correction.sql',
     probe: () => {
       const K  = '64173480-0000-0000-0000-0000000000d7';

@@ -3028,9 +3028,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('each instructor should have a Venue and an Hrs column: '
         + JSON.stringify(sub));
     // November 2026, every day of it, first to last.
-    if (!rows.some(r => r[0] === '01/11/26') || !rows.some(r => r[0] === '30/11/26'))
+    if (!rows.some(r => r[0] === '01-11-26') || !rows.some(r => r[0] === '30-11-26'))
       throw new Error('November is not 1 to 30 down the side');
-    const sun = rows.find(r => r[0] === '01/11/26');
+    const sun = rows.find(r => r[0] === '01-11-26');
     if (sun[1] !== 'SUN')      // 1 Nov 2026 is a Sunday
       throw new Error('the weekday does not line up with the date: ' + sun[1]);
   });
@@ -3039,7 +3039,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const { col, block } = mf();
     const c = col('Chuah Wei Tong');
     // 2 Nov: Chuah has one 09:00-11:00 session at Main Pool.
-    const b = block('02/11/26');
+    const b = block('02-11-26');
     if (!b.length) throw new Error('no block for 2 November');
     if (b[0][c] !== 'MAIN' && b[0][c] !== 'Main Pool')
       throw new Error('the venue is not in the cell: ' + JSON.stringify(b[0][c])
@@ -3051,7 +3051,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   await step('a venue short code is used when one is set', async () => {
     const { col, block } = mf();
     const c = col('Chuah Wei Tong');
-    const b = block('02/11/26');
+    const b = block('02-11-26');
     if (b[0][c] !== 'MAIN')
       throw new Error('the location has short_code MAIN and the grid printed '
         + JSON.stringify(b[0][c]) + '. The code is the whole reason the column '
@@ -3062,7 +3062,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const { col, block } = mf();
     const c = col('Khor Yong Ein');
     // 2 Nov: Khor has 14:00-15:00 and 16:00-17:00.
-    const b = block('02/11/26');
+    const b = block('02-11-26');
     const hrs = b.filter(r => r[3] !== 'day total')
                  .map(r => Number(r[c + 1])).filter(v => v > 0);
     if (hrs.length !== 2)
@@ -3083,7 +3083,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const { rows, col, block } = mf();
     const c = col('Khor Yong Ein');
     // 11 Nov: Deepavali, nobody rostered.
-    const hol = block('11/11/26');
+    const hol = block('11-11-26');
     if (!hol.length) throw new Error('no block for 11 November');
     if (!/Deepavali/.test(String(hol[0][3])))
       throw new Error('the holiday is not named on its row: ' + JSON.stringify(hol[0][3]));
@@ -3091,12 +3091,12 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('a public holiday nobody worked should read PH: '
         + JSON.stringify(hol[0][c]));
     // 12 Nov: Khor is on approved leave, coded LWP.
-    const lv = block('12/11/26');
+    const lv = block('12-11-26');
     if (lv[0][c] !== 'LWP')
       throw new Error('approved leave should carry its own code, not a word: '
         + JSON.stringify(lv[0][c]));
     // A day neither rostered nor on leave is OFF, which is information.
-    const off = rows.find(r => r[0] === '17/11/26');
+    const off = rows.find(r => r[0] === '17-11-26');
     if (off[c] !== 'OFF')
       throw new Error('a day with nothing on it should read OFF: '
         + JSON.stringify(off[c]));
@@ -3105,13 +3105,13 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   await step('the IN column counts who was in, off the sessions not the letters', async () => {
     const { rows } = mf();
     // 2 Nov: both instructors are rostered.
-    const two = rows.find(r => r[0] === '02/11/26');
+    const two = rows.find(r => r[0] === '02-11-26');
     if (Number(two[2]) !== 2)
       throw new Error('2 November had two instructors in, the column says '
         + JSON.stringify(two[2]));
     // 12 Nov: Khor is on LWP and nobody else is rostered. A code that
     // begins with L must not count as somebody present.
-    const lv = rows.find(r => r[0] === '12/11/26');
+    const lv = rows.find(r => r[0] === '12-11-26');
     if (lv[2] !== '' && Number(lv[2]) !== 0)
       throw new Error('a day where the only entry is leave counted '
         + JSON.stringify(lv[2]) + ' instructors in. Counting off the cell text '
@@ -3940,10 +3940,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // their head before they can compare this screen with the roster.
   await step('the posting reads like the roster: the day, then its sessions', async () => {
     const t = POST.screen;
-    if (!/02\/11\/26 Monday/.test(t))
+    if (!/02-11-26 Monday/.test(t))
       throw new Error('the day heading is not in the roster’s own form '
-        + '(02/11/26 Monday). Screen was: ' + t.slice(0, 1200));
-    if (!/Week of 02\/11\/26 Monday/.test(t))
+        + '(02-11-26 Monday). Screen was: ' + t.slice(0, 1200));
+    if (!/Week of 02-11-26 Monday/.test(t))
       throw new Error('the week heading does not name its Monday the same way');
     // The session line: place and class first, then the time, the way a
     // roster cell reads.
@@ -5035,6 +5035,219 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (!/if\(m\.id && !liveBefore\)/.test(body))
       throw new Error('a session whose live attendance could not be read still moves '
         + 'credits on a guess');
+  });
+
+  // ── THE TWO PRINTED DOCUMENTS ─────────────────────────────────────────
+  // Anthony sent the masterfile the office keeps by hand and the printed
+  // timesheet it reads, and asked for both to the exact format. They are
+  // PRINT and not spreadsheet tabs for a reason worth recording: the
+  // xlsx library this app writes with is SheetJS's community build, and
+  // it drops every cell style on write. A cell given a yellow fill, bold
+  // 14pt and a border comes out as <c r="A1" t="str"> with no style
+  // attribute at all. So exact is only possible in print.
+  //
+  // What these hold is the layout and the two colour rules, because
+  // those carry meaning: yellow is a rest day worked, purple is a
+  // session paid as a lump sum, and a document that colours the wrong
+  // cell says something false about somebody's pay.
+  const DOCS = await (async () => {
+    return await page.evaluate(async () => {
+      const E = 'e1000000-0000-0000-0000-000000000001';
+      const S = 'e2000000-0000-0000-0000-000000000002';
+      const Z = 'e3000000-0000-0000-0000-000000000003';
+      const sh = (crew, date, start, end, extra) => Object.assign(
+        { id: crew + date + start, crew_id: crew, category_id: 'cat1', shift_date: date,
+          start_time: start, end_time: end, status: 'on_time', late_min: 0, early_min: 0,
+          is_unpaid_leave: false, is_void: false, location_id: 'loc1' }, extra || {});
+      const pu = (shift, type, d, h, m) =>
+        ({ shift_id: shift, type, punched_at: new Date(2026, 10, d, h, m).toISOString(),
+           source: 'worker' });
+      const props = {
+        employees: [
+          // Monday is Ein's rest day. Zoe has none recorded, which is
+          // NOT "works every day" and must colour nothing.
+          { id: E, full_name: 'Khor Yong Ein', emp_no: 'C001', position: 'Instructor',
+            department: 'Instructor', rest_days: [1] },
+          { id: S, full_name: 'Sally Tan', emp_no: 'C002', position: 'Instructor',
+            department: 'Instructor', rest_days: [3] },
+          { id: Z, full_name: 'Zoe Lim', emp_no: 'C003', position: 'Instructor',
+            department: 'Instructor' }
+        ],
+        categories: [{ id: 'cat1', name: 'Regular' }],
+        locations: [{ id: 'loc1', name: 'Greentown Pool', short_code: 'GT' },
+                    { id: 'loc2', name: 'Kinderlabs', short_code: 'KLABZ' },
+                    { id: 'loc3', name: 'PATZ Pool', short_code: 'PATZ' }],
+        alerts: [],
+        punches: [ pu(E + '2026-11-02' + '09:00', 'in', 2, 9, 1),
+                   pu(E + '2026-11-02' + '09:00', 'out', 2, 10, 2) ],
+        holidays: [{ holiday_date: '2026-11-11', name: 'Deepavali',
+                     kind: 'national', is_active: true }],
+        leaveTypes: [{ id: 'lt3', code: 'MC', label: 'Medical leave', is_paid: true,
+                       sort_order: 1, is_active: true }],
+        leaveRequests: [{ crew_id: Z, leave_type_id: 'lt3', start_date: '2026-11-12',
+                          end_date: '2026-11-12', days: 1, status: 'approved' }],
+        shifts: [
+          sh(E, '2026-11-02', '09:00', '10:00'),
+          sh(E, '2026-11-02', '11:30', '12:30', { location_id: 'loc2' }),
+          sh(E, '2026-11-03', '10:45', '13:15', { location_id: 'loc3' }),
+          // Monday 9 November: Ein's rest day, and she worked it.
+          sh(E, '2026-11-09', '14:00', '17:30', { location_id: 'loc3' }),
+          sh(S, '2026-11-02', '14:00', '15:00', { location_id: 'loc2' }),
+          // A gala, paid as an agreed sum on top of the day.
+          sh(S, '2026-11-05', '08:00', '13:00',
+             { location_id: 'loc3', lumpsum_amount: '350.00', lumpsum_note: 'School gala' }),
+          // Zoe works a Monday too, and has no rest days recorded.
+          sh(Z, '2026-11-09', '09:00', '11:00')
+        ],
+        mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
+        rangeLabel: 'November 2026', from: '2026-11-01', to: '2026-11-13'
+      };
+      const host = document.createElement('div');
+      host.id = '__docs-host';
+      document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      root.render(React.createElement(AttendanceReportView, props));
+      await new Promise(r => setTimeout(r, 300));
+
+      // Catch what print would be handed rather than opening a window.
+      const grab = {};
+      const realOpen = window.open;
+      window.open = () => ({ document: { write(h){ grab.html = h; }, close(){} },
+                             focus(){}, print(){} });
+      const btn = (re) => [...host.querySelectorAll('button')]
+        .find(b => re.test(b.textContent));
+      const mb = btn(/Masterfile/), tb = btn(/Timesheets/);
+      if (!mb || !tb) { window.open = realOpen; return { error: 'no print buttons' }; }
+      mb.click(); const mf = grab.html;
+      tb.click(); const ts = grab.html;
+      window.open = realOpen;
+      root.unmount(); host.remove();
+      return { mf: mf || '', ts: ts || '' };
+    });
+  })();
+
+  await step('the Report screen offers both printed documents', async () => {
+    if (DOCS.error) throw new Error(DOCS.error);
+    if (!DOCS.mf || !DOCS.ts) throw new Error('one of the two wrote nothing');
+  });
+
+  await step('the masterfile prints the office’s own grid', async () => {
+    const h = DOCS.mf;
+    if (!/WORKING HOURS &mdash; NOVEMBER 2026/.test(h))
+      throw new Error('no title');
+    // The date in the office's own form: 01-11-26, dashes, month not
+    // padded. Any other spelling is a date somebody has to convert in
+    // their head before laying this beside the sheet it replaces.
+    if (!/>01-11-26</.test(h))
+      throw new Error('the date is not written 01-11-26: '
+        + (h.match(/>[0-9]{2}[^<]{4,10}</) || ['?'])[0]);
+    for (const w of ['DATE', 'DAY', 'IN', 'NOTE', 'KHOR YONG EIN', 'Venue', 'Hrs']) {
+      if (!h.includes('>' + w + '<'))
+        throw new Error('the header is missing ' + w);
+    }
+    // Days down the side, instructors across: a Sunday where nobody
+    // worked still gets its line, because a missing row is a question.
+    if (!/>SUN</.test(h) || !/>13-11-26</.test(h))
+      throw new Error('the month does not run to the end of the range');
+    if (!/Deepavali/.test(h)) throw new Error('the holiday is not named');
+    if (!/MONTH &mdash; hours/.test(h))
+      throw new Error('no month totals at the foot');
+    if (!/Prepared by/.test(h) || !/Approved by/.test(h))
+      throw new Error('no signature block');
+  });
+
+  // ── YELLOW IS A FACT ABOUT SOMEBODY'S PAY ─────────────────────────────
+  await step('a rest day worked is highlighted; a day nobody has ruled on is not', async () => {
+    const h = DOCS.mf;
+    // Ein is off on Mondays and worked Monday 9 November.
+    const nine = h.slice(h.indexOf('>09-11-26<'), h.indexOf('>10-11-26<'));
+    if (!nine) throw new Error('no block for 9 November');
+    if (!/class="vn y"/.test(nine))
+      throw new Error('Monday is Khor Yong Ein’s rest day and she worked it; '
+        + 'the cell is not highlighted');
+    if (!/class="hr y"[^>]*>\s*<span class="off">OFF<\/span>/.test(nine))
+      throw new Error('a rest day worked should read OFF in the hours column with '
+        + 'the hours beside it, the way the hand-kept sheet writes it');
+    if (!/3\.5h/.test(nine))
+      throw new Error('the hours worked on the rest day are not shown, so the time '
+        + 'is lost');
+    // Zoe worked the same Monday and has NO rest days recorded. Nothing
+    // may be coloured for her: an uncoloured cell says "not known", and
+    // colouring it would say something false in a document people are
+    // paid from.
+    const zoeCells = (nine.match(/class="vn y"/g) || []).length;
+    if (zoeCells !== 1)
+      throw new Error(zoeCells + ' cells were highlighted on 9 November. Only Khor '
+        + 'Yong Ein has Monday recorded as a rest day; Zoe Lim has none set, and a '
+        + 'guess would paint a false colour on a real month.');
+    if (!/Rest days are not recorded for 1 of these instructors/.test(h))
+      throw new Error('the sheet does not say that somebody’s rest days are '
+        + 'unknown, so an uncoloured row has two meanings and no way to tell them apart');
+  });
+
+  await step('a session paid as a lump sum is marked, and its hours still count', async () => {
+    const h = DOCS.mf;
+    if (!/class="vn p"/.test(h) && !/class="vn y p"/.test(h))
+      throw new Error('the lump-sum session is not marked');
+    if (!/lump sum RM 350\.00/.test(h))
+      throw new Error('the amount is not printed beside it');
+    // THE HOURS STILL COUNT. 08:00-13:00 is five hours, and they belong
+    // in the day, the week and the Act's limits whatever the session was
+    // paid -- leaving them out would take an eight-hour day under the
+    // limit by sleight of hand.
+    const row = h.slice(h.indexOf('>05-11-26<'), h.indexOf('>06-11-26<'));
+    if (!/>5</.test(row))
+      throw new Error('the lump-sum session’s five hours are not in the grid');
+  });
+
+  await step('the timesheet prints the sample’s columns, in the sample’s order', async () => {
+    const h = DOCS.ts;
+    const want = ['NO', 'SHIFT', 'DATETIME IN', 'LOCATION IN', 'DATETIME OUT',
+                  'LOCATION OUT', 'BREAK HOUR', 'TOTAL BREAK', 'TOTAL HOUR',
+                  'ACTUAL WORKING HOUR'];
+    let at = -1;
+    for (const w of want) {
+      const i = h.indexOf('>' + w + '<');
+      if (i < 0) throw new Error('the timesheet has no ' + w + ' column');
+      if (i < at) throw new Error(w + ' is out of order against the sample');
+      at = i;
+    }
+    if (!/ATTENDANCE TIMESHEET REPORT 01\/11\/2026 - 13\/11\/2026/.test(h))
+      throw new Error('the title is not in the sample’s form');
+    if (!/Employee Name/.test(h) || !/Department Name/.test(h))
+      throw new Error('the employee block is missing');
+    if (!/OVERALL TOTAL/.test(h)) throw new Error('no overall total band');
+    if (!/No notes available/.test(h)) throw new Error('no notes table');
+    if (!/This is a computer-generated document/.test(h))
+      throw new Error('no footer line');
+  });
+
+  await step('the timesheet stacks date over time over the verdict', async () => {
+    const h = DOCS.ts;
+    if (!/<div class="d">02\/11\/2026<\/div><div class="t">09:01 AM<\/div>/.test(h))
+      throw new Error('the date and time are not stacked as the sample does');
+    if (!/\(Look Good\)/.test(h))
+      throw new Error('the sample’s own verdict wording is missing');
+    // TOTAL HOUR is the roster, ACTUAL is the clock, and a session
+    // nobody tapped has no actual. A zero there would read as a session
+    // worked in no time at all.
+    if (!/>01:00:00</.test(h))
+      throw new Error('an hour of roster did not print as 01:00:00');
+    if (!/&mdash;/.test(h))
+      throw new Error('a session with no punches should show a dash, not a zero');
+    // And the dash must be the character, not its source spelled out.
+    if (/&amp;mdash;/.test(h))
+      throw new Error('the dash was escaped and prints as the five characters of '
+        + 'its own HTML');
+  });
+
+  await step('a session nobody attended is not a line on a record of hours worked', async () => {
+    const h = DOCS.ts;
+    // Zoe is on approved leave on 12 November. Leave is not a line on a
+    // timesheet of hours worked; it has its own place on the report.
+    const zoe = h.slice(h.lastIndexOf('Zoe Lim'));
+    if (/12\/11\/2026/.test(zoe))
+      throw new Error('a day of approved leave is listed as a worked session');
   });
 
   // ── Handing somebody the app is part of taking them on ────────────────

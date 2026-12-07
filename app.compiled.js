@@ -16295,6 +16295,155 @@ function UnpaidClassesReport() {
 // No PDF library. The browser's own "Save as PDF" is in the print dialog
 // and renders text as text, so the result is searchable and selectable
 // rather than a picture of a table. Same approach as the invoices.
+// ── THE MASTERFILE, to the sample ────────────────────────────────────────
+// The month grid the office keeps by hand, generated: DATE and DAY down
+// the left under a green header, one column PAIR per instructor across
+// the top — Venue, then Hrs — and as many lines per day as the busiest
+// person has sessions, with the date spanning its own block.
+//
+// THE TWO COLOURS ARE FACTS, NOT DECORATION, and each comes from a
+// column rather than from a judgement made here:
+//
+//   YELLOW  the day is one of that person's REST DAYS and they worked it
+//           anyway. The hours cell reads OFF beside the venues, the way
+//           the hand-kept sheet writes it.
+//   PURPLE  the session carries a LUMP SUM: a gala, a school event. The
+//           amount prints beside the hours, and the hours still count.
+//
+// Where rest days have not been set for somebody, nothing is coloured
+// for them. An uncoloured cell says "not known"; colouring every Sunday
+// on a guess would say something false in a document somebody is paid
+// from.
+function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
+  const w = window.open('', '_blank');
+  if (!w) {
+    alert('Allow popups from this site to print.');
+    return;
+  }
+  const esc = adminEsc;
+  const o = opts || {};
+  const printed = new Date().toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+  const d1 = n => (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, '');
+  const names = M.staff.map(e => '<th class="nm" colspan="2">' + esc(e.name.toUpperCase()) + '</th>').join('');
+  const subs = M.staff.map(() => '<th class="sub v">Venue</th><th class="sub h">Hrs</th>').join('');
+  const body = M.rows.map(day => {
+    const depth = Math.max(1, day.depth);
+    // A DAY TOTAL ONLY WHERE A DAY HAS MORE THAN ONE SESSION IN IT.
+    // On a one-session day it repeats the line above it word for word,
+    // and across a month that is half the rows on the page saying
+    // nothing. The office's own sheet does not carry them either.
+    const needSum = day.cells.some(c => c.sessions.length > 1);
+    const span = depth + (needSum ? 1 : 0);
+    const out = [];
+    for (let k = 0; k < depth; k++) {
+      const cells = day.cells.map(c => {
+        // Yellow travels across the pair, because "off but worked" is a
+        // statement about the day and not about one of its two columns.
+        const tint = c.restWorked ? ' y' : '';
+        if (c.sessions.length > k) {
+          const x = c.sessions[k];
+          const lump = x.lumpsum ? ' p' : '';
+          return '<td class="vn' + tint + lump + '">' + esc(x.venue) + (x.lumpsum ? '<span class="ls">lump sum RM ' + esc(Number(x.lumpsum).toFixed(2)) + '</span>' : '') + '</td>' + '<td class="hr' + tint + lump + '">'
+          // On a rest day the hours column carries OFF, as the
+          // hand-kept sheet does, with the hours beside it so the
+          // time is not lost.
+          + (k === 0 && c.restWorked ? '<span class="off">OFF</span><span class="pt">' + d1(c.hours) + 'h</span>' : x.hours == null ? '' : d1(x.hours)) + '</td>';
+        }
+        if (k === 0 && c.empty) return '<td class="vn' + tint + '">' + esc(c.empty) + '</td>' + '<td class="hr' + tint + '"></td>';
+        return '<td class="vn' + tint + '"></td><td class="hr' + tint + '"></td>';
+      }).join('');
+      out.push('<tr class="' + (k === 0 ? 'first' : '') + '">' + (k === 0 ? '<td class="dt" rowspan="' + span + '">' + esc(day.pretty) + '</td>' + '<td class="dy" rowspan="' + span + '">' + esc(day.dow) + '</td>' + '<td class="in" rowspan="' + span + '">' + (day.inCount || '') + '</td>' + '<td class="nt" rowspan="' + span + '">' + esc(day.holiday || '') + '</td>' : '') + cells + '</tr>');
+    }
+    // The day's total on a line of its own. Tucked onto the last session
+    // row it reads as that session's hours, which on a three-session day
+    // is wrong by a factor of three.
+    if (needSum) out.push('<tr class="sum">' + day.cells.map(c => '<td class="vn"></td><td class="hr">' + (c.hours ? '<b>' + d1(c.hours) + '</b>' : '') + '</td>').join('') + '</tr>');
+    return out.join('');
+  }).join('');
+  const foot = (label, pick) => '<tr class="mt"><td colspan="4" class="r">' + label + '</td>' + M.staff.map(e => {
+    const t = M.totals.find(x => x.id === e.id) || {};
+    return '<td class="vn"></td><td class="hr"><b>' + pick(t) + '</b></td>';
+  }).join('') + '</tr>';
+  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Working hours ' + esc(rangeLabel) + '</title>\n' + '<style>\n' + '@page{size:A3 landscape;margin:8mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n' + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.sheet{background:#fff;padding:8mm;margin:0 auto;width:max-content;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:6pt}\n' + '.ttl{font-size:10pt;font-weight:700}\n' + '.gen{font-size:7.5pt;font-weight:700}\n' + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n' + '.leg b{color:#000}\n' + '.sw{display:inline-block;width:7pt;height:7pt;border:.5pt solid #777;' + 'vertical-align:-1pt;margin:0 2pt 0 7pt}\n' + '.sw.y{background:#FFFF00}.sw.p{background:#E6D5F2}\n' + 'table{border-collapse:collapse}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.5pt solid #000;padding:1.6pt 3pt;text-align:center;' + 'vertical-align:middle;line-height:1.25}\n'
+  // The green header band the office's own sheet uses down its first two
+  // columns.
+  + 'th.hd{background:#C6D9A0;font-weight:700;font-size:7.5pt}\n' + 'th.nm{background:#fff;font-weight:700;font-size:7.5pt;letter-spacing:.3px}\n' + 'th.sub{background:#f2f2f2;font-weight:700;font-size:6.5pt}\n' + 'th.v,td.vn{width:62pt}th.h,td.hr{width:30pt}\n' + 'td.dt{font-weight:700;font-size:7pt;white-space:nowrap;width:46pt}\n' + 'td.dy{font-weight:700;font-size:7pt;width:26pt}\n' + 'td.in{font-size:6.5pt;color:#444;width:20pt}\n' + 'td.nt{font-size:6.3pt;width:76pt;line-height:1.2}\n'
+  // Venue in the dark red the hand-kept sheet writes it in; hours black
+  // and bold, because those are the figures somebody checks.
+  + 'td.vn{color:#8B1A1A;font-weight:700;font-size:6.8pt}\n' + 'td.hr{font-weight:700;font-size:7pt}\n' + 'tr.first td{border-top:.9pt solid #000}\n' + 'tr.sum td.hr{background:#fafafa}\n' + 'tr.mt td{background:#f2f2f2;font-size:7pt}\n' + 'tr.mt td.r{text-align:right;font-weight:700}\n' + '.y{background:#FFFF00}\n' + '.p{background:#E6D5F2}\n' + 'td.vn .ls{display:block;font-weight:400;font-size:5.8pt;color:#5B2C8D}\n' + 'td.hr .off{display:block;font-size:6.5pt}\n' + 'td.hr .pt{display:block;font-weight:400;font-size:5.8pt;color:#444}\n' + '.sig{margin-top:12pt;font-size:7pt}\n' + '.sig td{border:0;padding:12pt 18pt 2pt 0;text-align:left}\n' + '.sig .ln{border-bottom:.5pt solid #000;display:inline-block;width:120pt}\n' + '.ft{margin-top:10pt;text-align:center;font-size:6.5pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body><div class="sheet">' + '<div class="top"><div class="ttl">WORKING HOURS &mdash; ' + esc(rangeLabel.toUpperCase()) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div></div>' + '<div class="leg"><b>STAR SWIM SDN. BHD.</b> (202501001260) &nbsp;&middot;&nbsp; ' + esc(fromTo) + '<br>' + 'Hours are <b>SCHEDULED</b> hours, from the roster, and that is what pay is ' + 'worked out from. &nbsp;OFF = not rostered &nbsp;&middot;&nbsp; PH = public ' + 'holiday &nbsp;&middot;&nbsp; AL / MC / NPL = approved leave &nbsp;&middot;&nbsp; ' + 'IN = instructors in that day' + '<span class="sw y"></span>worked on a rest day' + '<span class="sw p"></span>session paid as a lump sum' + (o.restUnset ? '<br><b>Rest days are not recorded for ' + o.restUnset + ' of these ' + 'instructors, so nothing is highlighted for them.</b>' : '') + '</div>' + '<table><thead>' + '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>' + '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>' + names + '</tr><tr>' + subs + '</tr></thead>' + '<tbody>' + body + '</tbody>' + '<tfoot>' + foot('MONTH &mdash; hours', t => t.hours ? d1(t.hours) : '0') + foot('MONTH &mdash; sessions', t => t.sessions || 0) + foot('MONTH &mdash; days worked', t => t.dWorked || 0) + foot('MONTH &mdash; days on leave', t => t.dLeave || 0) + foot('MONTH &mdash; days off / PH', t => t.dOff || 0) + '</tfoot></table>' + '<table class="sig"><tr>' + '<td>Prepared by<br><span class="ln"></span></td>' + '<td>Checked by<br><span class="ln"></span></td>' + '<td>Approved by<br><span class="ln"></span></td>' + '<td>Date<br><span class="ln"></span></td></tr></table>' + '<div class="ft">This is a computer-generated document.</div>' + '</div></body></html>';
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => {
+    try {
+      w.print();
+    } catch (_) {}
+  }, 350);
+}
+
+// ── ATTENDANCE TIMESHEET REPORT, to the sample ───────────────────────────
+// Built to match the printed timesheet the office already reads, column
+// for column: NO, SHIFT, DATETIME IN, LOCATION IN, DATETIME OUT,
+// LOCATION OUT, BREAK HOUR, TOTAL BREAK, TOTAL HOUR, ACTUAL WORKING
+// HOUR, then an OVERALL TOTAL band, a notes table and the footer line.
+//
+// WHY THIS IS PRINT AND NOT A SPREADSHEET TAB. The library the admin app
+// writes xlsx with is SheetJS's community build, and it drops every cell
+// style on write -- fills, fonts, borders, the lot. A cell given a yellow
+// background and bold 14pt comes out as <c r="A1" t="str"> with no style
+// attribute at all. So an exact copy of a formatted document cannot be
+// produced as a sheet from this app, and print is where exact is
+// possible.
+//
+// ONE PAGE BLOCK PER PERSON, in the sample's order, so a run of twenty
+// staff prints as twenty of these back to back and each can be torn off
+// and filed on its own.
+function printAttendanceTimesheets(people, rangeLabel, fromTo) {
+  const w = window.open('', '_blank');
+  if (!w) {
+    alert('Allow popups from this site to print.');
+    return;
+  }
+  const esc = adminEsc;
+  const printed = new Date().toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+
+  // DD/MM/YYYY over the time, the way the sample stacks them, with the
+  // verdict underneath in brackets.
+  const stamp = (date, time, tag) => (date ? '<div class="d">' + esc(date) + '</div>' : '') + (time ? '<div class="t">' + esc(time) + '</div>' : '<div class="t">&mdash;</div>') + (tag ? '<div class="g">(' + esc(tag) + ')</div>' : '');
+  const blocks = people.map((p, pi) => {
+    const rows = (p.rows || []).map((r, i) => '<tr>' + '<td class="c">' + (i + 1) + '</td>' + '<td class="c sh">' + esc(r.shift || 'Default Shift') + '</td>' + '<td class="c">' + stamp(r.inDate, r.inTime, r.inTag) + '</td>'
+    // The dash is HTML and must not go through the escaper, which
+    // turns &mdash; into the five characters of its own source.
+    + '<td class="loc">' + (r.inLoc ? esc(r.inLoc) : '&mdash;') + '</td>' + '<td class="c">' + stamp(r.outDate, r.outTime, r.outTag) + '</td>' + '<td class="loc">' + (r.outLoc ? esc(r.outLoc) : '&mdash;') + '</td>' + '<td class="c">' + esc(r.breakHour || '') + '</td>' + '<td class="c">' + esc(r.totalBreak || '00:00:00') + '</td>' + '<td class="c">' + esc(r.totalHour || '') + '</td>' + '<td class="c">' + (r.actualHour === '\u2014' ? '&mdash;' : esc(r.actualHour || '')) + '</td>' + '</tr>').join('');
+    const notes = (p.notes || []).map(n => '<tr><td>' + esc(n.name) + '</td><td class="c">' + esc(n.date) + '</td>' + '<td>' + esc(n.inNote || '') + '</td><td>' + esc(n.outNote || '') + '</td>' + '<td class="c">' + esc(n.timeoff || '') + '</td></tr>').join('');
+    return '<section class="blk' + (pi ? ' brk' : '') + '">' + '<div class="top">' + '<div class="ttl">ATTENDANCE TIMESHEET REPORT ' + esc(fromTo) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div>' + '</div>' + '<div class="who">' + '<div><span class="lb">Employee Name</span><span class="cl">:</span>' + '<span class="vl">' + esc(p.name) + '</span></div>' + '<div><span class="lb">Department Name</span><span class="cl">:</span>' + '<span class="vl">' + esc(p.department || '') + '</span></div>' + '</div>' + '<table class="ts"><thead><tr>' + '<th class="w-no">NO</th><th class="w-sh">SHIFT</th>' + '<th class="w-dt">DATETIME IN</th><th class="w-lo">LOCATION IN</th>' + '<th class="w-dt">DATETIME OUT</th><th class="w-lo">LOCATION OUT</th>' + '<th class="w-br">BREAK HOUR</th><th class="w-br">TOTAL BREAK</th>' + '<th class="w-hr">TOTAL HOUR</th><th class="w-hr">ACTUAL WORKING HOUR</th>' + '</tr></thead><tbody>' + (rows || '<tr><td class="c empty" colspan="10">' + 'No sessions in this period</td></tr>') + '</tbody><tfoot><tr class="tot">' + '<td colspan="6" class="r">OVERALL TOTAL</td>' + '<td class="c"></td>' + '<td class="c">' + esc(p.totalBreak || '00:00:00') + '</td>' + '<td class="c">' + esc(p.totalHour || '') + '</td>' + '<td class="c">' + esc(p.actualHour || '') + '</td>' + '</tr></tfoot></table>' + '<table class="nt"><thead><tr>' + '<th>NAME</th><th>DATE</th><th>CLOCK IN NOTES</th>' + '<th>CLOCK OUT NOTES</th><th>TIMEOFF</th>' + '</tr></thead><tbody>' + (notes || '<tr><td class="c none" colspan="5">No notes available</td></tr>') + '</tbody></table>' + '<div class="ft">This is a computer-generated document. ' + 'No signature is required.</div>' + '</section>';
+  }).join('');
+  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Attendance timesheet ' + esc(rangeLabel) + '</title>\n' + '<style>\n'
+  // Landscape, because ten columns with two address columns in them will
+  // not read at portrait width -- which is the shape of the sample too.
+  + '@page{size:A4 landscape;margin:10mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n'
+  // Browsers drop background colours when printing unless told not to, and
+  // the header band and the OVERALL TOTAL row ARE the layout.
+  + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7.5pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.blk{max-width:297mm;margin:0 auto 18px;background:#fff;padding:10mm;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.brk{break-before:page;page-break-before:always}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:9pt}\n' + '.ttl{font-size:9.5pt;font-weight:700;letter-spacing:.1px}\n' + '.gen{font-size:8pt;font-weight:700}\n' + '.who{margin-bottom:9pt;line-height:1.75}\n' + '.who .lb{display:inline-block;width:110pt;font-size:8pt}\n' + '.who .cl{display:inline-block;width:10pt}\n' + '.who .vl{font-size:8pt}\n' + 'table{width:100%;border-collapse:collapse;table-layout:fixed}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.6pt solid #b0b0b0;padding:3.5pt 3pt;vertical-align:middle;' + 'word-wrap:break-word;overflow-wrap:break-word}\n' + 'th{background:#efefef;font-size:6.8pt;font-weight:700;text-align:center;' + 'letter-spacing:.2px;line-height:1.25}\n' + 'td{font-size:7pt;line-height:1.35}\n' + '.c{text-align:center}.r{text-align:right;font-weight:700}\n' + '.sh{font-size:6.8pt}\n' + '.loc{text-align:center;font-size:6.6pt;line-height:1.3}\n' + '.d{font-size:7pt}.t{font-size:7pt}.g{font-size:6.6pt}\n' + '.tot{background:#dcdcdc}\n' + '.tot td{font-weight:700;font-size:7pt}\n' + '.empty,.none{color:#555;padding:9pt 3pt}\n'
+  // The ten columns, at the sample's proportions.
+  + '.w-no{width:3.2%}.w-sh{width:6.5%}.w-dt{width:11%}.w-lo{width:17%}\n' + '.w-br{width:7.5%}.w-hr{width:9%}\n' + '.nt{margin-top:14pt}\n' + '.nt th{font-size:6.8pt}\n' + '.ft{margin-top:16pt;text-align:center;font-size:6.8pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body>' + blocks + '</body></html>';
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => {
+    try {
+      w.print();
+    } catch (_) {}
+  }, 350);
+}
 function printReplacementTracker(rows, st, trackedFrom, filterLabel) {
   const w = window.open('', '_blank');
   if (!w) {
@@ -32474,10 +32623,14 @@ function AttendanceReportView({
   // checking a week here has the roster open beside it, and a date
   // written two ways between the two screens is a date they have to
   // convert in their head before they can compare anything.
+  // ONE DATE FORMAT ACROSS THE WHOLE REPORT, and it is the office's own:
+  // 01-11-26, dashes, month not padded. The masterfile is laid beside
+  // the sheet it replaces and the posting is read beside the masterfile;
+  // a second spelling anywhere in that chain is a date somebody has to
+  // convert in their head before they can compare two of our own pages.
   const rosterDay = ds => {
     const d = fromDateStr(ds);
-    const p2 = n => String(n).padStart(2, '0');
-    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + String(d.getFullYear()).slice(2) + ' ' + DOWFULL[d.getDay()];
+    return String(d.getDate()).padStart(2, '0') + '-' + (d.getMonth() + 1) + '-' + String(d.getFullYear()).slice(2) + ' ' + DOWFULL[d.getDay()];
   };
   const SESSION_STATE = {
     clean: 'Complete',
@@ -32859,6 +33012,13 @@ function AttendanceReportView({
       return l.short_code || l.name || '—';
     };
 
+    // crew -> the ISO weekdays they are normally off. Absent means
+    // nobody has said, which is not the same as "works every day".
+    const restDays = {};
+    (employees || []).forEach(e => {
+      if (Array.isArray(e.rest_days) && e.rest_days.length) restDays[e.id] = e.rest_days.map(Number);
+    });
+
     // Everybody who appears in the period at all: rostered, on leave, or
     // on the books and idle. An instructor who was off all month is a
     // row of OFF, which is information -- a missing row is a question.
@@ -32887,6 +33047,10 @@ function AttendanceReportView({
     Object.values(byCrewDay).forEach(list => list.sort((a, b) => String(a.start_time).localeCompare(String(b.start_time))));
     const rows = days.map(d => {
       const hol = holidayByDate[d] || null;
+      // ISO weekday: 1 = Monday .. 7 = Sunday, the same numbering the
+      // rest_days column uses, so nobody has to convert between two
+      // schemes to answer one question.
+      const isoDow = (fromDateStr(d).getDay() + 6) % 7 + 1;
       const cells = staff.map(e => {
         const list = byCrewDay[e.id + '|' + d] || [];
         const lv = leaveByDay[e.id + '|' + d] || null;
@@ -32899,6 +33063,13 @@ function AttendanceReportView({
           return {
             venue: f.kind === 'leave' ? lv && lv.code || 'LV' : venueOf(sh.location_id),
             hours: f.kind === 'leave' ? null : hoursOf(sh),
+            // The purple in the hand-kept sheet: a gala, a school
+            // event, paid as an agreed sum on top of the day. The
+            // HOURS STILL COUNT -- it was still time at a pool,
+            // and leaving it out would take an eight-hour day
+            // under the Act's limit by sleight of hand.
+            lumpsum: sh.lumpsum_amount != null ? Number(sh.lumpsum_amount) : null,
+            lumpsumNote: sh.lumpsum_note || null,
             kind: f.kind
           };
         });
@@ -32907,11 +33078,20 @@ function AttendanceReportView({
         if (!sessions.length) {
           empty = lv ? lv.code : hol ? 'PH' : 'OFF';
         }
+        // ── WORKED A REST DAY ──────────────────────────────────────
+        // The yellow in the hand-kept sheet. Only where rest days have
+        // actually been recorded for this person: with none set the
+        // answer is not known, and colouring every Sunday on a guess
+        // would say something false in a document people are paid from.
+        const rd = restDays[e.id];
+        const restWorked = !!(rd && rd.indexOf(isoDow) >= 0 && sessions.some(x => x.kind !== 'leave'));
         return {
           crew_id: e.id,
           sessions,
           empty,
           hours: worked,
+          restWorked,
+          isRestDay: !!(rd && rd.indexOf(isoDow) >= 0),
           onLeave: !!lv,
           leaveCode: lv ? lv.code : null
         };
@@ -32919,16 +33099,19 @@ function AttendanceReportView({
       return {
         date: d,
         dow: DOW3[fromDateStr(d).getDay()],
+        // THE OFFICE'S OWN FORMAT, to the dash: 01-11-26. Written any
+        // other way it is a date somebody has to convert in their head
+        // before they can lay this beside the sheet it replaces.
         pretty: (() => {
           const x = fromDateStr(d);
-          const p2 = n => String(n).padStart(2, '0');
-          return p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + String(x.getFullYear()).slice(2);
+          return String(x.getDate()).padStart(2, '0') + '-' + (x.getMonth() + 1) + '-' + String(x.getFullYear()).slice(2);
         })(),
         holiday: hol ? hol.name || 'Public holiday' : null,
         holidayKind: hol ? hol.kind : null,
         // How many session rows this day needs. One at minimum, so an
         // empty day still has a line to say OFF on.
         depth: Math.max(1, ...cells.map(c => c.sessions.length), 1),
+        inCount: cells.filter(c => c.sessions.some(x => x.kind !== 'leave')).length,
         cells
       };
     });
@@ -32956,13 +33139,19 @@ function AttendanceReportView({
         dWorked
       };
     });
+
+    // How many of the people on this grid have no rest days recorded.
+    // Printed on the sheet, because an uncoloured row has two possible
+    // meanings and only one of them is "they never worked a rest day".
+    const restUnset = staff.filter(e => !restDays[e.id]).length;
     return {
       days,
       staff,
       rows,
-      totals
+      totals,
+      restUnset
     };
-  }, [shifts, empById, locById, leaveByDay, holidayByDate, alertsByShift, from, to]);
+  }, [shifts, employees, empById, locById, leaveByDay, holidayByDate, alertsByShift, from, to]);
   const sheet = useMemo(() => {
     const days = [];
     for (let k = from; k <= to; k = addDays(k, 1)) days.push(fromDateStr(k));
@@ -33561,6 +33750,75 @@ function AttendanceReportView({
     }
     XLSX.writeFile(wb, `attendance_${from}_to_${to}.xlsx`);
   }
+
+  // ── WHAT THE PRINTED TIMESHEET IS MADE OF ──────────────────────────
+  // The sample's ten columns, filled from the sessions and the punches.
+  // Only the rows a timesheet is for: a session nobody attended is not a
+  // line on a record of hours worked, it is a line on the Exceptions
+  // sheet, and putting it here with blank times reads as a tap that
+  // failed rather than a class that did not happen.
+  const hhmmss = h => {
+    if (h == null) return '';
+    const t = Math.max(0, Math.round(h * 3600));
+    const p2 = n => String(n).padStart(2, '0');
+    return p2(Math.floor(t / 3600)) + ':' + p2(Math.floor(t / 60) % 60) + ':' + p2(t % 60);
+  };
+  const dmy = ds => {
+    const d = fromDateStr(ds);
+    const p2 = n => String(n).padStart(2, '0');
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear();
+  };
+  const ampm = hm => {
+    if (!hm) return '';
+    const [H, M] = String(hm).split(':').map(Number);
+    const ap = H < 12 ? 'AM' : 'PM';
+    const h12 = H % 12 === 0 ? 12 : H % 12;
+    return String(h12).padStart(2, '0') + ':' + String(M).padStart(2, '0') + ' ' + ap;
+  };
+  function timesheetPeople() {
+    return posting.map(w => {
+      const e = empById[w.crew_id] || {};
+      const rows = [];
+      let sched = 0,
+        actual = 0;
+      w.weekList.forEach(wk => wk.dayList.forEach(dy => dy.rows.forEach(r => {
+        if (r.kind === 'leave') return;
+        sched += r.sched;
+        if (r.actual != null) actual += r.actual;
+        rows.push({
+          shift: r.category && r.category !== '—' ? r.category : 'Default Shift',
+          inDate: dmy(r.date),
+          inTime: ampm(r.inAt),
+          // The sample's own words, and they are a verdict rather than a
+          // time: Late, Early, or Look Good.
+          inTag: r.inAt ? r.lateMin > 0 ? 'Late' : 'Look Good' : 'No check-in',
+          inLoc: r.location,
+          outDate: r.outAt ? dmy(r.date) : '',
+          outTime: ampm(r.outAt),
+          outTag: r.outAt ? r.earlyMin > 0 ? 'Early' : 'Look Good' : 'No check-out',
+          outLoc: r.outAt ? r.location : '',
+          breakHour: '',
+          totalBreak: '00:00:00',
+          // TOTAL HOUR is the roster and ACTUAL is the clock, which is
+          // the distinction the whole report turns on. Where nobody
+          // tapped there is no actual, and a dash says so rather than a
+          // zero, which would read as a session worked in no time at all.
+          totalHour: hhmmss(r.sched),
+          actualHour: r.actual == null ? '—' : hhmmss(r.actual)
+        });
+      })));
+      return {
+        crew_id: w.crew_id,
+        name: w.worker,
+        department: e.department || 'Instructor',
+        rows,
+        totalBreak: '00:00:00',
+        totalHour: hhmmss(sched),
+        actualHour: w.actualKnown ? hhmmss(actual) : '—',
+        notes: []
+      };
+    });
+  }
   const step = n => {
     if (mode === 'week') setAnchor(addDays(anchor, n * 7));else {
       const d = fromDateStr(anchor);
@@ -33620,6 +33878,18 @@ function AttendanceReportView({
       gap: 6
     }
   }, /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    disabled: !masterfile.rows.length,
+    title: "The month grid, in the office's own layout — print or save as PDF",
+    onClick: () => printMasterfileGrid(masterfile, rangeLabel, from + ' to ' + to, {
+      restUnset: masterfile.restUnset
+    })
+  }, "⎙ Masterfile"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    disabled: !posting.length,
+    title: "One timesheet per instructor, in the printed layout — print or save as PDF",
+    onClick: () => printAttendanceTimesheets(timesheetPeople(), rangeLabel, dmy(from) + ' - ' + dmy(to))
+  }, "⎙ Timesheets"), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     onClick: exportCSV,
     disabled: !rows.length
