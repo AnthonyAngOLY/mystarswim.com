@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 39;
+  var BUILD = 40;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -2676,7 +2676,11 @@
   var hrLeaveTypes = [];
   function loadLeaveTypes() {
     if (hrLeaveTypes.length) return Promise.resolve(hrLeaveTypes);
-    return api('/rest/v1/leave_types?select=id,code,label,is_active'
+    // is_paid, because unpaid leave has to say what comes off the pay and
+    // the database refuses it otherwise. Without this column the sheet
+    // could not tell which kinds need asking, and the reviewer would meet
+    // a refusal with no control on screen to answer it.
+    return api('/rest/v1/leave_types?select=id,code,label,is_active,is_paid'
                + '&is_active=eq.true&order=sort_order.asc')
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (rows) { hrLeaveTypes = rows || []; return hrLeaveTypes; })
@@ -2835,11 +2839,33 @@
       + '<div id="alLeaveWrap" class="hidden">'
       +   '<label for="alLeaveType">Kind of leave</label>'
       +   '<select id="alLeaveType"></select>'
-      +   '<label for="alLeaveScope">How much of the day</label>'
-      +   '<select id="alLeaveScope">'
-      +     '<option value="session">Just this session</option>'
-      +     '<option value="day">Every session they missed that day</option></select>'
+      +   '<p class="sub" id="alLeaveBal" style="margin:6px 0 0"></p>'
+      // ── WHICH SESSIONS, AS A LIST WITH TICKS ──────────────────────
+      // This was a dropdown of two shapes: just this one, or every
+      // session they missed that day. A coach who rings in at noon
+      // having taught the morning and being due again at four fits
+      // neither -- the first leaves the four o'clock to raise its own
+      // alert tonight and be settled tomorrow by somebody with no idea
+      // it was the same phone call, and the second has no way to leave
+      // the morning alone.
+      //
+      // THE SAME CONTROL AS THE OFFICE SCREEN, on purpose. Two reviewers
+      // with differently shaped choices give differently shaped answers
+      // to the same morning.
+      +   '<label>Which sessions</label>'
+      +   '<div id="alLeaveList" class="pick-list"></div>'
       +   '<p class="sub" id="alLeaveHint" style="margin:6px 0 0"></p>'
+      // Shown only for a kind that is unpaid. It is the one sort of
+      // leave that is a pay decision, and before this the session went
+      // to on_leave with the deduction left as it was -- an unpaid day
+      // paid in full.
+      +   '<div id="alLeavePayWrap" class="hidden">'
+      +     '<label for="alLeavePay">How much pay comes off</label>'
+      +     '<select id="alLeavePay">'
+      +       '<option value="full">Deduct full day pay</option>'
+      +       '<option value="half">Deduct half day pay</option></select>'
+      +     '<p class="sub" id="alLeavePayHint" style="margin:6px 0 0"></p>'
+      +   '</div>'
       + '</div>'
       + '<div id="alRosterWrap" class="hidden">'
       +   '<label for="alStart">Starts</label>'
@@ -2934,6 +2960,9 @@
     // were AT -- the database refuses to mark one as leave, so offering it
     // would be an action whose only outcome is an error.
     var dayShifts = [];
+    // Every session that day, markable or not: the denominator of the
+    // fraction, which the markable ones alone cannot give.
+    var dayAll = [];
     function setMode(m) {
       mode = m;
       $('alRoutes').classList.toggle('hidden', m !== 'settle');
@@ -2946,36 +2975,119 @@
       $('alCancel').textContent = m === 'settle' ? 'Cancel' : 'Back';
       err('');
     }
-    function scopeHint() {
-      var n = dayShifts.length;
-      $('alLeaveHint').textContent = $('alLeaveScope').value === 'day'
-        ? n + ' session' + (n === 1 ? '' : 's') + ' that day have no check-in. '
-          + 'Half a day of MC is ordinary \u2014 mark only what they missed.'
-        : 'The rest of the day stays as it is.';
+    // Which of that day's sessions are ticked, by id. Opens with this
+    // one and everything after it: that is what a call at noon means,
+    // and a nine o'clock they also missed is a separate absence with its
+    // own explanation, left in the list untouched.
+    var leavePick = {};
+    function hoursOfShift(x) {
+      var a = String(x.start_time || '00:00:00').slice(0, 5).split(':');
+      var b = String(x.end_time   || '00:00:00').slice(0, 5).split(':');
+      return Math.max(0, ((+b[0] * 60 + +b[1]) - (+a[0] * 60 + +a[1])) / 60);
+    }
+    function pickedIds() {
+      return Object.keys(leavePick).filter(function (k) { return leavePick[k]; });
+    }
+    function renderLeaveList() {
+      var box = $('alLeaveList');
+      if (!box) return;
+      if (!dayShifts.length) {
+        box.innerHTML = '<p class="sub" style="margin:0;padding:8px 10px">'
+          + 'Nothing on that day can be marked. A session somebody checked in to '
+          + 'is not leave.</p>';
+      } else {
+        box.innerHTML = dayShifts.map(function (x) {
+          var self = x.id === a.shift_id;
+          return '<label class="pick-row"><input type="checkbox" data-sid="'
+            + esc(x.id) + '"' + (leavePick[x.id] ? ' checked' : '') + ' />'
+            + '<b>' + esc(hhmm(x.start_time)) + '\u2013' + esc(hhmm(x.end_time))
+            + '</b><span class="sub">' + hoursOfShift(x) + 'h'
+            + (self ? ' \u00b7 this alert' : '') + '</span></label>';
+        }).join('');
+        Array.prototype.forEach.call(box.querySelectorAll('input[data-sid]'),
+          function (el) {
+            el.addEventListener('change', function () {
+              leavePick[el.getAttribute('data-sid')] = el.checked;
+              leaveHint();
+            });
+          });
+      }
+      leaveHint();
+    }
+    // THE FRACTION IS OVER EVERY SESSION THAT DAY, punched or not, which
+    // is what the database records against the leave. Working it out any
+    // other way would put a number on screen the leave record will not
+    // carry.
+    function leaveHint() {
+      var n = pickedIds().length;
+      var all = 0, got = 0;
+      dayAll.forEach(function (x) { all += hoursOfShift(x); });
+      dayShifts.forEach(function (x) {
+        if (leavePick[x.id]) got += hoursOfShift(x); });
+      var frac = all > 0 ? Math.round((got / all) * 10) / 10 : 0;
+      $('alLeaveHint').textContent = n + ' of ' + dayShifts.length + ' ticked'
+        + (all > 0 ? ' \u00b7 ' + frac + ' of a day recorded, which is ' + got
+                     + 'h of the ' + all + 'h rostered that day' : '');
+      var t = currentLeaveType();
+      var unpaid = !!t && t.is_paid === false;
+      $('alLeavePayWrap').classList.toggle('hidden', !unpaid);
+      if (unpaid) {
+        $('alLeavePayHint').textContent = $('alLeavePay').value === 'half'
+          ? 'Half of the ' + got + 'h ticked comes off.'
+          : 'All ' + got + 'h ticked come off.';
+      }
+      $('alLeaveBal').textContent = unpaid
+        ? t.label + ' is unpaid, so this has to say what comes off.'
+        : '';
+    }
+    function currentLeaveType() {
+      var id = $('alLeaveType').value;
+      return hrLeaveTypes.filter(function (t) { return t.id === id; })[0] || null;
     }
     $('alToLeave').addEventListener('click', function () {
       loadLeaveTypes().then(function (types) {
         var mc = types.filter(function (t) { return /^MC$/i.test(t.code || ''); })[0];
         $('alLeaveType').innerHTML = types.map(function (t) {
-          return '<option value="' + esc(t.id) + '">' + esc(t.label) + '</option>';
+          return '<option value="' + esc(t.id) + '">' + esc(t.label)
+            + (t.is_paid === false ? ' (unpaid)' : '') + '</option>';
         }).join('');
         if (mc) $('alLeaveType').value = mc.id;
         setMode('leave');
-        // The rest of that person's day, so "every session they missed"
-        // means something. Fetched now rather than held: the HR list
-        // carries alerts, not the roster around them.
-        api('/rest/v1/shifts?select=id,status,is_void'
+        // That person's whole day. Fetched now rather than held: the HR
+        // list carries alerts, not the roster around them.
+        //
+        // EVERY SESSION, not only the markable ones, because the
+        // fraction the database records is over all of them -- a morning
+        // they taught is in the denominator, and leaving it out would
+        // show the afternoon as a whole day off.
+        api('/rest/v1/shifts?select=id,status,is_void,start_time,end_time'
             + '&crew_id=eq.' + encodeURIComponent(a.crew_id)
             + '&shift_date=eq.' + encodeURIComponent(snap.shift_date)
-            + '&is_void=eq.false'
-            + '&status=in.(scheduled,absent,geofence_flag)')
+            + '&is_void=eq.false&order=start_time.asc')
           .then(function (r) { return r.ok ? r.json() : []; })
-          .then(function (rows) { dayShifts = rows || []; scopeHint(); })
-          .catch(function () { dayShifts = []; scopeHint(); });
-        scopeHint();
+          .then(function (rows) { setDay(rows || []); })
+          .catch(function () { setDay([]); });
+        setDay([]);
       });
     });
-    $('alLeaveScope').addEventListener('change', scopeHint);
+    // The rest of that day, ticked. A call at noon covers the noon
+    // session and the four o'clock; it does not explain a nine o'clock
+    // they also missed, which stays in the list for the reviewer to tick
+    // if it belongs.
+    function setDay(rows) {
+      dayAll = rows;
+      dayShifts = rows.filter(function (x) {
+        return ['scheduled', 'absent', 'geofence_flag'].indexOf(x.status) >= 0;
+      });
+      leavePick = {};
+      dayShifts.forEach(function (x) {
+        if (String(x.start_time || '') >= String(snap.start_time || ''))
+          leavePick[x.id] = true;
+      });
+      renderLeaveList();
+    }
+    $('alLeaveType').addEventListener('change', leaveHint);
+    $('alLeavePay').addEventListener('change', leaveHint);
     $('alToRoster').addEventListener('click', function () { setMode('roster'); });
     $('alCancel').addEventListener('click', function () {
       if (mode !== 'settle') { setMode('settle'); return; }
@@ -2987,16 +3099,24 @@
 
       // ── This was leave ─────────────────────────────────────────────
       if (mode === 'leave') {
-        var ids = $('alLeaveScope').value === 'day'
-          ? dayShifts.map(function (x) { return x.id; })
-          : [a.shift_id];
-        if (!ids.length) { err('Nothing on that day can be marked.'); return; }
+        var ids = pickedIds();
+        if (!ids.length) {
+          err('Tick at least one session. Nothing is marked otherwise.'); return; }
+        // Only an unpaid kind carries a deduction. Sent with a paid one
+        // it is refused rather than ignored, so it is not sent at all.
+        var lt = currentLeaveType();
+        var pay = (lt && lt.is_paid === false) ? $('alLeavePay').value : null;
         btn0.disabled = true; btn0.textContent = 'Marking…'; err('');
         rpc('mark_sessions_as_leave', {
           p_shift_ids: ids, p_leave_type_id: $('alLeaveType').value,
-          p_note: ($('alNote').value || '').trim() || null
+          p_note: ($('alNote').value || '').trim() || null,
+          p_pay_treatment: pay
         }).then(function () { closeSheet(); loadHrAlerts(); })
           .catch(function (e) {
+            // THE SHEET STAYS OPEN, carrying what the database said. An
+            // allowance that is spent comes back with the figures in it
+            // and unpaid leave named as the way out, and the reviewer
+            // picks again from here with their ticks still set.
             btn0.disabled = false; btn0.textContent = 'Mark as leave';
             err(e.message || 'Could not mark that.');
           });

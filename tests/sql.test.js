@@ -3030,6 +3030,49 @@ const FILES = [
   // constraints are what matter here: a weekday outside 1..7 would
   // colour the wrong column of a month grid, and a nil or negative lump
   // sum would print as a payment that is not one.
+  // ── What each instructor is paid ─────────────────────────────────────
+  // Two figures and no history. The constraints are what matter: a nil
+  // or negative rate would compute silently into a payslip and read as a
+  // deliberate decision that somebody works for free, where NULL reads
+  // as nobody having said yet -- which is the truth until the office
+  // types one.
+  { file: 'supabase_instructor_rates.sql',
+    probe: () => {
+      const E = (q(`select id from admin_employees limit 1`) || '').trim();
+      if (!E) throw new Error('no crew row to test against');
+      try {
+        q(`update admin_employees set monthly_salary = 3200.50, session_rate = 45
+            where id = '${E}'`);
+        if (q(`select monthly_salary from admin_employees where id = '${E}'`) !== '3200.50')
+          throw new Error('a salary did not store to two decimal places');
+        if (q(`select session_rate from admin_employees where id = '${E}'`) !== '45.00')
+          throw new Error('a session rate did not store to two decimal places');
+
+        for (const col of ['monthly_salary', 'session_rate']) {
+          for (const bad of ['0', '-10']) {
+            let took = false;
+            try { q(`update admin_employees set ${col} = ${bad} where id = '${E}'`);
+                  took = true; } catch (_) {}
+            if (took)
+              throw new Error(col + ' accepted ' + bad + '. Nought is not a rate: it '
+                + 'would read as a deliberate decision that somebody works for free, '
+                + 'and compute into a payslip without anyone noticing. Absent is NULL.');
+          }
+        }
+
+        // NULL IS HOW "NOT AGREED" IS SAID, and it has to be allowed or
+        // every crew member would need a figure invented for them.
+        q(`update admin_employees set monthly_salary = null, session_rate = null
+            where id = '${E}'`);
+        if (q(`select monthly_salary is null and session_rate is null
+                 from admin_employees where id = '${E}'`) !== 't')
+          throw new Error('a rate cannot be left unsaid');
+      } finally {
+        q(`update admin_employees set monthly_salary = null, session_rate = null
+            where id = '${E}'`);
+      }
+    } },
+
   { file: 'supabase_rest_days_and_lumpsum.sql',
     probe: () => {
       const E = (q(`select id from admin_employees limit 1`) || '').trim();
@@ -4292,6 +4335,153 @@ const FILES = [
       callableByWorkerNotPublic('carry_leave_forward(uuid, uuid, integer, numeric, text)');
       callableByWorkerNotPublic('get_my_leave_balances(integer)');
     } },
+  // ── Last-minute leave: what it costs, and what it draws on ───────────
+  // THE REGRESSION THIS FILE COULD HAVE CAUSED IS TESTED FIRST, because
+  // it is the one nothing would have shown. mark_sessions_as_leave was
+  // created by supabase_attendance_corrections.sql and then RE-CREATED by
+  // supabase_alert_leave_kind.sql to stamp alerts.leave_type_id. A new
+  // body built on the earlier file installs cleanly, passes every test
+  // about leave, and silently stops writing that column -- and the pill
+  // on every settled absence goes blank with nothing to say why.
+  //
+  // The rest is the two things the dialog could not say: whether the
+  // person has the leave to spend, and how much pay an unpaid day costs.
+  // A refusal has to leave NOTHING BEHIND, which is why the overdraw is
+  // measured after the records are written and undone by the raise: the
+  // arithmetic is worked once, and the alternative is two reckonings
+  // that disagree the day somebody changes how a fraction is counted.
+  { file: 'supabase_last_minute_leave.sql',
+    probe: () => {
+      const emp = q(`select id from admin_employees limit 1`);
+      const loc = q(`select id from locations limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      q(`update _test_state set crew = '${emp}', att_admin = true`);
+
+      // ── THE OLD ARITY IS GONE ────────────────────────────────────────
+      // create or replace at a different argument count makes an
+      // OVERLOAD, not a replacement. Left standing, every three-argument
+      // call from an installed build would land on the old body, which
+      // knows nothing of entitlements or unpaid pay -- and would look
+      // exactly like this file not working.
+      if (q(`select to_regprocedure('public.mark_sessions_as_leave(uuid[],uuid,text)')
+               is null`) !== 't')
+        throw new Error('the three-argument version is still installed beside the new '
+          + 'one, so an old build still reaches a body with none of this in it');
+
+      const al = q(`insert into leave_types (code, label, is_paid, default_cap_days)
+                    values ('TAL','Annual leave (test)', true, 8)
+                    on conflict (code) do update set label = excluded.label,
+                      is_paid = excluded.is_paid returning id`);
+      const ul = q(`insert into leave_types (code, label, is_paid)
+                    values ('TUL','Unpaid leave (test)', false)
+                    on conflict (code) do update set label = excluded.label,
+                      is_paid = excluded.is_paid returning id`);
+      const mk = (d) => q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', date '${d}', '09:00', '12:00', '${loc}', '${cat}', 'absent')
+          returning id`);
+
+      // ── UNPAID LEAVE HAS TO SAY HOW MUCH ─────────────────────────────
+      // It is the one kind of leave that is a pay decision, and before
+      // this the session went to on_leave with the deduction field left
+      // as it was -- so an unpaid day quietly paid in full.
+      const s1 = mk('2027-03-02');
+      let mute = false;
+      try { q(`select mark_sessions_as_leave(array['${s1}']::uuid[], '${ul}', null)`); }
+      catch (e) { mute = /how much pay comes off/.test(String(e.message)); }
+      if (!mute)
+        throw new Error('unpaid leave was marked without saying what came off the pay, '
+          + 'which is an unpaid day paid in full');
+
+      // ── AND PAID LEAVE MUST NOT ──────────────────────────────────────
+      // Refused rather than ignored: dropping it silently would pay the
+      // person in full while the reviewer believed they had docked them.
+      let contra = false;
+      try { q(`select mark_sessions_as_leave(array['${s1}']::uuid[], '${al}',
+                 null, 'full')`); }
+      catch (e) { contra = /no deduction to make/.test(String(e.message)); }
+      if (!contra)
+        throw new Error('a deduction was accepted against paid leave');
+
+      // ── HALF A DAY UNPAID REACHES THE SESSION AND THE ALERT ──────────
+      q(`insert into alerts (shift_id, crew_id, type)
+         values ('${s1}','${emp}','absent')`);
+      const out = JSON.parse(q(`select mark_sessions_as_leave(array['${s1}']::uuid[],
+                                 '${ul}', 'Called in at eight', 'half')`));
+      if (out.pay_treatment !== 'half')
+        throw new Error('the call did not report what came off: ' + JSON.stringify(out));
+      if (q(`select pay_treatment from shifts where id = '${s1}'`) !== 'half')
+        throw new Error('the deduction never reached the session, so the report that '
+          + 'reads attendance_pay_factor off it pays the day in full');
+      if (q(`select pay_treatment from alerts where shift_id = '${s1}'`) !== 'half')
+        throw new Error('the alert does not carry the deduction it was settled at');
+      // THE COLUMN A BODY BUILT ON THE OLDER FILE WOULD HAVE STOPPED
+      // WRITING. Everything else here would still have passed.
+      if (q(`select leave_type_id from alerts where shift_id = '${s1}'`) !== ul)
+        throw new Error('the alert no longer names WHICH leave it was settled as -- '
+          + 'supabase_alert_leave_kind.sql added that column and this body dropped it');
+
+      // ── NO ENTITLEMENT ENTERED, NOTHING REFUSED ──────────────────────
+      // An office that has not typed an allowance has not said what it
+      // is, and a number invented here to refuse against would stop a
+      // real day being recorded on the strength of a guess.
+      //
+      // THREE ARGUMENTS ON PURPOSE: an installed phone still calls it
+      // that way, and the fourth is appended with a default so that it
+      // lands here rather than on nothing at all.
+      q(`delete from leave_entitlements
+          where crew_id = '${emp}' and leave_type_id = '${al}'`);
+      const s2 = mk('2027-03-03');
+      q(`select mark_sessions_as_leave(array['${s2}']::uuid[], '${al}', null)`);
+      if (q(`select status from shifts where id = '${s2}'`) !== 'on_leave')
+        throw new Error('a three-argument call no longer marks anything, so every '
+          + 'installed build has stopped working');
+      if (q(`select pay_treatment from shifts where id = '${s2}'`) !== 'none')
+        throw new Error('paid leave did not clear the deduction on the session');
+
+      // ── AN ALLOWANCE WITH ROOM IN IT IS NOT REFUSED ──────────────────
+      q(`insert into leave_entitlements (crew_id, leave_type_id, year, days_given)
+         values ('${emp}','${al}', 2027, 3)
+         on conflict (crew_id, leave_type_id, year)
+         do update set days_given = 3, days_taken_before = 0`);
+      const s3 = mk('2027-03-04');
+      q(`select mark_sessions_as_leave(array['${s3}']::uuid[], '${al}', null)`);
+      if (q(`select status from shifts where id = '${s3}'`) !== 'on_leave')
+        throw new Error('leave was refused on an allowance with two days left in it');
+
+      // ── AND ONE THAT IS SPENT IS, LEAVING NOTHING BEHIND ─────────────
+      // Two days used against an allowance of two. The third overdraws.
+      q(`update leave_entitlements set days_given = 2, days_taken_before = 0
+          where crew_id = '${emp}' and leave_type_id = '${al}' and year = 2027`);
+      const s4 = mk('2027-03-05');
+      const reqBefore = q(`select count(*) from leave_requests
+                            where crew_id = '${emp}' and leave_type_id = '${al}'`);
+      let over = false;
+      try { q(`select mark_sessions_as_leave(array['${s4}']::uuid[], '${al}', null)`); }
+      catch (e) { over = /has no .* left for 2027/.test(String(e.message)); }
+      if (!over)
+        throw new Error('annual leave was marked on somebody with none left, which is '
+          + 'a balance that goes negative and is found at year end or not at all');
+      // THE WHOLE POINT OF MEASURING AFTER THE WRITE. If the raise did
+      // not undo them, the refusal would still have spent the day.
+      if (q(`select count(*) from leave_requests
+               where crew_id = '${emp}' and leave_type_id = '${al}'`) !== reqBefore)
+        throw new Error('the refusal left a leave record behind, so a marking that was '
+          + 'refused still came off the allowance');
+      if (q(`select status from shifts where id = '${s4}'`) !== 'absent')
+        throw new Error('the refusal left the session on leave');
+
+      // ── AND UNPAID LEAVE IS THE WAY OUT, WHICH IS WHAT THE MESSAGE SAYS
+      q(`select mark_sessions_as_leave(array['${s4}']::uuid[], '${ul}', null, 'full')`);
+      if (q(`select status from shifts where id = '${s4}'`) !== 'on_leave')
+        throw new Error('the alternative the refusal names does not work');
+      if (q(`select pay_treatment from shifts where id = '${s4}'`) !== 'full')
+        throw new Error('a full day unpaid did not come off');
+
+      callableByWorkerNotPublic('mark_sessions_as_leave(uuid[], uuid, text, text)');
+      mayCall('mark_sessions_as_leave(uuid[], uuid, text, text)');
+    } },
+
   { file: 'supabase_module_visibility.sql',
     probe: () => {
       // The check constraint is the whole point: hiding Settings takes

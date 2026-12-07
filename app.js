@@ -2258,10 +2258,17 @@ function App({ currentUser, onLogout }){
   // attResolveAlert: the database does the whole job in one call and
   // closes the alert itself. Doing half of it here and half there is how
   // a session ends up on leave with its absence alert still open.
-  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note){
+  // payTreatment is 'full' or 'half' for a leave type that is not paid,
+  // and is left out for one that is. The database refuses the wrong
+  // combination either way -- a deduction against medical leave, or an
+  // unpaid day that does not say what comes off -- because a rule that
+  // lives only in a dialog is one a stray call skips.
+  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note, payTreatment){
     await rpcCall('mark_sessions_as_leave', {
-      p_shift_ids: shiftIds, p_leave_type_id: leaveTypeId, p_note: note || null });
+      p_shift_ids: shiftIds, p_leave_type_id: leaveTypeId, p_note: note || null,
+      p_pay_treatment: payTreatment || null });
     await loadAttendanceAlerts();
+    await refreshOpenAlertCount();
   }
   async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt){
     await rpcCall('correct_shift_times', {
@@ -5635,6 +5642,7 @@ function App({ currentUser, onLogout }){
           markLeave={attMarkSessionsAsLeave}
           correctTimes={attCorrectShiftTimes}
           leaveTypes={leaveTypes}
+          leaveBalances={leaveBalances}
           onRefresh={loadAttendanceAlerts}
         />}
         {!attBlocked && attendanceSection==='report' && <AttendanceReportView
@@ -19725,12 +19733,25 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
           // decision to deduct moves it.
           const as = alertsByShift[sh.id] || [];
           const asLeave = as.find(a=>a.resolution_action === 'marked_as_leave');
-          const code = f.kind === 'leave' || asLeave
+          const baseCode = f.kind === 'leave' || asLeave
             ? ((lv && lv.code)
                || (asLeave && ((asLeave.leave_types||{}).code
                                || (leaveTypeById[asLeave.leave_type_id]||{}).code))
                || 'LV')
             : null;
+          // HALF A DAY UNPAID IS NOT THE SAME CELL AS A WHOLE ONE, and
+          // on a grid somebody works a payslip out from, the difference
+          // has to be visible rather than inferred from a deduction
+          // column that is not printed. UL and UL1/2 are two different
+          // amounts of money off.
+          //
+          // Only ever on an unpaid kind: paid leave carries no deduction
+          // at all, so a half against MC would be a mark for something
+          // that cannot happen.
+          const leaveHalf = !!baseCode &&
+            ((sh.pay_treatment === 'half') ||
+             (asLeave && asLeave.pay_treatment === 'half'));
+          const code = baseCode ? (baseCode + (leaveHalf ? '\u00BD' : '')) : null;
           // THE STATUS DECIDES WHETHER THEY CAME, AND NOTHING ELSE DOES.
           // Reading it off the pay decision instead let an absence with
           // no alert against it print as a black, fulfilled 2 -- because
@@ -21095,7 +21116,7 @@ function ModulesPanel({ modules, hidden, onSave, canEdit }){
   </div>;
 }
 
-function AttendanceAlertsView({ alerts, shifts, locations, employees, categories, filter, setFilter, resolveAlert, enterPunch, markLeave, correctTimes, leaveTypes, onRefresh }){
+function AttendanceAlertsView({ alerts, shifts, locations, employees, categories, filter, setFilter, resolveAlert, enterPunch, markLeave, correctTimes, leaveTypes, leaveBalances, onRefresh }){
   const [modal,setModal]=useState(null);
   const [busy,setBusy]=useState(false);
 
@@ -21115,6 +21136,18 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
   const locById = useMemo(()=>{ const m={}; (locations||[]).forEach(l=>{m[l.id]=l;}); return m; }, [locations]);
   const shiftById = useMemo(()=>{ const m={}; (shifts||[]).forEach(x=>{m[x.id]=x;}); return m; }, [shifts]);
   const catById   = useMemo(()=>{ const m={}; (categories||[]).forEach(c=>{m[c.id]=c;}); return m; }, [categories]);
+  const ltById    = useMemo(()=>{ const m={}; (leaveTypes||[]).forEach(t=>{m[t.id]=t;}); return m; }, [leaveTypes]);
+  // What is left of an entitlement, where the office has entered one.
+  // Keyed by person, leave type and YEAR, because an allowance is a
+  // year's worth and an alert from last December is measured against
+  // last December's.
+  const balOf = useMemo(()=>{
+    const m = {};
+    (leaveBalances||[]).forEach(b=>{
+      m[b.crew_id + '|' + b.leave_type_id + '|' + b.year] = b;
+    });
+    return (crew, type, year) => m[crew + '|' + type + '|' + year] || null;
+  }, [leaveBalances]);
 
   const LABEL = {
     late:'Late check-in', early_leave:'Left early', no_checkin:'No check-in',
@@ -21198,8 +21231,30 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
   function dayCandidates(s){
     return (shifts||[]).filter(x =>
       x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void &&
-      ['scheduled','absent','geofence_flag'].indexOf(x.status) >= 0);
+      ['scheduled','absent','geofence_flag'].indexOf(x.status) >= 0)
+      .sort((a,b)=>String(a.start_time||'').localeCompare(String(b.start_time||'')));
   }
+  // What a last-minute call covers: this session and everything after it
+  // that day. Times are HH:MM:SS, so they compare as text.
+  function restOfDay(s){
+    return dayCandidates(s).filter(x =>
+      String(x.start_time||'') >= String(s.start_time||''));
+  }
+  // EVERY session that day, punched or not. The fraction the database
+  // records is the marked hours over THIS -- not over the ones that can
+  // still be marked -- so a morning they taught is in the denominator
+  // and the afternoon they missed comes out as half a day rather than a
+  // whole one. Showing the reviewer a figure worked out any other way
+  // would be showing them a number the leave record will not carry.
+  function daySessions(s){
+    return (shifts||[]).filter(x =>
+      x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void);
+  }
+  const shiftHours = x => {
+    const a = String(x.start_time||'00:00:00').slice(0,5).split(':');
+    const b = String(x.end_time  ||'00:00:00').slice(0,5).split(':');
+    return Math.max(0, ((+b[0]*60 + +b[1]) - (+a[0]*60 + +a[1])) / 60);
+  };
   // <input type="time"> wants HH:MM; the column is HH:MM:SS.
   const hhmm24 = t => String(t||'').slice(0,5);
 
@@ -21209,12 +21264,23 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
 
     if(modal.mode === 'leave'){
       if(!modal.leaveTypeId){ setModal({...modal,err:'Pick a kind of leave.'}); return; }
-      const ids = modal.scope === 'day'
-        ? dayCandidates(s).map(x=>x.id)
-        : [s.id];
-      if(!ids.length){ setModal({...modal,err:'Nothing on that day can be marked.'}); return; }
+      const ids = Object.keys(modal.pick||{}).filter(k=>(modal.pick||{})[k]);
+      if(!ids.length){
+        setModal({...modal,err:'Tick at least one session. Nothing is marked otherwise.'});
+        return; }
+      // Only an unpaid kind carries a deduction. Sending one with a paid
+      // kind is refused by the database rather than ignored, so it is not
+      // sent at all.
+      const lt = ltById[modal.leaveTypeId] || {};
+      const pay = lt.is_paid === false ? (modal.leavePay || 'full') : null;
       setBusy(true);
-      try{ await markLeave(ids, modal.leaveTypeId, remark); setModal(null); }
+      // THE DIALOG STAYS OPEN ON A REFUSAL, carrying what the database
+      // said. An allowance that is spent comes back as a sentence with
+      // the figures in it and the alternative named, and the reviewer
+      // picks again from the same screen with their ticks still set --
+      // which is the whole of what "refuse and make them pick again"
+      // means in practice.
+      try{ await markLeave(ids, modal.leaveTypeId, remark, pay); setModal(null); }
       catch(ex){ setModal({...modal, err:String(ex && ex.message || 'Could not mark that.')}); }
       finally{ setBusy(false); }
       return;
@@ -21465,7 +21531,27 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               onClick={()=>setModal({...modal, mode:'leave', err:'',
                 leaveTypeId: (leaveTypes||[]).find(t=>/^MC$/i.test(t.code||''))?.id
                            || (leaveTypes||[])[0]?.id || '',
-                scope:'session'})}>
+                // THE REST OF THAT DAY, TICKED. Somebody who rings in at
+                // noon is not coming back at four, and settling the noon
+                // session alone leaves the four o'clock to raise its own
+                // alert tonight and be settled again tomorrow by whoever
+                // is on, with no idea it was the same phone call.
+                //
+                // FROM THIS SESSION ONWARDS, though, and not the whole
+                // day: a nine o'clock they also missed is a separate
+                // absence with its own explanation, and sweeping it into
+                // this one records a reason nobody gave. It stays in the
+                // list below, untouched, for the reviewer to tick if it
+                // belongs.
+                //
+                // Ticked, not applied. Every one of them can be unticked
+                // before anything is written -- on Anthony's instruction,
+                // the reviewer picks.
+                pick: restOfDay(modal.s).reduce((m,x)=>{ m[x.id]=true; return m; }, {}),
+                // Unpaid leave has to say what comes off, and the whole
+                // day is the ordinary answer. Ignored for paid leave,
+                // where the database refuses a deduction outright.
+                leavePay:'full'})}>
               This was leave…</button>
             <button className="btn btn-ghost small"
               onClick={()=>setModal({...modal, mode:'roster', err:'',
@@ -21475,39 +21561,136 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
           </div>}
 
           {/* ── This was leave ─────────────────────────────────────── */}
-          {modal.mode==='leave' && <>
+          {modal.mode==='leave' && (()=>{
+            const lt      = ltById[modal.leaveTypeId] || {};
+            const unpaid  = lt.is_paid === false;
+            const cands   = dayCandidates(modal.s);
+            const pickSet = modal.pick || {};
+            const picked  = cands.filter(x=>pickSet[x.id]);
+            const allHrs  = daySessions(modal.s).reduce((n,x)=>n+shiftHours(x), 0);
+            const gotHrs  = picked.reduce((n,x)=>n+shiftHours(x), 0);
+            // The same arithmetic the database does, to one decimal, so
+            // the figure on screen is the figure on the leave record.
+            const frac    = allHrs > 0 ? Math.round((gotHrs/allHrs)*10)/10 : 0;
+            const day     = modal.s.shift_date || snap(modal.a).shift_date || '';
+            const year    = Number(String(day).slice(0,4)) || new Date().getFullYear();
+            const bal     = balOf(modal.s.crew_id || modal.a.crew_id,
+                                  modal.leaveTypeId, year);
+            const left    = bal ? Number(bal.days_available) : null;
+            const short   = left !== null && frac > left + 0.001;
+            const tick = (id, on) => setModal({...modal, err:'',
+              pick: Object.assign({}, pickSet, { [id]: on })});
+            return <>
             <div className="note small" style={{marginBottom:12}}>
-              The session goes on leave, the leave is recorded against this
-              person for that day, and this alert closes. A session they
+              The sessions you tick go on leave, the leave is recorded against
+              this person for that day, and their alerts close. A session they
               actually checked in to cannot be marked — correct its times
               instead.
             </div>
             <div className="field"><label>Kind of leave</label>
               <select className="input" value={modal.leaveTypeId}
-                onChange={e=>setModal({...modal,leaveTypeId:e.target.value})}>
+                onChange={e=>setModal({...modal,leaveTypeId:e.target.value,err:''})}>
                 {(leaveTypes||[]).filter(t=>t.is_active!==false).map(t=>
-                  <option key={t.id} value={t.id}>{t.label}</option>)}
-              </select></div>
-            <div className="field"><label>How much of the day</label>
-              <select className="input" value={modal.scope}
-                onChange={e=>setModal({...modal,scope:e.target.value})}>
-                <option value="session">Just this session</option>
-                <option value="day">Every session they missed that day</option>
+                  <option key={t.id} value={t.id}>{t.label}
+                    {t.is_paid===false ? ' (unpaid)' : ''}</option>)}
+              </select>
+              {/* WHAT IS LEFT, BEFORE IT IS SPENT. Shown only where the
+                  office has actually entered an allowance — there is no
+                  balance to show otherwise, and a nought invented here
+                  would read as somebody having none. The refusal itself
+                  lives in the database; this is so that it is not a
+                  surprise. */}
+              {left !== null && <div className="small"
+                style={{marginTop:5,padding:'6px 9px',borderRadius:8,
+                  background: short ? 'var(--amber-bg,#FFFBEB)' : '#F8FAFC',
+                  border: '1px solid ' + (short ? 'var(--amber-bd,#FCD34D)'
+                                                : 'var(--border)'),
+                  color: short ? 'var(--amber-tx,#B45309)' : 'inherit'}}>
+                {left} day{left===1?'':'s'} of {lt.label} left for {year}
+                {short && <> — and this would take {frac}. It will be refused;
+                  mark it as unpaid leave instead, or raise the allowance under
+                  Crew first.</>}
+              </div>}
+            </div>
+
+            {/* ── WHICH SESSIONS ───────────────────────────────────────
+                A list with ticks, not a dropdown of two shapes. The old
+                choice was "just this one" or "every session they missed
+                that day", and a coach who rings in at noon having taught
+                the morning and being due at four fits neither: the first
+                leaves the four o'clock to raise its own alert tonight,
+                and the second has no way to leave the morning alone.
+
+                Opens with this session and the ones after it ticked,
+                because that is what a call at noon means. Everything
+                earlier is in the list and untouched. */}
+            <div className="field"><label>Which sessions</label>
+              <div style={{border:'1px solid var(--border)',borderRadius:8,
+                   overflow:'hidden'}}>
+                {!cands.length && <div className="small subtle"
+                  style={{padding:'10px 11px'}}>
+                  Nothing on that day can be marked. A session somebody checked
+                  in to is not leave.
+                </div>}
+                {cands.map((x,i)=>{
+                  const self = x.id === modal.s.id;
+                  return <label key={x.id} className="small"
+                    style={{display:'flex',alignItems:'center',gap:9,
+                      padding:'8px 11px',cursor:'pointer',
+                      borderTop: i ? '1px solid var(--border)' : 'none',
+                      background: pickSet[x.id] ? '#F8FAFC' : 'transparent'}}>
+                    <input type="checkbox" checked={!!pickSet[x.id]}
+                      onChange={e=>tick(x.id, e.target.checked)} />
+                    <span style={{fontWeight: self ? 800 : 600,minWidth:96}}>
+                      {hhmm(x.start_time)}–{hhmm(x.end_time)}</span>
+                    <span className="subtle" style={{flex:1,minWidth:0,
+                      overflow:'hidden',textOverflow:'ellipsis',
+                      whiteSpace:'nowrap'}}>
+                      {(locById[x.location_id]||{}).name || '—'}
+                      {(catById[x.category_id]||{}).name
+                        ? ' · ' + (catById[x.category_id]||{}).name : ''}</span>
+                    <span className="subtle">{shiftHours(x)}h</span>
+                    {self && <span className="subtle"
+                      style={{fontWeight:700}}>this alert</span>}
+                  </label>;
+                })}
+              </div>
+              <div className="small subtle" style={{marginTop:5}}>
+                {picked.length} of {cands.length} ticked
+                {allHrs > 0 && <> · <b>{frac}</b> of a day will be recorded
+                  against {lt.label || 'leave'}, which is {gotHrs}h of the{' '}
+                  {allHrs}h rostered that day</>}
+              </div></div>
+
+            {/* ── AND WHAT IT COSTS, where the kind is unpaid ──────────
+                The one kind of leave that is a pay decision. Before this
+                the session went to on_leave and the deduction field was
+                left as it was, so an unpaid day quietly paid in full.
+
+                HALF IS HALF OF WHAT IS TICKED, not of the calendar day.
+                Tick the whole day and it is half the day; tick only the
+                evening and it is half the evening. That falls out of the
+                factor being per session, and is the only reading that
+                survives somebody ticking a subset. */}
+            {unpaid && <div className="field"><label>How much pay comes off</label>
+              <select className="input" value={modal.leavePay||'full'}
+                onChange={e=>setModal({...modal,leavePay:e.target.value,err:''})}>
+                <option value="full">Deduct full day pay</option>
+                <option value="half">Deduct half day pay</option>
               </select>
               <div className="small subtle" style={{marginTop:4}}>
-                {modal.scope==='day'
-                  ? dayCandidates(modal.s).length + ' session'
-                    + (dayCandidates(modal.s).length===1?'':'s')
-                    + ' that day have no check-in. Half a day of MC is '
-                    + 'ordinary — mark only what they missed.'
-                  : 'The rest of the day stays as it is.'}
-              </div></div>
+                {lt.label} is unpaid, so this has to be said.{' '}
+                {(modal.leavePay||'full')==='half'
+                  ? 'Half of the ' + gotHrs + 'h ticked comes off.'
+                  : 'All ' + gotHrs + 'h ticked come off.'}
+              </div></div>}
+
             <div className="field"><label>Note <span className="subtle"
               style={{fontWeight:400}}>(optional)</span></label>
               <input className="input" value={modal.remark}
                 placeholder="Called in at noon, MC to follow"
                 onChange={e=>setModal({...modal,remark:e.target.value})} /></div>
-          </>}
+          </>; })()}
 
           {/* ── The roster was wrong ───────────────────────────────── */}
           {modal.mode==='roster' && <>
@@ -24062,8 +24245,15 @@ function AdminCrewView({ employees, saveEmployee, deleteEmployee, onRefresh, loa
     {onboardReady && canManageLogins && pendingApplications === 0 && (applications||[]).length > 0 &&
       <CrewApplicationsPanel applications={applications} decide={decideApplication} />}
 
+    {/* hasRates: IS supabase_instructor_rates.sql IN YET. A loaded row
+        carries every column the table has, so the key being present is
+        the question answered -- and asking it matters because this form
+        writes every field it holds on save: two columns that are not
+        there yet would make every crew save fail, on a deploy that lands
+        before the SQL is run by hand, which is every deploy. */}
     {modal?.kind==='edit' && <AdminEmployeeModal existing={modal.data} canGrantAccess={canManageLogins}
       employmentTypes={employmentTypes} onReloadTypes={onReloadTypes}
+      hasRates={(employees||[]).some(e => e && 'session_rate' in e)}
       onSave={async d=>{ await saveEmployee(d, modal.data?.id); setModal(null); }} onClose={()=>setModal(null)} />}
     {modal?.kind==='leave' && <CrewLeaveModal employee={modal.data}
       year={leaveYear} setYear={setLeaveYear} types={leaveTypes} balances={leaveBalances}
@@ -24436,7 +24626,7 @@ function employmentTypeOptions(types, current){
 }
 
 function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess,
-                              employmentTypes, onReloadTypes }){
+                              employmentTypes, onReloadTypes, hasRates }){
   const [manageTypes, setManageTypes] = useState(false);
   const [d,setD]=useState({
     full_name: existing?.full_name||'',
@@ -24455,6 +24645,16 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess,
     bank_account: existing?.bank_account||'',
     notes: existing?.notes||''
   });
+  // KEPT OUT OF d, AND SO OUT OF THE SAVE, until the columns are there.
+  // Everything in d is written on every save; two columns that do not
+  // exist yet would fail every crew save in the office until the
+  // migration is run by hand.
+  const [rates,setRates]=useState({
+    monthly_salary: existing && existing.monthly_salary != null
+      ? String(existing.monthly_salary) : '',
+    session_rate: existing && existing.session_rate != null
+      ? String(existing.session_rate) : ''
+  });
   const [busy,setBusy]=useState(false);
   async function save(){
     if(!d.full_name.trim()){ alert('Name is required'); return; }
@@ -24470,10 +24670,29 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess,
     // a crew record that could also grant it would be a second answer to the
     // same question — which is how two sources of truth start.
     delete payload.is_admin; delete payload.is_hr;
+
+    // ── WHAT THEY ARE PAID ───────────────────────────────────────────
+    // Added only where the columns exist, so that a browser running the
+    // new bundle against a database that has not had
+    // supabase_instructor_rates.sql run yet still saves crew records
+    // rather than failing on two column names.
+    //
+    // NOUGHT IS NOT A RATE, and the database says so too. Blank clears
+    // it back to NULL, which is how "nobody has agreed one" is said; a
+    // zero would read as a decision that somebody works for free.
+    if(hasRates){
+      ['monthly_salary','session_rate'].forEach(k=>{
+        const raw = String(rates[k]==null?'':rates[k]).trim();
+        if(raw === ''){ payload[k] = null; return; }
+        const n = Number(raw);
+        payload[k] = (isFinite(n) && n > 0) ? n : null;
+      });
+    }
     await onSave(payload);
     setBusy(false);
   }
   function up(k,v){ setD({...d,[k]:v}); }
+  function upRate(k,v){ setRates({...rates,[k]:v}); }
   const esc = useEscapeClose(onClose);
   return <div className="modal-backdrop" onClick={esc.requestClose}><div className="modal-card" onClick={e=>e.stopPropagation()} style={{maxWidth:640}}>
     <div className="modal-head"><div style={{fontWeight:800,fontSize:16}}>{existing?.id?'Edit employee':'New employee'}</div><button className="btn btn-ghost small" onClick={esc.requestClose}>×</button></div>
@@ -24521,6 +24740,47 @@ function AdminEmployeeModal({ existing, onSave, onClose, canGrantAccess,
         <div className="field" style={{margin:0}}><label>Bank name</label><input className="input" value={d.bank_name} onChange={e=>up('bank_name',e.target.value)} /></div>
         <div className="field" style={{margin:0}}><label>Bank account</label><input className="input" value={d.bank_account} onChange={e=>up('bank_account',e.target.value)} /></div>
       </div>
+
+      {/* ── WHAT THEY ARE PAID ──────────────────────────────────────
+          TWO FIGURES, BECAUSE TWO THINGS ARE PAID. The salary is the
+          month, and deductions come off it. The session rate is what one
+          session is worth when it is paid on its own rather than out of
+          the salary — a rest day picked up, or part-time cover.
+
+          A full-timer who covers a session on their rest day needs BOTH,
+          and is paid the session rate ON TOP of the month.
+
+          Left blank is left unsaid, and that is a real answer. Nothing
+          is seeded and nothing is guessed: a rate invented here would
+          look deliberate, and nothing anywhere would say it was not. */}
+      <div>
+        <div style={{fontWeight:800,fontSize:13,marginBottom:6}}>What they are paid</div>
+        {!hasRates && <div className="note small">
+          These two have nowhere to go yet. Run <b>supabase_instructor_rates.sql</b>
+          {' '}in the Supabase SQL editor and they become editable here — nothing
+          else on this form is affected.
+        </div>}
+        {hasRates && <>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+            <div className="field" style={{margin:0}}><label>Monthly salary (RM)</label>
+              <input className="input" type="number" min="0" step="0.01"
+                placeholder="blank if not on a salary"
+                value={rates.monthly_salary}
+                onChange={e=>upRate('monthly_salary',e.target.value)} /></div>
+            <div className="field" style={{margin:0}}><label>Session rate (RM)</label>
+              <input className="input" type="number" min="0" step="0.01"
+                placeholder="blank if none agreed"
+                value={rates.session_rate}
+                onChange={e=>upRate('session_rate',e.target.value)} /></div>
+          </div>
+          <div className="small subtle">
+            A rest day worked and part-time cover are both paid at the session
+            rate. There is one rate per person and no history kept, so changing
+            one changes what every past month's report would say.
+          </div>
+        </>}
+      </div>
+
       <div className="field" style={{margin:0}}><label>Notes</label><textarea className="textarea" value={d.notes} onChange={e=>up('notes',e.target.value)} /></div>
       {canGrantAccess && <div style={{background:'#F8FAFC',border:'1px solid #E2E8F0',borderRadius:10,padding:'11px 13px'}}>
         <div style={{fontWeight:800,fontSize:13,marginBottom:2}}>Management access on the phone</div>

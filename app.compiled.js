@@ -3252,13 +3252,20 @@ function App({
   // attResolveAlert: the database does the whole job in one call and
   // closes the alert itself. Doing half of it here and half there is how
   // a session ends up on leave with its absence alert still open.
-  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note) {
+  // payTreatment is 'full' or 'half' for a leave type that is not paid,
+  // and is left out for one that is. The database refuses the wrong
+  // combination either way -- a deduction against medical leave, or an
+  // unpaid day that does not say what comes off -- because a rule that
+  // lives only in a dialog is one a stray call skips.
+  async function attMarkSessionsAsLeave(shiftIds, leaveTypeId, note, payTreatment) {
     await rpcCall('mark_sessions_as_leave', {
       p_shift_ids: shiftIds,
       p_leave_type_id: leaveTypeId,
-      p_note: note || null
+      p_note: note || null,
+      p_pay_treatment: payTreatment || null
     });
     await loadAttendanceAlerts();
+    await refreshOpenAlertCount();
   }
   async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt) {
     await rpcCall('correct_shift_times', {
@@ -8114,6 +8121,7 @@ function App({
     markLeave: attMarkSessionsAsLeave,
     correctTimes: attCorrectShiftTimes,
     leaveTypes: leaveTypes,
+    leaveBalances: leaveBalances,
     onRefresh: loadAttendanceAlerts
   }), !attBlocked && attendanceSection === 'report' && /*#__PURE__*/React.createElement(AttendanceReportView, {
     shifts: attReportShifts,
@@ -33199,7 +33207,18 @@ function AttendanceReportView({
           // decision to deduct moves it.
           const as = alertsByShift[sh.id] || [];
           const asLeave = as.find(a => a.resolution_action === 'marked_as_leave');
-          const code = f.kind === 'leave' || asLeave ? lv && lv.code || asLeave && ((asLeave.leave_types || {}).code || (leaveTypeById[asLeave.leave_type_id] || {}).code) || 'LV' : null;
+          const baseCode = f.kind === 'leave' || asLeave ? lv && lv.code || asLeave && ((asLeave.leave_types || {}).code || (leaveTypeById[asLeave.leave_type_id] || {}).code) || 'LV' : null;
+          // HALF A DAY UNPAID IS NOT THE SAME CELL AS A WHOLE ONE, and
+          // on a grid somebody works a payslip out from, the difference
+          // has to be visible rather than inferred from a deduction
+          // column that is not printed. UL and UL1/2 are two different
+          // amounts of money off.
+          //
+          // Only ever on an unpaid kind: paid leave carries no deduction
+          // at all, so a half against MC would be a mark for something
+          // that cannot happen.
+          const leaveHalf = !!baseCode && (sh.pay_treatment === 'half' || asLeave && asLeave.pay_treatment === 'half');
+          const code = baseCode ? baseCode + (leaveHalf ? '\u00BD' : '') : null;
           // THE STATUS DECIDES WHETHER THEY CAME, AND NOTHING ELSE DOES.
           // Reading it off the pay decision instead let an absence with
           // no alert against it print as a black, fulfilled 2 -- because
@@ -35235,6 +35254,7 @@ function AttendanceAlertsView({
   markLeave,
   correctTimes,
   leaveTypes,
+  leaveBalances,
   onRefresh
 }) {
   const [modal, setModal] = useState(null);
@@ -35281,6 +35301,24 @@ function AttendanceAlertsView({
     });
     return m;
   }, [categories]);
+  const ltById = useMemo(() => {
+    const m = {};
+    (leaveTypes || []).forEach(t => {
+      m[t.id] = t;
+    });
+    return m;
+  }, [leaveTypes]);
+  // What is left of an entitlement, where the office has entered one.
+  // Keyed by person, leave type and YEAR, because an allowance is a
+  // year's worth and an alert from last December is measured against
+  // last December's.
+  const balOf = useMemo(() => {
+    const m = {};
+    (leaveBalances || []).forEach(b => {
+      m[b.crew_id + '|' + b.leave_type_id + '|' + b.year] = b;
+    });
+    return (crew, type, year) => m[crew + '|' + type + '|' + year] || null;
+  }, [leaveBalances]);
   const LABEL = {
     late: 'Late check-in',
     early_leave: 'Left early',
@@ -35387,8 +35425,27 @@ function AttendanceAlertsView({
   // were AT -- the database refuses to mark it as leave, and offering it
   // here would be an action whose only outcome is an error.
   function dayCandidates(s) {
-    return (shifts || []).filter(x => x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void && ['scheduled', 'absent', 'geofence_flag'].indexOf(x.status) >= 0);
+    return (shifts || []).filter(x => x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void && ['scheduled', 'absent', 'geofence_flag'].indexOf(x.status) >= 0).sort((a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')));
   }
+  // What a last-minute call covers: this session and everything after it
+  // that day. Times are HH:MM:SS, so they compare as text.
+  function restOfDay(s) {
+    return dayCandidates(s).filter(x => String(x.start_time || '') >= String(s.start_time || ''));
+  }
+  // EVERY session that day, punched or not. The fraction the database
+  // records is the marked hours over THIS -- not over the ones that can
+  // still be marked -- so a morning they taught is in the denominator
+  // and the afternoon they missed comes out as half a day rather than a
+  // whole one. Showing the reviewer a figure worked out any other way
+  // would be showing them a number the leave record will not carry.
+  function daySessions(s) {
+    return (shifts || []).filter(x => x.crew_id === s.crew_id && x.shift_date === s.shift_date && !x.is_void);
+  }
+  const shiftHours = x => {
+    const a = String(x.start_time || '00:00:00').slice(0, 5).split(':');
+    const b = String(x.end_time || '00:00:00').slice(0, 5).split(':');
+    return Math.max(0, (+b[0] * 60 + +b[1] - (+a[0] * 60 + +a[1])) / 60);
+  };
   // <input type="time"> wants HH:MM; the column is HH:MM:SS.
   const hhmm24 = t => String(t || '').slice(0, 5);
   async function submit() {
@@ -35405,17 +35462,28 @@ function AttendanceAlertsView({
         });
         return;
       }
-      const ids = modal.scope === 'day' ? dayCandidates(s).map(x => x.id) : [s.id];
+      const ids = Object.keys(modal.pick || {}).filter(k => (modal.pick || {})[k]);
       if (!ids.length) {
         setModal({
           ...modal,
-          err: 'Nothing on that day can be marked.'
+          err: 'Tick at least one session. Nothing is marked otherwise.'
         });
         return;
       }
+      // Only an unpaid kind carries a deduction. Sending one with a paid
+      // kind is refused by the database rather than ignored, so it is not
+      // sent at all.
+      const lt = ltById[modal.leaveTypeId] || {};
+      const pay = lt.is_paid === false ? modal.leavePay || 'full' : null;
       setBusy(true);
+      // THE DIALOG STAYS OPEN ON A REFUSAL, carrying what the database
+      // said. An allowance that is spent comes back as a sentence with
+      // the figures in it and the alternative named, and the reviewer
+      // picks again from the same screen with their ticks still set --
+      // which is the whole of what "refuse and make them pick again"
+      // means in practice.
       try {
-        await markLeave(ids, modal.leaveTypeId, remark);
+        await markLeave(ids, modal.leaveTypeId, remark, pay);
         setModal(null);
       } catch (ex) {
         setModal({
@@ -35769,7 +35837,30 @@ function AttendanceAlertsView({
         mode: 'leave',
         err: '',
         leaveTypeId: (leaveTypes || []).find(t => /^MC$/i.test(t.code || ''))?.id || (leaveTypes || [])[0]?.id || '',
-        scope: 'session'
+        // THE REST OF THAT DAY, TICKED. Somebody who rings in at
+        // noon is not coming back at four, and settling the noon
+        // session alone leaves the four o'clock to raise its own
+        // alert tonight and be settled again tomorrow by whoever
+        // is on, with no idea it was the same phone call.
+        //
+        // FROM THIS SESSION ONWARDS, though, and not the whole
+        // day: a nine o'clock they also missed is a separate
+        // absence with its own explanation, and sweeping it into
+        // this one records a reason nobody gave. It stays in the
+        // list below, untouched, for the reviewer to tick if it
+        // belongs.
+        //
+        // Ticked, not applied. Every one of them can be unticked
+        // before anything is written -- on Anthony's instruction,
+        // the reviewer picks.
+        pick: restOfDay(modal.s).reduce((m, x) => {
+          m[x.id] = true;
+          return m;
+        }, {}),
+        // Unpaid leave has to say what comes off, and the whole
+        // day is the ordinary answer. Ignored for paid leave,
+        // where the database refuses a deduction outright.
+        leavePay: 'full'
       })
     }, "This was leave…"), /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost small",
@@ -35782,57 +35873,151 @@ function AttendanceAlertsView({
         fixReason: '',
         outAt: ''
       })
-    }, "The roster was wrong…")), modal.mode === 'leave' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-      className: "note small",
-      style: {
-        marginBottom: 12
-      }
-    }, "The session goes on leave, the leave is recorded against this person for that day, and this alert closes. A session they actually checked in to cannot be marked — correct its times instead."), /*#__PURE__*/React.createElement("div", {
-      className: "field"
-    }, /*#__PURE__*/React.createElement("label", null, "Kind of leave"), /*#__PURE__*/React.createElement("select", {
-      className: "input",
-      value: modal.leaveTypeId,
-      onChange: e => setModal({
+    }, "The roster was wrong…")), modal.mode === 'leave' && (() => {
+      const lt = ltById[modal.leaveTypeId] || {};
+      const unpaid = lt.is_paid === false;
+      const cands = dayCandidates(modal.s);
+      const pickSet = modal.pick || {};
+      const picked = cands.filter(x => pickSet[x.id]);
+      const allHrs = daySessions(modal.s).reduce((n, x) => n + shiftHours(x), 0);
+      const gotHrs = picked.reduce((n, x) => n + shiftHours(x), 0);
+      // The same arithmetic the database does, to one decimal, so
+      // the figure on screen is the figure on the leave record.
+      const frac = allHrs > 0 ? Math.round(gotHrs / allHrs * 10) / 10 : 0;
+      const day = modal.s.shift_date || snap(modal.a).shift_date || '';
+      const year = Number(String(day).slice(0, 4)) || new Date().getFullYear();
+      const bal = balOf(modal.s.crew_id || modal.a.crew_id, modal.leaveTypeId, year);
+      const left = bal ? Number(bal.days_available) : null;
+      const short = left !== null && frac > left + 0.001;
+      const tick = (id, on) => setModal({
         ...modal,
-        leaveTypeId: e.target.value
-      })
-    }, (leaveTypes || []).filter(t => t.is_active !== false).map(t => /*#__PURE__*/React.createElement("option", {
-      key: t.id,
-      value: t.id
-    }, t.label)))), /*#__PURE__*/React.createElement("div", {
-      className: "field"
-    }, /*#__PURE__*/React.createElement("label", null, "How much of the day"), /*#__PURE__*/React.createElement("select", {
-      className: "input",
-      value: modal.scope,
-      onChange: e => setModal({
-        ...modal,
-        scope: e.target.value
-      })
-    }, /*#__PURE__*/React.createElement("option", {
-      value: "session"
-    }, "Just this session"), /*#__PURE__*/React.createElement("option", {
-      value: "day"
-    }, "Every session they missed that day")), /*#__PURE__*/React.createElement("div", {
-      className: "small subtle",
-      style: {
-        marginTop: 4
-      }
-    }, modal.scope === 'day' ? dayCandidates(modal.s).length + ' session' + (dayCandidates(modal.s).length === 1 ? '' : 's') + ' that day have no check-in. Half a day of MC is ' + 'ordinary — mark only what they missed.' : 'The rest of the day stays as it is.')), /*#__PURE__*/React.createElement("div", {
-      className: "field"
-    }, /*#__PURE__*/React.createElement("label", null, "Note ", /*#__PURE__*/React.createElement("span", {
-      className: "subtle",
-      style: {
-        fontWeight: 400
-      }
-    }, "(optional)")), /*#__PURE__*/React.createElement("input", {
-      className: "input",
-      value: modal.remark,
-      placeholder: "Called in at noon, MC to follow",
-      onChange: e => setModal({
-        ...modal,
-        remark: e.target.value
-      })
-    }))), modal.mode === 'roster' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+        err: '',
+        pick: Object.assign({}, pickSet, {
+          [id]: on
+        })
+      });
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+        className: "note small",
+        style: {
+          marginBottom: 12
+        }
+      }, "The sessions you tick go on leave, the leave is recorded against this person for that day, and their alerts close. A session they actually checked in to cannot be marked — correct its times instead."), /*#__PURE__*/React.createElement("div", {
+        className: "field"
+      }, /*#__PURE__*/React.createElement("label", null, "Kind of leave"), /*#__PURE__*/React.createElement("select", {
+        className: "input",
+        value: modal.leaveTypeId,
+        onChange: e => setModal({
+          ...modal,
+          leaveTypeId: e.target.value,
+          err: ''
+        })
+      }, (leaveTypes || []).filter(t => t.is_active !== false).map(t => /*#__PURE__*/React.createElement("option", {
+        key: t.id,
+        value: t.id
+      }, t.label, t.is_paid === false ? ' (unpaid)' : ''))), left !== null && /*#__PURE__*/React.createElement("div", {
+        className: "small",
+        style: {
+          marginTop: 5,
+          padding: '6px 9px',
+          borderRadius: 8,
+          background: short ? 'var(--amber-bg,#FFFBEB)' : '#F8FAFC',
+          border: '1px solid ' + (short ? 'var(--amber-bd,#FCD34D)' : 'var(--border)'),
+          color: short ? 'var(--amber-tx,#B45309)' : 'inherit'
+        }
+      }, left, " day", left === 1 ? '' : 's', " of ", lt.label, " left for ", year, short && /*#__PURE__*/React.createElement(React.Fragment, null, " — and this would take ", frac, ". It will be refused; mark it as unpaid leave instead, or raise the allowance under Crew first."))), /*#__PURE__*/React.createElement("div", {
+        className: "field"
+      }, /*#__PURE__*/React.createElement("label", null, "Which sessions"), /*#__PURE__*/React.createElement("div", {
+        style: {
+          border: '1px solid var(--border)',
+          borderRadius: 8,
+          overflow: 'hidden'
+        }
+      }, !cands.length && /*#__PURE__*/React.createElement("div", {
+        className: "small subtle",
+        style: {
+          padding: '10px 11px'
+        }
+      }, "Nothing on that day can be marked. A session somebody checked in to is not leave."), cands.map((x, i) => {
+        const self = x.id === modal.s.id;
+        return /*#__PURE__*/React.createElement("label", {
+          key: x.id,
+          className: "small",
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 9,
+            padding: '8px 11px',
+            cursor: 'pointer',
+            borderTop: i ? '1px solid var(--border)' : 'none',
+            background: pickSet[x.id] ? '#F8FAFC' : 'transparent'
+          }
+        }, /*#__PURE__*/React.createElement("input", {
+          type: "checkbox",
+          checked: !!pickSet[x.id],
+          onChange: e => tick(x.id, e.target.checked)
+        }), /*#__PURE__*/React.createElement("span", {
+          style: {
+            fontWeight: self ? 800 : 600,
+            minWidth: 96
+          }
+        }, hhmm(x.start_time), "–", hhmm(x.end_time)), /*#__PURE__*/React.createElement("span", {
+          className: "subtle",
+          style: {
+            flex: 1,
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap'
+          }
+        }, (locById[x.location_id] || {}).name || '—', (catById[x.category_id] || {}).name ? ' · ' + (catById[x.category_id] || {}).name : ''), /*#__PURE__*/React.createElement("span", {
+          className: "subtle"
+        }, shiftHours(x), "h"), self && /*#__PURE__*/React.createElement("span", {
+          className: "subtle",
+          style: {
+            fontWeight: 700
+          }
+        }, "this alert"));
+      })), /*#__PURE__*/React.createElement("div", {
+        className: "small subtle",
+        style: {
+          marginTop: 5
+        }
+      }, picked.length, " of ", cands.length, " ticked", allHrs > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " · ", /*#__PURE__*/React.createElement("b", null, frac), " of a day will be recorded against ", lt.label || 'leave', ", which is ", gotHrs, "h of the", ' ', allHrs, "h rostered that day"))), unpaid && /*#__PURE__*/React.createElement("div", {
+        className: "field"
+      }, /*#__PURE__*/React.createElement("label", null, "How much pay comes off"), /*#__PURE__*/React.createElement("select", {
+        className: "input",
+        value: modal.leavePay || 'full',
+        onChange: e => setModal({
+          ...modal,
+          leavePay: e.target.value,
+          err: ''
+        })
+      }, /*#__PURE__*/React.createElement("option", {
+        value: "full"
+      }, "Deduct full day pay"), /*#__PURE__*/React.createElement("option", {
+        value: "half"
+      }, "Deduct half day pay")), /*#__PURE__*/React.createElement("div", {
+        className: "small subtle",
+        style: {
+          marginTop: 4
+        }
+      }, lt.label, " is unpaid, so this has to be said.", ' ', (modal.leavePay || 'full') === 'half' ? 'Half of the ' + gotHrs + 'h ticked comes off.' : 'All ' + gotHrs + 'h ticked come off.')), /*#__PURE__*/React.createElement("div", {
+        className: "field"
+      }, /*#__PURE__*/React.createElement("label", null, "Note ", /*#__PURE__*/React.createElement("span", {
+        className: "subtle",
+        style: {
+          fontWeight: 400
+        }
+      }, "(optional)")), /*#__PURE__*/React.createElement("input", {
+        className: "input",
+        value: modal.remark,
+        placeholder: "Called in at noon, MC to follow",
+        onChange: e => setModal({
+          ...modal,
+          remark: e.target.value
+        })
+      })));
+    })(), modal.mode === 'roster' && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
       className: "note small",
       style: {
         marginBottom: 12
@@ -40395,6 +40580,7 @@ function AdminCrewView({
     canGrantAccess: canManageLogins,
     employmentTypes: employmentTypes,
     onReloadTypes: onReloadTypes,
+    hasRates: (employees || []).some(e => e && 'session_rate' in e),
     onSave: async d => {
       await saveEmployee(d, modal.data?.id);
       setModal(null);
@@ -41339,7 +41525,8 @@ function AdminEmployeeModal({
   onClose,
   canGrantAccess,
   employmentTypes,
-  onReloadTypes
+  onReloadTypes,
+  hasRates
 }) {
   const [manageTypes, setManageTypes] = useState(false);
   const [d, setD] = useState({
@@ -41358,6 +41545,14 @@ function AdminEmployeeModal({
     bank_name: existing?.bank_name || '',
     bank_account: existing?.bank_account || '',
     notes: existing?.notes || ''
+  });
+  // KEPT OUT OF d, AND SO OUT OF THE SAVE, until the columns are there.
+  // Everything in d is written on every save; two columns that do not
+  // exist yet would fail every crew save in the office until the
+  // migration is run by hand.
+  const [rates, setRates] = useState({
+    monthly_salary: existing && existing.monthly_salary != null ? String(existing.monthly_salary) : '',
+    session_rate: existing && existing.session_rate != null ? String(existing.session_rate) : ''
   });
   const [busy, setBusy] = useState(false);
   async function save() {
@@ -41378,12 +41573,39 @@ function AdminEmployeeModal({
     // same question — which is how two sources of truth start.
     delete payload.is_admin;
     delete payload.is_hr;
+
+    // ── WHAT THEY ARE PAID ───────────────────────────────────────────
+    // Added only where the columns exist, so that a browser running the
+    // new bundle against a database that has not had
+    // supabase_instructor_rates.sql run yet still saves crew records
+    // rather than failing on two column names.
+    //
+    // NOUGHT IS NOT A RATE, and the database says so too. Blank clears
+    // it back to NULL, which is how "nobody has agreed one" is said; a
+    // zero would read as a decision that somebody works for free.
+    if (hasRates) {
+      ['monthly_salary', 'session_rate'].forEach(k => {
+        const raw = String(rates[k] == null ? '' : rates[k]).trim();
+        if (raw === '') {
+          payload[k] = null;
+          return;
+        }
+        const n = Number(raw);
+        payload[k] = isFinite(n) && n > 0 ? n : null;
+      });
+    }
     await onSave(payload);
     setBusy(false);
   }
   function up(k, v) {
     setD({
       ...d,
+      [k]: v
+    });
+  }
+  function upRate(k, v) {
+    setRates({
+      ...rates,
       [k]: v
     });
   }
@@ -41578,7 +41800,49 @@ function AdminEmployeeModal({
     className: "input",
     value: d.bank_account,
     onChange: e => up('bank_account', e.target.value)
+  }))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 800,
+      fontSize: 13,
+      marginBottom: 6
+    }
+  }, "What they are paid"), !hasRates && /*#__PURE__*/React.createElement("div", {
+    className: "note small"
+  }, "These two have nowhere to go yet. Run ", /*#__PURE__*/React.createElement("b", null, "supabase_instructor_rates.sql"), ' ', "in the Supabase SQL editor and they become editable here — nothing else on this form is affected."), hasRates && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'grid',
+      gridTemplateColumns: '1fr 1fr',
+      gap: 8
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      margin: 0
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Monthly salary (RM)"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "number",
+    min: "0",
+    step: "0.01",
+    placeholder: "blank if not on a salary",
+    value: rates.monthly_salary,
+    onChange: e => upRate('monthly_salary', e.target.value)
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field",
+    style: {
+      margin: 0
+    }
+  }, /*#__PURE__*/React.createElement("label", null, "Session rate (RM)"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "number",
+    min: "0",
+    step: "0.01",
+    placeholder: "blank if none agreed",
+    value: rates.session_rate,
+    onChange: e => upRate('session_rate', e.target.value)
   }))), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle"
+  }, "A rest day worked and part-time cover are both paid at the session rate. There is one rate per person and no history kept, so changing one changes what every past month's report would say."))), /*#__PURE__*/React.createElement("div", {
     className: "field",
     style: {
       margin: 0

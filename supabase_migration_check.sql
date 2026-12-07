@@ -642,10 +642,17 @@ chk (ord, file, adds, state) as (values
       case when to_regclass('public.public_holidays') is not null
              and to_regprocedure('public.can_set_holidays()') is not null
            then 'IN' else 'NOT IN' end),
+  -- EITHER ARITY COUNTS. supabase_last_minute_leave.sql appends a fourth
+  -- argument and drops the three-argument version, which is the right way
+  -- to add one -- so looking only for the old shape would report this
+  -- file as missing the moment the newer one is run.
   (106, 'supabase_attendance_corrections.sql',
         'an absence can be marked as leave, and a mis-rostered session corrected',
-      case when to_regprocedure(
-                'public.mark_sessions_as_leave(uuid[],uuid,text)') is not null
+      case when (to_regprocedure('public.mark_sessions_as_leave(uuid[],uuid,text)')
+                   is not null
+                 or to_regprocedure(
+                      'public.mark_sessions_as_leave(uuid[],uuid,text,text)')
+                   is not null)
              and to_regprocedure(
                 'public.correct_shift_times(uuid,time,time,text,time,time)') is not null
            then 'IN' else 'NOT IN' end),
@@ -660,6 +667,15 @@ chk (ord, file, adds, state) as (values
         'One credit back off: the 30 Nov fault was corrected twice',
       'CHECK BY EYE'),
   -- Reads only: one swimmer's credits and marks on a single timeline.
+  (119, 'supabase_last_minute_leave.sql',
+        'leave that counts against an entitlement, and unpaid leave that says how much',
+      case when to_regprocedure(
+                'public.mark_sessions_as_leave(uuid[],uuid,text,text)') is not null
+           then 'IN' else 'NOT IN' end),
+  (118, 'supabase_instructor_rates.sql',
+        'what each instructor is paid: a monthly salary and a session rate',
+      case when exists (select 1 from col where t='admin_employees' and c='session_rate')
+           then 'IN' else 'NOT IN' end),
   (117, 'supabase_rest_day_module.sql',
         'rest days you can move for one week, and why somebody worked one',
       case when to_regclass('public.crew_rest_overrides') is not null
