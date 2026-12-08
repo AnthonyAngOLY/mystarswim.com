@@ -4054,7 +4054,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       locations: [{ id: 'loc1', name: 'Main Pool' }],
       leaveTypes: [
         { id: 'lt-al', code: 'AL', label: 'Annual leave', is_active: true },
-        { id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true }
+        { id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true },
+        { id: 'lt-ul', code: 'UL', label: 'Unpaid leave', is_active: true,
+          is_paid: false }
       ],
       shifts: [
         sh('s-am', '2026-07-06', '09:00:00', '12:00:00', 'absent'),
@@ -4073,7 +4075,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       filter: 'open', setFilter: () => {},
       resolveAlert: async (a, o) => { sent.resolve = { a: a.id, o }; },
       enterPunch: async () => {},
-      markLeave: async (ids, typeId, note) => { sent.leave = { ids, typeId, note }; },
+      markLeave: async (ids, typeId, note, pay) => {
+        sent.leave = { ids, typeId, note, pay }; },
       correctTimes: async (id, st, en, why, inAt, outAt) => {
         sent.roster = { id, st, en, why, inAt, outAt }; },
       onRefresh: async () => {}
@@ -4113,14 +4116,54 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     // Default to MC, which is what a last-minute call-in almost always is.
     const sel = card.querySelector('select');
     out.defaultLeave = sel && sel.value;
-    // Mark the whole day.
-    const scope = [...card.querySelectorAll('select')][1];
-    scope.value = 'day';
-    scope.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 150));
+
+    // ── WHICH SESSIONS, AS TICKS ───────────────────────────────────
+    // This was a dropdown of two shapes until the tick list replaced
+    // it. What matters now is what it OPENS with: the alert's own
+    // session and the ones after it, because that is what a call at
+    // noon covers -- and NOT the morning, which is a separate absence
+    // with its own explanation.
+    const boxes = () => [...document.querySelector('.modal-card')
+      .querySelectorAll('input[type="checkbox"]')];
+    const rowOf = (b) => b.closest('label').textContent;
+    out.pickRows  = boxes().map(rowOf);
+    out.pickedOnOpen = boxes().filter(b => b.checked).map(rowOf);
+
+    // Tick the morning too: the reviewer picks, and a whole day of MC
+    // has to remain one action.
+    const am = boxes().find(b => /09:00/.test(rowOf(b)));
+    if (am && !am.checked) { am.click(); await new Promise(r => setTimeout(r, 120)); }
     out.dayHint = document.querySelector('.modal-card').innerText;
     await click(byText(/Mark as leave/));
     out.leave = sent.leave;
+
+    // ── AND WHAT AN UNPAID KIND COSTS ──────────────────────────────
+    // Paid leave must send no deduction at all; unpaid must send one,
+    // because the database refuses it either way round.
+    sent.leave = null;
+    const rowsPm = [...host.querySelectorAll('tr')];
+    const again = rowsPm.find(r => /14:00|2:00/.test(r.textContent));
+    [...again.querySelectorAll('button')].find(byText(/Review/)).click();
+    await new Promise(r => setTimeout(r, 200));
+    await click(byText(/This was leave/));
+    const card3 = document.querySelector('.modal-card');
+    const kind = card3.querySelector('select');
+    out.unpaidHiddenOnPaid = ![...card3.querySelectorAll('select')]
+      .some(x => /Deduct full day pay/.test(x.textContent || ''));
+    const setSel = (el, v) => {
+      const d = Object.getOwnPropertyDescriptor(
+        window.HTMLSelectElement.prototype, 'value');
+      d.set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setSel(kind, 'lt-ul');
+    await new Promise(r => setTimeout(r, 150));
+    const card4 = document.querySelector('.modal-card');
+    const pay = [...card4.querySelectorAll('select')]
+      .find(x => /Deduct full day pay/.test(x.textContent || ''));
+    out.unpaidAsks = !!pay;
+    if (pay) { setSel(pay, 'half'); await new Promise(r => setTimeout(r, 150)); }
+    await click(byText(/Mark as leave/));
+    out.unpaid = sent.leave;
 
     // ── The roster route ────────────────────────────────────────────
     const rows2 = [...host.querySelectorAll('tr')];
@@ -4166,17 +4209,63 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + ' -- an absence somebody rang in about is almost always MC');
   });
 
-  // HALF A DAY IS THE ORDINARY CASE, and the session they actually
-  // checked in to must not be swept into it.
-  await step('marking the day sends only the sessions with no check-in', async () => {
+  // ── WHAT THE TICK LIST OPENS WITH ────────────────────────────────────
+  // THE REST OF THAT DAY, AND NOT THE START OF IT. Somebody who rings in
+  // at two is not coming back at six, so the six o'clock belongs to the
+  // same phone call. The nine o'clock they also missed does not: it is a
+  // separate absence with its own explanation, and pre-ticking it would
+  // record a reason nobody gave. It stays on the list for the reviewer.
+  await step('the leave route opens with the rest of that day ticked', async () => {
+    if (!ROUTE.pickedOnOpen) throw new Error('there is no tick list');
+    const on = ROUTE.pickedOnOpen.join(' | ');
+    if (!/14:00/.test(on))
+      throw new Error('the session the alert is about is not ticked: ' + on);
+    if (/09:00/.test(on))
+      throw new Error('the morning they missed was ticked too, which records a '
+        + 'reason nobody gave for it: ' + on);
+  });
+
+  // A session they were AT cannot be leave -- the database refuses the
+  // whole call for one of those, so offering it could only fail.
+  await step('a session they checked in to is not even offered', async () => {
+    if (/18:00/.test((ROUTE.pickRows || []).join(' | ')))
+      throw new Error('a session with a check-in is on the list: '
+        + JSON.stringify(ROUTE.pickRows));
+  });
+
+  // HALF A DAY IS THE ORDINARY CASE, and a whole day has to stay one
+  // action: ticking the morning as well sends both.
+  await step('ticking the morning as well sends both, and nothing else', async () => {
     if (!ROUTE.leave) throw new Error('nothing was sent');
     if (!ROUTE.leave.ids.includes('s-am') || !ROUTE.leave.ids.includes('s-pm'))
       throw new Error('the missed sessions were not sent: ' + JSON.stringify(ROUTE.leave));
     if (ROUTE.leave.ids.includes('s-inc'))
-      throw new Error('a session they checked in to was offered as leave; the database '
-        + 'refuses the whole call for one of those, so the action could only fail');
+      throw new Error('a session they checked in to was sent; the database refuses '
+        + 'the whole call for one of those, so the action could only fail');
     if (ROUTE.leave.typeId !== 'lt-mc')
       throw new Error('the wrong leave type was sent');
+  });
+
+  // ── AND WHAT AN UNPAID KIND COSTS ────────────────────────────────────
+  // The database refuses a deduction against paid leave AND an unpaid
+  // marking that does not name one, so the screen has to get this exactly
+  // right in both directions or the reviewer meets a raw exception.
+  await step('paid leave sends no deduction, and is not asked for one', async () => {
+    if (!ROUTE.unpaidHiddenOnPaid)
+      throw new Error('medical leave was asked how much pay to deduct, which the '
+        + 'database refuses outright');
+    if (ROUTE.leave && ROUTE.leave.pay)
+      throw new Error('a deduction was sent with paid leave: ' + ROUTE.leave.pay);
+  });
+
+  await step('unpaid leave asks how much comes off, and sends it', async () => {
+    if (!ROUTE.unpaidAsks)
+      throw new Error('unpaid leave did not ask what comes off the pay, so the day '
+        + 'would be marked unpaid and paid in full');
+    if (!ROUTE.unpaid) throw new Error('nothing was sent');
+    if (ROUTE.unpaid.pay !== 'half')
+      throw new Error('the half-day choice did not reach the call: '
+        + JSON.stringify(ROUTE.unpaid));
   });
 
   await step('the roster route prefills the times it is correcting', async () => {

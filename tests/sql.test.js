@@ -171,6 +171,90 @@ const FILES = [
       mayCall('parent_signin_check(text)');
       mayCall('parent_login_check(text)');
     } },
+  // ── The column both gates stand on, and nothing created ─────────────
+  // THIS IS THE TEST THAT WOULD HAVE CAUGHT IT, and the reason there was
+  // none is worth keeping. The suite installs
+  // supabase_signin_reset_attempts.sql at FILES position 114, long
+  // before the gates are probed, so parent_otp_sends.cleared_at has
+  // always existed HERE. In the live database that file had not been
+  // run -- it is filed as a one-off demo tool, not a migration -- and
+  // both gates raised `column "cleared_at" does not exist` on every
+  // sign-in for weeks. Every test passed throughout.
+  //
+  // The probe above this one checked that the bodies READ the column.
+  // Nothing checked that the column was there. So this one takes it
+  // away and insists both gates fall over.
+  //
+  // AND IT NEEDS A REAL ACCOUNT TO BITE. Both bodies return early for a
+  // number they do not hold, and early again for one whose swimmers are
+  // all switched off -- the cap queries are the first thing to touch
+  // cleared_at. Which is why the live fault was invisible to anybody
+  // testing with a made-up number: a stranger got a clean "we do not
+  // have that number on file", and only real customers were locked out.
+  { file: 'supabase_signin_cleared_at.sql',
+    probe: () => {
+      const PH = '+60123339611';
+      q(`insert into parent_accounts (display_name, phone_primary)
+           values ('Lim Siew Fong','${PH}');
+         insert into students (account_id, name, is_active)
+           select id, 'Mei', true from parent_accounts
+            where phone_primary='${PH}'`);
+      const hasCol = () => q(`select exists (select 1 from information_schema.columns
+          where table_schema='public' and table_name='parent_otp_sends'
+            and column_name='cleared_at')`);
+      try {
+        if (hasCol() !== 't')
+          throw new Error('the file ran and the column is still not there');
+
+        // ── TAKE IT AWAY ────────────────────────────────────────────
+        q(`alter table parent_otp_sends drop column cleared_at`);
+        for (const fn of ['parent_signin_check', 'parent_login_check']) {
+          let raised = false, got = '';
+          try { q(`select ${fn}('${PH}')`); }
+          catch (e) { got = String(e.message); raised = /cleared_at/.test(got); }
+          if (!raised)
+            throw new Error(fn + ' answered with no cleared_at column, so this '
+              + 'file guards nothing: ' + (got || 'it returned normally'));
+        }
+
+        // ── AND PUT IT BACK WITH THE FILE, not by hand ──────────────
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+          + path.join(WORK, 'supabase_signin_cleared_at.sql'));
+        if (r.status !== 0)
+          throw new Error('the file does not re-install: '
+            + (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+        if (hasCol() !== 't') throw new Error('the file did not restore the column');
+
+        // Both gates answer again, and the code path gets as far as
+        // saying yes -- which is the whole of what a parent needs.
+        const out = JSON.parse(q(`select parent_signin_check('${PH}')`));
+        if (out.ok !== true)
+          throw new Error('the gate still will not pass a live account: '
+            + JSON.stringify(out));
+        const pw = JSON.parse(q(`select parent_login_check('${PH}')`));
+        if (pw.ok !== true)
+          throw new Error('the password gate still will not pass a live account: '
+            + JSON.stringify(pw));
+
+        // THE INDEX IS PART OF THE FILE, not an optimisation to lose.
+        // Both gates run on every sign-in attempt, so this predicate is
+        // the hot path of the parent app.
+        if (q(`select count(*) from pg_indexes
+                where tablename='parent_otp_sends'
+                  and indexname='parent_otp_sends_live_idx'`) !== '1')
+          throw new Error('the partial index on the cap predicate is missing');
+      } finally {
+        // Whatever went wrong above, the column goes back: every later
+        // probe that touches a gate depends on it.
+        q(`alter table parent_otp_sends add column if not exists cleared_at timestamptz`);
+        q(`create index if not exists parent_otp_sends_live_idx
+             on parent_otp_sends (phone, outcome, at desc) where cleared_at is null`);
+        q(`delete from parent_otp_sends where phone = '${PH}';
+           delete from students
+            where account_id in (select id from parent_accounts where phone_primary='${PH}');
+           delete from parent_accounts where phone_primary='${PH}'`);
+      }
+    } },
   // Installed before the grading chain so that can_note_on_student() --
   // the one check that decides who may tick -- is the REAL one from here
   // on, not the fixture's switch. Five functions came under test with

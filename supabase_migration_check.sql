@@ -589,9 +589,22 @@ chk (ord, file, adds, state) as (values
   -- Marked on the phone number, which is in neither earlier version of
   -- either function -- not on the word "archived", which both of them
   -- have had all along.
+  -- AND THE COLUMN BOTH BODIES READ. This entry reported IN for weeks
+  -- while parent_otp_sends.cleared_at did not exist, so every sign-in
+  -- raised at runtime and the app said "we could not check that just
+  -- now". The functions really were installed and really did carry the
+  -- right words; what they stood on was not there.
+  --
+  -- plpgsql resolves names when the body RUNS. A marker that reads the
+  -- catalogue cannot see that, so where a body depends on a schema
+  -- change made by a DIFFERENT file, the marker has to name it. The
+  -- column comes from supabase_signin_cleared_at.sql (entry 120), which
+  -- exists because the only other file that added it also re-creates
+  -- both gates from their older bodies.
   (99, 'supabase_parent_archived_message.sql', 'an archived family is told so, and who to call',
       case when exists (select 1 from fn where n='parent_signin_check' and src like '%012 253 9655%')
              and exists (select 1 from fn where n='parent_login_check'  and src like '%012 253 9655%')
+             and exists (select 1 from col where t='parent_otp_sends' and c='cleared_at')
            then 'IN' else 'NOT IN' end),
   -- CATALOG ONLY, like every other marker here, and that is not a style
   -- choice. A missing function or table is a PARSE error in Postgres,
@@ -667,6 +680,12 @@ chk (ord, file, adds, state) as (values
         'One credit back off: the 30 Nov fault was corrected twice',
       'CHECK BY EYE'),
   -- Reads only: one swimmer's credits and marks on a single timeline.
+  -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
+  -- missing -- not with a code, not with a password.
+  (120, 'supabase_signin_cleared_at.sql',
+        'the column both sign-in gates read, which nothing had created',
+      case when exists (select 1 from col where t='parent_otp_sends' and c='cleared_at')
+           then 'IN' else 'NOT IN' end),
   (119, 'supabase_last_minute_leave.sql',
         'leave that counts against an entitlement, and unpaid leave that says how much',
       case when to_regprocedure(
