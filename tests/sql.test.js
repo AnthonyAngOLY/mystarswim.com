@@ -171,6 +171,103 @@ const FILES = [
       mayCall('parent_signin_check(text)');
       mayCall('parent_login_check(text)');
     } },
+  // ── Unlinking an account that holds a stranger's sign-in ────────────
+  // A FILE WITH A NUMBER TYPED INTO IT IS STILL CODE. It normalises a
+  // number three ways, tells three situations apart by asking auth.users
+  // a question nothing in the app can ask, and then writes. Installing
+  // cleanly proves none of that, and the one thing it must never do --
+  // unlink the wrong family, or report the wrong reason and have the
+  // office tell a parent something untrue -- is invisible from reading.
+  //
+  // The number inside the file is +60125243477, which is also the
+  // suite's standing live family. So the probe borrows that account,
+  // puts it through each case, and hands it back exactly as it was.
+  { file: 'supabase_parent_unlink_signin.sql',
+    probe: () => {
+      const PH = '+60125243477';
+      const run = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f `
+          + path.join(WORK, 'supabase_parent_unlink_signin.sql'));
+        if (r.status !== 0)
+          throw new Error('the file failed: '
+            + (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+        return (r.stdout || '');
+      };
+      const linkOf = () => q(`select coalesce(auth_user_id::text,'')
+                                from parent_accounts where phone_primary = '${PH}'`);
+      const was = linkOf();
+      let spouse = '', other = '';
+      try {
+        // ── NOTHING TO DO SAYS SO ───────────────────────────────────
+        // Somebody will run it twice, or on an account that was never
+        // the problem. The second run must not read as a second fault.
+        q(`update parent_accounts set auth_user_id = null where phone_primary = '${PH}'`);
+        if (!/ALREADY UNCLAIMED/.test(run()))
+          throw new Error('an account with no link did not say it had nothing to do');
+
+        // ── CASE ONE: THE USER IS GONE ──────────────────────────────
+        // The one the app can never recover from: the link points at a
+        // Supabase user deleted from the dashboard, so every sign-in
+        // mints an id that cannot match.
+        const ghost = q(`select gen_random_uuid()`);
+        q(`update parent_accounts set auth_user_id = '${ghost}'
+            where phone_primary = '${PH}'`);
+        let out = run();
+        if (!/THE USER IS GONE/.test(out))
+          throw new Error('a link to a deleted user was not recognised: ' + out);
+        if (linkOf() !== '') throw new Error('the account was not unlinked');
+
+        // ── CASE TWO: THE OTHER PARENT ──────────────────────────────
+        // A live user holding it on the SAME number. The office tells a
+        // family this is their spouse, so getting it wrong puts a wrong
+        // sentence in somebody's mouth.
+        spouse = q(`insert into auth.users (phone) values ('${PH.slice(1)}')
+                    returning id`);
+        q(`update parent_accounts set auth_user_id = '${spouse}'
+            where phone_primary = '${PH}'`);
+        out = run();
+        if (!/SAME NUMBER/.test(out))
+          throw new Error('a live user on the same number was misreported: ' + out);
+        if (linkOf() !== '') throw new Error('the account was not unlinked');
+        // AND THE USER IS NOT DELETED. Unlinking is reversible; deleting
+        // a Supabase user is not, and the file promises it does neither.
+        if (q(`select count(*) from auth.users where id = '${spouse}'`) !== '1')
+          throw new Error('the Supabase user was deleted, which this file promises '
+            + 'it never does');
+
+        // ── CASE THREE: HELD ON A DIFFERENT NUMBER ──────────────────
+        other = q(`insert into auth.users (phone) values ('60199998888') returning id`);
+        q(`update parent_accounts set auth_user_id = '${other}'
+            where phone_primary = '${PH}'`);
+        out = run();
+        if (!/DIFFERENT NUMBER/.test(out))
+          throw new Error('a link held on another number was misreported: ' + out);
+
+        // ── AND IT TOUCHES NOBODY ELSE ──────────────────────────────
+        // The fault it fixes is ONE account holding the wrong id. A file
+        // that cleared every link while it was in there would look
+        // identical on the account you were looking at.
+        const bystander = q(`select gen_random_uuid()`);
+        q(`insert into parent_accounts (display_name, phone_primary, auth_user_id)
+             values ('Not This One', '+60199990000', '${bystander}')`);
+        q(`update parent_accounts set auth_user_id = '${other}'
+            where phone_primary = '${PH}'`);
+        run();
+        if (q(`select coalesce(auth_user_id::text,'') from parent_accounts
+                where phone_primary = '+60199990000'`) !== bystander)
+          throw new Error('it unlinked an account that was not the one named');
+        q(`delete from parent_accounts where phone_primary = '+60199990000'`);
+      } finally {
+        // The standing live family goes back exactly as it was: every
+        // later probe in this suite signs in as them.
+        q(`update parent_accounts set auth_user_id = `
+          + (was === '' ? 'null' : `'${was}'`)
+          + ` where phone_primary = '${PH}'`);
+        q(`delete from parent_accounts where phone_primary = '+60199990000'`);
+        if (spouse) q(`delete from auth.users where id = '${spouse}'`);
+        if (other)  q(`delete from auth.users where id = '${other}'`);
+      }
+    } },
   // ── The column both gates stand on, and nothing created ─────────────
   // THIS IS THE TEST THAT WOULD HAVE CAUGHT IT, and the reason there was
   // none is worth keeping. The suite installs
