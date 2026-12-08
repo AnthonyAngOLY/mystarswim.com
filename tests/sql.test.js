@@ -171,6 +171,145 @@ const FILES = [
       mayCall('parent_signin_check(text)');
       mayCall('parent_login_check(text)');
     } },
+  // ── Removing one test account whole ─────────────────────────────────
+  // THE MOST DANGEROUS FILE IN THE REPO. It deletes, it works out what
+  // to delete by walking the foreign keys rather than from a list, and
+  // it builds the deletes as text and executes them. Every one of those
+  // choices is right and every one of them is unreadable: you cannot
+  // look at a format() and know which rows it will take.
+  //
+  // So the probe builds a family three levels deep, puts a SECOND family
+  // beside it, and insists the second one is untouched. A walk with a
+  // predicate that is a shade too wide looks perfect on the account you
+  // were watching.
+  { file: 'supabase_purge_test_account.sql',
+    probe: () => {
+      const PH = '+60177770001', NO = 'AC-TEST01';
+      const BY = '+60177770002', BYNO = 'AC-TEST02';
+      // The file carries its two keys as literals, so the probe writes a
+      // copy with its own. Everything else is the file as shipped.
+      const run = (phone, acctno, force) => {
+        const src = fs.readFileSync(
+          path.join(WORK, 'supabase_purge_test_account.sql'), 'utf8')
+          .replace("v_phone  text := '012-524 3477';", `v_phone  text := '${phone}';`)
+          .replace("v_acctno text := 'AC-BEA67E';", `v_acctno text := '${acctno}';`)
+          .replace('v_force  boolean := false;',
+                   `v_force  boolean := ${force ? 'true' : 'false'};`);
+        const f = path.join(WORK, 'purge_run.sql');
+        fs.writeFileSync(f, src); fs.chmodSync(f, 0o644);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${f}`);
+        if (r.status !== 0)
+          throw new Error('the file failed: '
+            + (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+        return r.stdout || '';
+      };
+      // A lesson type has to EXIST for the rows below to land. The first
+      // draft of this probe selected one with `limit 1` from an empty
+      // table, so every insert put in nothing, and the file sailed past
+      // guards that had no history to find. The test passed the parts it
+      // was not testing.
+      // AND IT HAS TO GO AGAIN. The first version left this row behind,
+      // and five grading probes further down the suite went red: each
+      // picks a lesson type with `limit 1` and got an ungraded one this
+      // file had invented. A probe that leaves anything in a shared
+      // database is a probe that breaks tests which have nothing to do
+      // with it.
+      let LT = q(`select id from scheduler_lesson_types limit 1`);
+      const ltMine = !LT;
+      if (ltMine) LT = q(`insert into scheduler_lesson_types (name)
+                          values ('Purge test') returning id`);
+      const mk = (phone, no, name) => {
+        const a = q(`insert into parent_accounts (display_name, phone_primary, account_no)
+                       values ('${name}','${phone}','${no}') returning id`);
+        const st = q(`insert into students (account_id, name, is_active)
+                        values ('${a}','${name} Jr', true) returning id`);
+        // One level out from the swimmer, and one from the account.
+        q(`insert into student_credit_balances (student_id, lesson_type_id, remaining_balance)
+             values ('${st}','${LT}', 3)`);
+        q(`insert into parent_otp_sends (phone, account_id, outcome)
+             values ('${phone}','${a}','allowed')`);
+        q(`insert into auth.users (phone) values ('${phone.slice(1)}')`);
+        if (q(`select count(*) from student_credit_balances
+                where student_id = '${st}'`) !== '1')
+          throw new Error('the probe built nothing to delete');
+        return { a, st };
+      };
+      const alive = (a) => q(`select count(*) from parent_accounts where id = '${a}'`);
+
+      q(`delete from parent_accounts where phone_primary in ('${PH}','${BY}')`);
+      const T = mk(PH, NO, 'Test Family');
+      const B = mk(BY, BYNO, 'Not This One');
+      try {
+        // ── BOTH KEYS, OR NOTHING ───────────────────────────────────
+        // One key is a typo away from the wrong family. The right phone
+        // with the wrong account number must do nothing at all.
+        let out = run(PH, 'AC-NOPE', false);
+        if (!/NOTHING HAS BEEN DELETED/.test(out))
+          throw new Error('a mismatched account number did not stop it: ' + out);
+        if (alive(T.a) !== '1')
+          throw new Error('it deleted on one key, which is a typo away from a '
+            + 'real family');
+
+        // ── AND REAL HISTORY STOPS IT ───────────────────────────────
+        // Deleting is the exception here; history is the point of the
+        // system. An account with any must be refused until somebody
+        // says so a second time.
+        q(`insert into credit_purchases (student_id, lesson_type_id, credits_added, source)
+             values ('${T.st}','${LT}', 4, 'test')`);
+        out = run(PH, NO, false);
+        if (!/NOTHING HAS BEEN DELETED/.test(out) || !/history/.test(out))
+          throw new Error('an account with credit movements was deleted without '
+            + 'a second word: ' + out);
+        if (alive(T.a) !== '1') throw new Error('it deleted past its own refusal');
+
+        // ── SAID TWICE, IT GOES, AND GOES WHOLE ─────────────────────
+        out = run(PH, NO, true);
+        if (alive(T.a) !== '0') throw new Error('the account is still there: ' + out);
+        // students.account_id carries NO foreign key, so nothing in the
+        // key walk reaches a swimmer from the account. Only the
+        // column-name sweep does. A swimmer left behind would point at
+        // an account that is not there and show up in no office screen.
+        if (q(`select count(*) from students where id = '${T.st}'`) !== '0')
+          throw new Error('the swimmer survived -- students.account_id has no '
+            + 'foreign key, so only the column-name sweep reaches it');
+        if (q(`select count(*) from student_credit_balances
+                where student_id = '${T.st}'`) !== '0')
+          throw new Error('a row two steps out from the account survived, which is '
+            + 'the trace a hand-written list of tables leaves');
+        if (q(`select count(*) from parent_otp_sends where phone = '${PH}'`) !== '0')
+          throw new Error('the send log still points at the account');
+        // THE HALF NOTHING ELSE REMOVES. Left behind, the number can
+        // never be signed up cleanly again.
+        if (q(`select count(*) from auth.users where phone = '${PH.slice(1)}'`) !== '0')
+          throw new Error('the Supabase user survived, which is the whole reason '
+            + 'this file exists rather than the office delete button');
+        if (!/Nothing is left pointing at any of it/.test(out))
+          throw new Error('it did not verify its own work: ' + out);
+
+        // ── AND THE FAMILY NEXT TO IT IS UNTOUCHED ──────────────────
+        if (alive(B.a) !== '1')
+          throw new Error('it deleted a second account that was never named');
+        if (q(`select count(*) from students where id = '${B.st}'`) !== '1')
+          throw new Error("it deleted another family's swimmer");
+        if (q(`select count(*) from auth.users where phone = '${BY.slice(1)}'`) !== '1')
+          throw new Error("it deleted another family's Supabase user");
+        if (q(`select count(*) from parent_otp_sends where phone = '${BY}'`) !== '1')
+          throw new Error("it cleared another family's send log");
+      } finally {
+        q(`delete from credit_purchases where student_id in
+             (select id from students where account_id in
+               (select id from parent_accounts where phone_primary in ('${PH}','${BY}')))`);
+        q(`delete from student_credit_balances where student_id in
+             (select id from students where account_id in
+               (select id from parent_accounts where phone_primary in ('${PH}','${BY}')))`);
+        q(`delete from parent_otp_sends where phone in ('${PH}','${BY}')`);
+        q(`delete from students where account_id in
+             (select id from parent_accounts where phone_primary in ('${PH}','${BY}'))`);
+        q(`delete from parent_accounts where phone_primary in ('${PH}','${BY}')`);
+        q(`delete from auth.users where phone in ('${PH.slice(1)}','${BY.slice(1)}')`);
+        if (ltMine) q(`delete from scheduler_lesson_types where id = '${LT}'`);
+      }
+    } },
   // ── Unlinking an account that holds a stranger's sign-in ────────────
   // A FILE WITH A NUMBER TYPED INTO IT IS STILL CODE. It normalises a
   // number three ways, tells three situations apart by asking auth.users
