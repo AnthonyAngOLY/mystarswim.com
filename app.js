@@ -5797,36 +5797,6 @@ function App({ currentUser, onLogout }){
         onJumpToSession={jumpToSession}
         setView={setView}
       />}
-      {/* SWIMMERS, on its own. It carries its own search box now: the
-          one it used to borrow lives inside the Accounts shell. */}
-      {!loading && view==='swimmers' && <div style={{marginBottom:12,maxWidth:440}}>
-        <input className="input" value={accountSearchQ}
-          onChange={e=>setAccountSearchQ(e.target.value)}
-          placeholder="Search swimmer, parent, phone…" />
-      </div>}
-      {!loading && view==='swimmers' && <StudentsView
-        externalSearchQ={accountSearchQ}
-        students={currentBranchId && currentBranchId !== 'all'
-          ? students.filter(s => !s.branchId || s.branchId === currentBranchId)
-          : students}
-        lessonTypes={activeLessonTypes()} lessonTypeById={lessonTypeById}
-        packages={activePackages()} packageById={packageById}
-        groupById={groupById} familyGroups={familyGroups} membersByGroup={membersByGroup}
-        scheduleByStudent={scheduleByStudent} sessions={sessions}
-        gradingPrograms={gradingPrograms} gradingMilestones={gradingMilestones}
-        gradingHeld={gradingHeld}
-        jumpToWeek={(weekStartDate, dayIndex)=>{ const d=fromDateStr(weekStartDate); d.setDate(d.getDate()+(dayIndex||0)); setSelectedDate(toDateStr(d)); setView('schedule'); setScheduleSection('week'); }}
-        creditByKey={creditByKey} purchasesByStudent={purchasesByStudent}
-        subscriptions={subscriptions} addCreditPurchase={addCreditPurchase}
-        deleteCreditPurchase={deleteCreditPurchase} addSubscription={addSubscription}
-        cancelSubscription={cancelSubscription} adjustBalanceTo={adjustBalanceTo}
-        addStudent={addStudent} updateStudent={updateStudent} deleteStudent={deleteStudent} deleteAccount={deleteAccount}
-      />}
-      {/* CERTIFICATES, on its own. canCerts is still the gate: a module
-          switched on is not a privilege granted, and a seat that may not
-          issue one must not be handed the screen. */}
-      {!loading && view==='certificates' && canCerts &&
-        <CertificatesPanel onIssued={loadGrading} />}
       {!loading && view==='accounts' && accountSection==='invoices' && <InvoicesView
         externalSearchQ={accountSearchQ}
         branches={options.branches||[]}
@@ -5901,6 +5871,51 @@ function App({ currentUser, onLogout }){
       />}
         </div>
       </div>}
+      {/* ── Swimmers and Certificates: OUTSIDE the Accounts shell ──
+          Both of these lived INSIDE it, between the shell's opening
+          <div className="side-shell"> and its close. That shell renders
+          only when view==='accounts', so a branch inside it asking for
+          view==='swimmers' needed the view to be two things at once and
+          could never render. Clicking either tab gave a header, a nav,
+          and an empty page: no exception, nothing in the console, and
+          the error boundary never fired, because nothing had gone wrong
+          -- there was simply nothing to draw.
+
+          The comment on the Swimmers block says it stands on its own
+          now, which is what was intended; the JSX never left. Moved out
+          to sit beside the shell, where every other view's content
+          sits, and a test below walks every nav tab and insists each
+          one puts something on the page. */}
+      {/* SWIMMERS, on its own. It carries its own search box now: the
+          one it used to borrow lives inside the Accounts shell. */}
+      {!loading && view==='swimmers' && <div style={{marginBottom:12,maxWidth:440}}>
+        <input className="input" value={accountSearchQ}
+          onChange={e=>setAccountSearchQ(e.target.value)}
+          placeholder="Search swimmer, parent, phone…" />
+      </div>}
+      {!loading && view==='swimmers' && <StudentsView
+        externalSearchQ={accountSearchQ}
+        students={currentBranchId && currentBranchId !== 'all'
+          ? students.filter(s => !s.branchId || s.branchId === currentBranchId)
+          : students}
+        lessonTypes={activeLessonTypes()} lessonTypeById={lessonTypeById}
+        packages={activePackages()} packageById={packageById}
+        groupById={groupById} familyGroups={familyGroups} membersByGroup={membersByGroup}
+        scheduleByStudent={scheduleByStudent} sessions={sessions}
+        gradingPrograms={gradingPrograms} gradingMilestones={gradingMilestones}
+        gradingHeld={gradingHeld}
+        jumpToWeek={(weekStartDate, dayIndex)=>{ const d=fromDateStr(weekStartDate); d.setDate(d.getDate()+(dayIndex||0)); setSelectedDate(toDateStr(d)); setView('schedule'); setScheduleSection('week'); }}
+        creditByKey={creditByKey} purchasesByStudent={purchasesByStudent}
+        subscriptions={subscriptions} addCreditPurchase={addCreditPurchase}
+        deleteCreditPurchase={deleteCreditPurchase} addSubscription={addSubscription}
+        cancelSubscription={cancelSubscription} adjustBalanceTo={adjustBalanceTo}
+        addStudent={addStudent} updateStudent={updateStudent} deleteStudent={deleteStudent} deleteAccount={deleteAccount}
+      />}
+      {/* CERTIFICATES, on its own. canCerts is still the gate: a module
+          switched on is not a privilege granted, and a seat that may not
+          issue one must not be handed the screen. */}
+      {!loading && view==='certificates' && canCerts &&
+        <CertificatesPanel onIssued={loadGrading} />}
 
       {/* ── Explore ── */}
       {!loading && view==='enroll' && <EnrollView

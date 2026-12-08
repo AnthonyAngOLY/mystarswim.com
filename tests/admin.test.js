@@ -230,6 +230,59 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     }
   });
 
+  // ── Every tab in the bar must put something on the page ──────────────
+  // SWIMMERS AND CERTIFICATES DREW NOTHING FOR WEEKS. Their JSX sat
+  // INSIDE the Accounts shell -- between <div className="side-shell"> and
+  // its close -- and that shell renders only when view==='accounts'. So a
+  // branch inside it asking for view==='swimmers' needed the view to be
+  // two things at once. Clicking either tab gave the header, the nav and
+  // an empty page.
+  //
+  // NOTHING THREW. No exception, nothing in the console, the error
+  // boundary never fired -- because nothing had gone wrong. There was
+  // simply nothing to draw, which is the one kind of fault where every
+  // tool you reach for reports that all is well. It was found by reading
+  // the compiled bundle to see which element the branch was an argument
+  // of, which is not a thing anybody should have to do twice.
+  //
+  // So: walk the bar, click everything, and insist each tab leaves more
+  // in the content area than the footer. It does not check WHAT renders
+  // -- that is every other test in this file -- only that the tab is not
+  // a dead end.
+  await step('every tab in the bar draws something', async () => {
+    await setModules([]);
+    await signInAs('owner');
+    await navHas(['Swimmers', 'Certificates']);
+    const labels = await page.evaluate(() =>
+      [...document.querySelectorAll('.main-nav .nav-btn')]
+        .map(b => b.textContent.trim())
+        .filter(t => !/System|Intake/.test(t)));
+    if (labels.length < 6)
+      throw new Error('only ' + labels.length + ' tabs found, so this walks almost nothing');
+    const blank = [];
+    for (const label of labels) {
+      await page.locator('.main-nav .nav-btn').filter({ hasText: label }).first().click();
+      await page.waitForTimeout(600);
+      const kids = await page.evaluate(() => {
+        const w = document.querySelector('.wrap');
+        if (!w) return null;
+        // The footer is outside every view's content and renders on each
+        // one, so it is not evidence that the view drew anything. The
+        // print-only blocks are hidden on screen and are not either.
+        return [...w.children]
+          .map(e => e.tagName + (e.className ? '.' + String(e.className).split(' ')[0] : ''))
+          .filter(t => !/FOOTER|\.print-/.test(t));
+      });
+      if (kids === null) throw new Error('no content area at all on ' + label);
+      if (!kids.length) blank.push(label);
+    }
+    if (blank.length)
+      throw new Error(blank.join(', ') + ' put NOTHING on the page. A tab that '
+        + 'draws nothing throws nothing: check which element its JSX is nested '
+        + 'inside, because a branch inside another view\'s container can never '
+        + 'be reached.');
+  });
+
   await step('switching one off in Settings takes it out of the bar there and then', async () => {
     // The real path, and the one worth holding: an owner opens Settings,
     // unticks a module, and the bar changes without a reload. The

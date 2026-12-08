@@ -8274,52 +8274,6 @@ function App({
     setAdminSection: setAdminSection,
     onJumpToSession: jumpToSession,
     setView: setView
-  }), !loading && view === 'swimmers' && /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginBottom: 12,
-      maxWidth: 440
-    }
-  }, /*#__PURE__*/React.createElement("input", {
-    className: "input",
-    value: accountSearchQ,
-    onChange: e => setAccountSearchQ(e.target.value),
-    placeholder: "Search swimmer, parent, phone…"
-  })), !loading && view === 'swimmers' && /*#__PURE__*/React.createElement(StudentsView, {
-    externalSearchQ: accountSearchQ,
-    students: currentBranchId && currentBranchId !== 'all' ? students.filter(s => !s.branchId || s.branchId === currentBranchId) : students,
-    lessonTypes: activeLessonTypes(),
-    lessonTypeById: lessonTypeById,
-    packages: activePackages(),
-    packageById: packageById,
-    groupById: groupById,
-    familyGroups: familyGroups,
-    membersByGroup: membersByGroup,
-    scheduleByStudent: scheduleByStudent,
-    sessions: sessions,
-    gradingPrograms: gradingPrograms,
-    gradingMilestones: gradingMilestones,
-    gradingHeld: gradingHeld,
-    jumpToWeek: (weekStartDate, dayIndex) => {
-      const d = fromDateStr(weekStartDate);
-      d.setDate(d.getDate() + (dayIndex || 0));
-      setSelectedDate(toDateStr(d));
-      setView('schedule');
-      setScheduleSection('week');
-    },
-    creditByKey: creditByKey,
-    purchasesByStudent: purchasesByStudent,
-    subscriptions: subscriptions,
-    addCreditPurchase: addCreditPurchase,
-    deleteCreditPurchase: deleteCreditPurchase,
-    addSubscription: addSubscription,
-    cancelSubscription: cancelSubscription,
-    adjustBalanceTo: adjustBalanceTo,
-    addStudent: addStudent,
-    updateStudent: updateStudent,
-    deleteStudent: deleteStudent,
-    deleteAccount: deleteAccount
-  }), !loading && view === 'certificates' && canCerts && /*#__PURE__*/React.createElement(CertificatesPanel, {
-    onIssued: loadGrading
   }), !loading && view === 'accounts' && accountSection === 'invoices' && /*#__PURE__*/React.createElement(InvoicesView, {
     externalSearchQ: accountSearchQ,
     branches: options.branches || [],
@@ -8424,7 +8378,53 @@ function App({
     deleteCode: deleteCode,
     pools: activePools(),
     onUpdatePool: updatePool
-  }))), !loading && view === 'enroll' && /*#__PURE__*/React.createElement(EnrollView, {
+  }))), !loading && view === 'swimmers' && /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginBottom: 12,
+      maxWidth: 440
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    value: accountSearchQ,
+    onChange: e => setAccountSearchQ(e.target.value),
+    placeholder: "Search swimmer, parent, phone…"
+  })), !loading && view === 'swimmers' && /*#__PURE__*/React.createElement(StudentsView, {
+    externalSearchQ: accountSearchQ,
+    students: currentBranchId && currentBranchId !== 'all' ? students.filter(s => !s.branchId || s.branchId === currentBranchId) : students,
+    lessonTypes: activeLessonTypes(),
+    lessonTypeById: lessonTypeById,
+    packages: activePackages(),
+    packageById: packageById,
+    groupById: groupById,
+    familyGroups: familyGroups,
+    membersByGroup: membersByGroup,
+    scheduleByStudent: scheduleByStudent,
+    sessions: sessions,
+    gradingPrograms: gradingPrograms,
+    gradingMilestones: gradingMilestones,
+    gradingHeld: gradingHeld,
+    jumpToWeek: (weekStartDate, dayIndex) => {
+      const d = fromDateStr(weekStartDate);
+      d.setDate(d.getDate() + (dayIndex || 0));
+      setSelectedDate(toDateStr(d));
+      setView('schedule');
+      setScheduleSection('week');
+    },
+    creditByKey: creditByKey,
+    purchasesByStudent: purchasesByStudent,
+    subscriptions: subscriptions,
+    addCreditPurchase: addCreditPurchase,
+    deleteCreditPurchase: deleteCreditPurchase,
+    addSubscription: addSubscription,
+    cancelSubscription: cancelSubscription,
+    adjustBalanceTo: adjustBalanceTo,
+    addStudent: addStudent,
+    updateStudent: updateStudent,
+    deleteStudent: deleteStudent,
+    deleteAccount: deleteAccount
+  }), !loading && view === 'certificates' && canCerts && /*#__PURE__*/React.createElement(CertificatesPanel, {
+    onIssued: loadGrading
+  }), !loading && view === 'enroll' && /*#__PURE__*/React.createElement(EnrollView, {
     sessions: sessions.filter(s => {
       if (!currentBranchId || currentBranchId === 'all') return true;
       // A session belongs to a branch via its pool's branch_id
