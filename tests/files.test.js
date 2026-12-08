@@ -407,5 +407,59 @@ step('nothing anywhere spells the legal name without its full stops', () => {
       + '"Star Swim" instead — that is never wrong.');
 });
 
+// ── Every view the app can be on belongs to a side ───────────────────────
+// app.js keeps a guard against the "half-breed" state: one side's nav
+// with the other side's content. It works by snapping `view` back to the
+// side's home whenever the two disagree, and it decides that from two
+// sets of view names.
+//
+// A VIEW IN NEITHER SET CANNOT BE SNAPPED BACK. Every system view's
+// content branch also requires side==='system', so a view the guard does
+// not know about, reached while the sides disagree, matches no branch at
+// all: the header renders, the nav renders, and the content area is
+// empty. No exception is thrown, nothing appears in the console, and the
+// error boundary never fires, because nothing went wrong -- there was
+// simply nothing to draw.
+//
+// It had already happened. 'swimmers' and 'certificates' became views of
+// their own and never reached the set, while 'students' stayed behind
+// from when Swimmers was called that. scheduleViews is now derived from
+// SCHED_MODULES so the nav and the guard cannot disagree; this checks the
+// whole of it, including the system side, which is still written out.
+step('every view in app.js belongs to one of the two sides', () => {
+  const src = read('app.js');
+
+  const sys = src.match(/const systemViews = new Set\(\[([^\]]*)\]\)/);
+  if (!sys) throw new Error('the systemViews set is not where this test expects it');
+  const systemViews = sys[1].match(/'([^']+)'/g).map(s => s.replace(/'/g, ''));
+
+  // scheduleViews is derived from SCHED_MODULES plus a short literal tail.
+  const mods = src.match(/const SCHED_MODULES = \[([\s\S]*?)\n  \];/);
+  if (!mods) throw new Error('SCHED_MODULES is not where this test expects it');
+  const moduleKeys = (mods[1].match(/key:'([^']+)'/g) || [])
+    .map(s => s.replace(/key:'|'/g, ''));
+  if (moduleKeys.length < 5)
+    throw new Error('read only ' + moduleKeys.length + ' module keys, so this test '
+      + 'is not reading what it thinks it is');
+  const tail = src.match(/SCHED_MODULES\.map\(m => m\.key\)\.concat\(\[([^\]]*)\]\)/);
+  if (!tail)
+    throw new Error('scheduleViews is no longer derived from SCHED_MODULES, so the '
+      + 'nav and this guard can drift apart again');
+  const scheduleViews = moduleKeys
+    .concat(tail[1].match(/'([^']+)'/g).map(s => s.replace(/'/g, '')));
+
+  const known = new Set(scheduleViews.concat(systemViews));
+  const used = [...new Set((src.match(/view==='[a-zA-Z]+'/g) || [])
+    .map(s => s.replace(/view==='|'/g, '')))];
+  if (used.length < 10)
+    throw new Error('found only ' + used.length + ' views, so the scan is wrong');
+
+  const orphans = used.filter(v => !known.has(v));
+  if (orphans.length)
+    throw new Error(orphans.join(', ') + ' belong to neither side. Reached while '
+      + 'side and view disagree, each renders a blank page with nothing in the '
+      + 'console to say why.');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);

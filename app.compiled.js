@@ -1113,7 +1113,22 @@ function App({
   // or a stale route), snap view back to the side's home. Prevents the
   // "half-breed" state where system nav is shown but schedule content mounts.
   useEffect(() => {
-    const scheduleViews = new Set(['schedule', 'programme', 'accounts', 'shop', 'messages', 'enroll', 'settings', 'students']);
+    // BUILT FROM SCHED_MODULES, NOT TYPED OUT AGAIN. The hand-written
+    // list drifted: 'swimmers' and 'certificates' were added to the nav
+    // as modules of their own and never reached this set, while
+    // 'students' stayed behind from when Swimmers was called that.
+    //
+    // What that costs is a blank screen. This effect is the guard
+    // against the half-breed state -- one side's nav with the other
+    // side's content -- and a view it does not know about is a view it
+    // cannot snap back. The content branches for the system views all
+    // require side==='system', so a view missing from BOTH sets while
+    // the sides disagree matches no branch at all, and the page renders
+    // the header, the nav and nothing else, with no error anywhere.
+    //
+    // Deriving it means the next module added to the nav is covered the
+    // day it is added, by nobody remembering to do anything.
+    const scheduleViews = new Set(SCHED_MODULES.map(m => m.key).concat(['settings', 'students']));
     const systemViews = new Set(['adminDirectory', 'adminVouchers', 'adminCrew', 'attendance', 'leave', 'revenue']);
     if (side === 'schedule' && systemViews.has(view)) setView('schedule');
     if (side === 'system' && scheduleViews.has(view)) setView('adminDirectory');
