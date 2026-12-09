@@ -30,8 +30,8 @@
 --  the sequence closes and the arithmetic is unchanged.
 --
 --  AND THE FAMILY STILL SEES NOTHING. supabase_parent_hide_void.sql
---  hides a void invoice that accounts for nothing, and its receipts with
---  it. That is what makes this safe to restore: the record comes back
+--  hides a void invoice from the family, and its receipts with it,
+--  whatever is recorded against it. That is what makes this safe to restore: the record comes back
 --  for the office and the auditor, not for the customer.
 --
 --  WHAT IT CANNOT PUT BACK
@@ -162,9 +162,9 @@ begin
     case when exists (select 1 from pg_proc p
                        where p.proname = 'my_invoices'
                          and pg_get_functiondef(p.oid) like '%<> ''void''%')
-         then 'Nothing. A void invoice that accounts for nothing is hidden from '
-           || 'the app, and its receipts with it. The record is back for the '
-           || 'office and the auditor only.'
+         then 'Nothing. A cancelled invoice is hidden from the app, and its '
+           || 'receipts with it. The record is back for the office and the '
+           || 'auditor only.'
          else 'STILL VISIBLE TO HER. supabase_parent_hide_void.sql has not been '
            || 'run on this database, so this invoice will appear in her app as '
            || 'an outstanding bill for RM '
