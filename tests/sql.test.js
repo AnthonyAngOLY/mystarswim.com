@@ -770,6 +770,43 @@ const FILES = [
                                         (select id from invoices where invoice_number='${NUM}')`)))
           throw new Error('the line was not copied from the twin');
 
+        // ── A COLUMN THE FIXTURE HAS AND THE LIVE TABLE DOES NOT ───
+        // THIS IS THE FAULT THAT REACHED THE CUSTOMER'S DATABASE. The
+        // first version named the columns it copied -- line_type,
+        // description, qty, unit_price, amount -- and died on the live
+        // invoice_lines, which has no qty and no unit_price. The fixture
+        // has both, so this suite watched it pass and the error arrived
+        // in the SQL editor instead.
+        //
+        // A fixture agreeing with the code proves the two agree, not
+        // that either matches the table in front of the customer. So the
+        // columns are taken away here and the copy has to survive it.
+        q(`delete from payments where invoice_id =
+             (select id from invoices where invoice_number = '${NUM}');
+           delete from invoice_lines where invoice_id =
+             (select id from invoices where invoice_number = '${NUM}');
+           delete from invoices where invoice_number = '${NUM}';
+           alter table invoice_lines add column if not exists qty numeric;
+           alter table invoice_lines drop column sort_order`);
+        try {
+          out = run();
+          if (gone() !== '1')
+            throw new Error('the restore died on a table one column different from '
+              + 'the fixture: ' + out);
+          if (!/Personal LTS/.test(q(`select coalesce(string_agg(description,';'),'')
+                                        from invoice_lines where invoice_id =
+                                          (select id from invoices
+                                            where invoice_number='${NUM}')`)))
+            throw new Error('the line did not copy across a changed shape');
+          if (q(`select count(*) from invoice_lines where qty is not null
+                   and invoice_id = (select id from invoices
+                                       where invoice_number = '${NUM}')`) === null)
+            throw new Error('the added column was not carried');
+        } finally {
+          q(`alter table invoice_lines drop column if exists qty;
+             alter table invoice_lines add column if not exists sort_order integer default 0`);
+        }
+
         // ── RUN IT TWICE AND IT STANDS DOWN ────────────────────────
         out = run();
         if (!/already exists/.test(out))

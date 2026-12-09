@@ -439,10 +439,28 @@ alter table branches add column if not exists terms_content text;
 alter table credit_purchases add column if not exists created_at timestamptz default now();
 alter table auth.users add column if not exists raw_app_meta_data jsonb default '{}'::jsonb;
 
+-- ── invoice_lines, as the app actually writes it ───────────────────────
+-- This table had `qty` and `unit_price`, and the live one has neither.
+-- It was missing a dozen columns the app does write, including
+-- sort_order (which every read orders by) and is_billable (which the
+-- invoice total filters on).
+--
+-- Copied from the two insertRows('invoice_lines', ...) calls in app.js
+-- rather than invented, because a fixture built to fit the code it
+-- tests proves only that they agree with each other. The invented
+-- columns let a file that named them pass this whole suite and then die
+-- in the SQL editor on the customer's own database.
 create table if not exists invoice_lines (
   id uuid primary key default gen_random_uuid(),
   invoice_id uuid, line_type text, description text,
-  qty numeric, unit_price numeric, amount numeric);
+  lesson_type_name text, lesson_type_id uuid,
+  package_name text, package_id uuid,
+  family_group_id uuid, family_group_name text,
+  student_names text, student_ids text,
+  amount numeric, quantity numeric default 1,
+  is_billable boolean default true,
+  credits_per_swimmer integer, billing_mode text,
+  sort_order integer default 0);
 
 create table if not exists student_credit_balances (
   student_id uuid, lesson_type_id uuid, remaining_balance numeric);

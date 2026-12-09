@@ -69,6 +69,7 @@ declare
   v_tw      invoices%rowtype;
   v_new     uuid;
   v_taken   text;
+  v_cols    text;
 begin
   -- ─── 1. Not if it is already there ─────────────────────────────────
   if exists (select 1 from invoices where invoice_number = v_number) then
@@ -115,9 +116,31 @@ begin
     || '  ·  RM ' || to_char(v_amount, 'FM999999990.00') || '  ·  VOID');
 
   -- ─── 5. Its line, copied from the twin ─────────────────────────────
-  insert into invoice_lines (invoice_id, line_type, description, qty, unit_price, amount)
-  select v_new, l.line_type, l.description, l.qty, l.unit_price, l.amount
-    from invoice_lines l where l.invoice_id = v_tw.id;
+  -- WHATEVER COLUMNS THE TABLE ACTUALLY HAS. The first version named
+  -- them -- line_type, description, qty, unit_price, amount -- and died
+  -- on the live database, because invoice_lines there has no qty and no
+  -- unit_price. The test fixture has both, so the suite could not see
+  -- it: the fixture was written from a different reading of the table
+  -- than the one in front of the customer.
+  --
+  -- A copy has no business knowing what the columns are called. It
+  -- takes every column except the two it is replacing, so it keeps
+  -- working on a table that gains or loses one.
+  select string_agg(quote_ident(column_name), ', ' order by ordinal_position)
+    into v_cols
+    from information_schema.columns
+   where table_schema = 'public'
+     and table_name   = 'invoice_lines'
+     and column_name not in ('id', 'invoice_id')
+     and coalesce(is_generated, 'NEVER') = 'NEVER'
+     and coalesce(identity_generation, '') = '';
+
+  if v_cols is not null then
+    execute format(
+      'insert into invoice_lines (invoice_id, %s) '
+      || 'select $1, %s from invoice_lines where invoice_id = $2',
+      v_cols, v_cols) using v_new, v_tw.id;
+  end if;
 
   insert into _restore values (3, 'the line',
     coalesce((select string_agg(description, '; ') from invoice_lines
