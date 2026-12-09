@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 20;
+  var BUILD = 21;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -1121,7 +1121,20 @@
           + '<div class="sub">' + esc(i.issue_date ? niceDate(i.issue_date) : '')
           +   (i.due_date ? ' · due ' + esc(niceDate(i.due_date)) : '') + '</div></div>'
           + '<div style="text-align:right"><div class="money">' + esc(money(i.total)) + '</div>'
-          + (owed > 0.004
+          + (i.status === 'refunded'
+              // REFUNDED IS NOT OWED. A refund zeroes what is paid, so
+              // total minus paid comes back to the full amount and this
+              // card used to show a bill the family had already settled
+              // and been refunded for. The money went back; nothing is
+              // due. The refund itself is on the receipts tab, in amber,
+              // where it belongs.
+              ? '<span class="pill p-amber">Refunded</span>'
+              : i.status === 'void'
+              // A void invoice is normally hidden from the family
+              // altogether (my_invoices). One still accounting for money
+              // is not hidden, and must not read as a debt either.
+              ? '<span class="pill p-amber">Cancelled</span>'
+              : owed > 0.004
               ? '<span class="pill p-amber">' + esc(money(owed)) + ' due</span>'
               : '<span class="pill p-green">Paid</span>')
           + '</div></div></div>';

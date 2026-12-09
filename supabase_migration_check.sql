@@ -682,6 +682,13 @@ chk (ord, file, adds, state) as (values
   -- Reads only: one swimmer's credits and marks on a single timeline.
   -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
   -- missing -- not with a code, not with a password.
+  (121, 'supabase_parent_hide_void.sql',
+        'a cancelled invoice stops reading to the family as a bill they still owe',
+      case when exists (select 1 from fn
+                         where n = 'my_invoices' and src like '%= ''void''%')
+             and exists (select 1 from fn
+                          where n = 'my_receipts' and src like '%= ''void''%')
+           then 'IN' else 'NOT IN' end),
   (120, 'supabase_signin_cleared_at.sql',
         'the column both sign-in gates read, which nothing had created',
       case when exists (select 1 from col where t='parent_otp_sends' and c='cleared_at')
@@ -809,6 +816,7 @@ select part, action, state, name, detail
     --     supabase_signin_reset_attempts.sql     clears one number, for a demo
     --     supabase_parent_unlink_signin.sql      unclaims one account, by number
     --     supabase_purge_test_account.sql        removes one test account whole
+    --     supabase_remove_duplicate_invoice.sql  one duplicate that nets to nil
     --     supabase_signin_test_account.sql       a number the sign-in will answer
     --
     --   a repair whose fix now lives in the file it repaired:

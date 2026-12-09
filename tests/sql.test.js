@@ -497,6 +497,182 @@ const FILES = [
   // it: the suite had never executed this module at all, so a column
   // named wrongly in any of them would have reached a coach's phone the
   // way my_roster_grading did.
+  // ── A cancelled invoice is not a bill ───────────────────────────────
+  // NEITHER supabase_parent_app_reads.sql NOR supabase_refund_documents.sql
+  // is installed here, and both were tried. The first re-creates
+  // my_parent_account_id() with the real JWT-reading version, which
+  // replaces the fixture's stub and makes every parent-facing probe in
+  // this suite answer "not signed in". The second needs attendance_audit()
+  // and would drag a third file in behind it.
+  //
+  // Neither is needed: the file under test restates my_invoices() and
+  // my_receipts() WHOLE, so it stands on invoices, payments and
+  // parent_accounts and nothing else. That is also why restating them
+  // whole was the right shape.
+  //
+  // THE PARENT CARD NEVER PRINTED THE STATUS. It took the total, took
+  // what was paid, and showed the difference as money owed -- so a void
+  // invoice, which has a total and nothing paid against it, appeared in
+  // the family's app in amber as a debt for the full amount. Every
+  // invoice ever voided, on every account, for as long as the app has
+  // existed.
+  //
+  // The guard that makes this safe is the one worth testing hardest: a
+  // void invoice is hidden ONLY while its payments net to nothing. A
+  // version that hid void invoices outright would pass every obvious
+  // test and would take a real payment out of a family's sight.
+  { file: 'supabase_parent_hide_void.sql',
+    probe: () => {
+      // The fixture's my_parent_account_id() is the OLDEST parent account,
+      // so the test invoices have to hang off whatever it returns -- a new
+      // account would not be the oldest, and would be invisible to the very
+      // functions under test. If the suite has none left at this point,
+      // make one and TAKE IT BACK AFTERWARDS.
+      let acct = q(`select my_parent_account_id()`);
+      const mine = !acct;
+      if (mine) acct = q(`insert into parent_accounts (display_name, phone_primary)
+                            values ('Void Test','+60177775001') returning id`);
+      const mk = (num, status, total) => q(`insert into invoices
+          (invoice_number, account_id, status, total_amount, amount_paid, issue_date)
+          values ('${num}','${acct}','${status}',${total},0,current_date) returning id`);
+      try {
+        const live  = mk('T-LIVE',  'sent',  100);
+        const voidZ = mk('T-VOIDZ', 'void',  100);
+        const voidM = mk('T-VOIDM', 'void',  100);
+        // The void one that still accounts for money. It must NOT hide.
+        q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
+             values ('${voidM}','R-KEEP', 40, 'cash')`);
+        // And one that nets to nothing: paid, then reversed.
+        q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
+             values ('${voidZ}','R-A', 100, 'cash'),
+                    ('${voidZ}','R-B', -100, 'cash')`);
+
+        const nums = q(`select coalesce(string_agg(invoice_number, ',' order by invoice_number), '')
+                          from my_invoices()`);
+        if (!/T-LIVE/.test(nums))
+          throw new Error('a live invoice stopped reaching the family: ' + nums);
+        if (/T-VOIDZ/.test(nums))
+          throw new Error('a cancelled invoice that accounts for nothing is still '
+            + 'shown, and the card reads it as a bill for the full amount: ' + nums);
+        if (!/T-VOIDM/.test(nums))
+          throw new Error('a void invoice STILL HOLDING RM40 was hidden. Money a '
+            + 'family paid must never drop out of their app: ' + nums);
+
+        // The receipts follow the invoice, both ways.
+        const rec = q(`select coalesce(string_agg(receipt_number, ',' order by receipt_number), '')
+                         from my_receipts()`);
+        if (/R-A|R-B/.test(rec))
+          throw new Error('receipts on a hidden invoice are still listed, naming an '
+            + 'invoice number that appears nowhere: ' + rec);
+        if (!/R-KEEP/.test(rec))
+          throw new Error('the receipt on the money-holding void invoice vanished: ' + rec);
+      } finally {
+        // ONLY THE ROWS THIS PROBE MADE. The account is the suite's
+        // standing family and other probes read it.
+        q(`delete from payments where invoice_id in
+             (select id from invoices where invoice_number in ('T-LIVE','T-VOIDZ','T-VOIDM'));
+           delete from invoices where invoice_number in ('T-LIVE','T-VOIDZ','T-VOIDM')`);
+        if (mine) q(`delete from parent_accounts where id = '${acct}'`);
+      }
+    } },
+
+  // ── Removing one duplicate invoice ──────────────────────────────────
+  // IT DELETES A FINANCIAL DOCUMENT, which this system does not do, so
+  // nearly all of this probe is about the refusals. The one case it is
+  // for -- a document raised by a mis-keyed payment method, never sent,
+  // already reversed -- is narrow on purpose, and every guard that keeps
+  // it narrow is worth more than the delete itself.
+  { file: 'supabase_remove_duplicate_invoice.sql',
+    probe: () => {
+      const run = (number, account) => {
+        const src = fs.readFileSync(
+          path.join(WORK, 'supabase_remove_duplicate_invoice.sql'), 'utf8')
+          .replace("v_number  text := 'INV-202612-822';", `v_number  text := '${number}';`)
+          .replace("v_account text := 'YEE CHEIN WONG';", `v_account text := '${account}';`);
+        const f = path.join(WORK, 'dup_run.sql');
+        fs.writeFileSync(f, src); fs.chmodSync(f, 0o644);
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f ${f}`);
+        if (r.status !== 0)
+          throw new Error('the file failed: '
+            + (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+        return r.stdout || '';
+      };
+      const NAME = 'Dup Test Family';
+      const acct = q(`insert into parent_accounts (display_name, phone_primary)
+                        values ('${NAME}','+60177776001') returning id`);
+      const other = q(`insert into parent_accounts (display_name, phone_primary)
+                         values ('Not This Family','+60177776002') returning id`);
+      const mk = (num, acctId, total) => q(`insert into invoices
+          (invoice_number, account_id, status, total_amount, amount_paid, issue_date)
+          values ('${num}','${acctId}','paid',${total},${total},current_date) returning id`);
+      const alive = (num) => q(`select count(*) from invoices where invoice_number = '${num}'`);
+      try {
+        const keep = mk('D-KEEP', acct, 100);
+        const drop = mk('D-DROP', acct, 100);
+        q(`insert into invoice_lines (invoice_id, description, amount)
+             values ('${drop}','Lesson fee', 100)`);
+        // Cash receipt then the refund that reversed it: nets to zero.
+        q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
+             values ('${drop}','D-R1', 100, 'cash'),
+                    ('${drop}','D-R2', -100, 'cash')`);
+        q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
+             values ('${keep}','D-R3', 100, 'duitnow')`);
+        // A bystander invoice on another family, same amount.
+        const by = mk('D-OTHER', other, 100);
+
+        // ── THE ACCOUNT NAME IS A KEY, NOT A LABEL ─────────────────
+        let out = run('D-DROP', 'Some Other Name');
+        if (!/NOTHING HAS BEEN DELETED/.test(out))
+          throw new Error('the wrong account name did not stop it: ' + out);
+        if (alive('D-DROP') !== '1')
+          throw new Error('it deleted on the invoice number alone, which is a typo '
+            + "away from somebody else's bill");
+
+        // ── MONEY STILL ACCOUNTED FOR STOPS IT ─────────────────────
+        // The whole premise is that nothing happened. A ringgit still on
+        // the invoice means something did.
+        q(`update payments set amount = -60 where receipt_number = 'D-R2'`);
+        out = run('D-DROP', NAME);
+        if (!/NOTHING HAS BEEN DELETED/.test(out) || !/still accounted for/.test(out))
+          throw new Error('an invoice still holding money was deleted: ' + out);
+        if (alive('D-DROP') !== '1') throw new Error('it deleted past its own refusal');
+        q(`update payments set amount = -100 where receipt_number = 'D-R2'`);
+
+        // ── AND SO DOES HAVING NO TWIN ─────────────────────────────
+        // It removes one of a pair. With no pair, the premise is wrong
+        // and the family would be left with no invoice for real money.
+        q(`update invoices set total_amount = 55 where invoice_number = 'D-KEEP'`);
+        out = run('D-DROP', NAME);
+        if (!/NOTHING HAS BEEN DELETED/.test(out) || !/no other live invoice/.test(out))
+          throw new Error('it removed one of a pair with no pair in sight: ' + out);
+        q(`update invoices set total_amount = 100 where invoice_number = 'D-KEEP'`);
+
+        // ── AND WHEN ALL THREE HOLD, IT GOES, WHOLE ────────────────
+        out = run('D-DROP', NAME);
+        if (alive('D-DROP') !== '0') throw new Error('it did not remove it: ' + out);
+        if (q(`select count(*) from payments where receipt_number in ('D-R1','D-R2')`) !== '0')
+          throw new Error('the receipts and the refund survived the invoice, leaving '
+            + 'documents naming an invoice number that is not there');
+        if (q(`select count(*) from invoice_lines where invoice_id = '${drop}'`) !== '0')
+          throw new Error('the invoice lines survived');
+
+        // ── AND IT TOUCHES NOTHING ELSE ────────────────────────────
+        if (alive('D-KEEP') !== '1')
+          throw new Error('it removed the invoice that was being KEPT');
+        if (q(`select count(*) from payments where receipt_number = 'D-R3'`) !== '1')
+          throw new Error("it cleared the kept invoice's receipt");
+        if (alive('D-OTHER') !== '1')
+          throw new Error("it reached into another family's account");
+      } finally {
+        q(`delete from payments where invoice_id in
+             (select id from invoices where account_id in ('${acct}','${other}'));
+           delete from invoice_lines where invoice_id in
+             (select id from invoices where account_id in ('${acct}','${other}'));
+           delete from invoices where account_id in ('${acct}','${other}');
+           delete from parent_accounts where id in ('${acct}','${other}')`);
+      }
+    } },
+
   { file: 'supabase_progress_notes.sql',
     probe: () => {
       const stu = q(`select id from students limit 1`);

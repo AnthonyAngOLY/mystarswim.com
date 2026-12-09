@@ -2395,6 +2395,51 @@ function App({
       alert(err.message || 'Failed to record refund');
     }
   }
+
+  // ── Correct the method on a receipt that was already raised ─────────
+  // THE ONE THAT CAUSED ALL OF THIS. Reception marked a DuitNow payment
+  // as cash, noticed after the receipt was raised, and -- having no way
+  // to change it -- refunded the whole thing and started again. One
+  // RM100 payment ended up as two invoices, two receipts, a refund and
+  // a credit note, and the family's app showed the reversed one as an
+  // outstanding bill.
+  //
+  // Nothing about that was necessary. The payment happened, the amount
+  // is right, the receipt number is right; one field is wrong. So it is
+  // changed, in place.
+  //
+  // THE RECEIPT NUMBER DOES NOT MOVE, which is the point. If the slip
+  // has already gone out, re-send that same number and the customer has
+  // one document that was corrected -- not a refund, a cancellation and
+  // a replacement to explain.
+  //
+  // The old value is appended to the row's note rather than thrown away.
+  // A payment that quietly changes method between the cash book and the
+  // bank statement is its own kind of problem.
+  async function fixPaymentMethod(paymentId, method, oldMethod) {
+    const m = String(method || '').trim();
+    if (!m) {
+      alert('Choose the method it should have been.');
+      return;
+    }
+    if (m === oldMethod) return;
+    try {
+      const rows = await selectRows('payments', 'notes', `&id=eq.${paymentId}`).catch(() => []);
+      const had = rows && rows[0] && rows[0].notes ? String(rows[0].notes) : '';
+      const trail = `Method corrected from ${oldMethod || '(none)'} to ${m} on ${todayStr()}.`;
+      await patchRows('payments', {
+        id: paymentId
+      }, {
+        payment_method: m,
+        notes: had ? `${had} ${trail}` : trail
+      });
+      await loadInvoiceData();
+      setStatus(`Receipt method corrected to ${m}. The receipt number is unchanged — re-send that same receipt if it has already gone out.`);
+    } catch (err) {
+      handleErr(err);
+      alert(err.message || 'Could not correct the method');
+    }
+  }
   async function deleteInvoice(id) {
     if (!confirm('Permanently delete this invoice, all its lines, and all payments? This cannot be undone.')) return;
     try {
@@ -8297,6 +8342,7 @@ function App({
     onEditVoidReason: updateVoidReason,
     onEditNotes: updateInvoiceNotes,
     onUpdateStatus: updateInvoiceStatus,
+    onFixPaymentMethod: fixPaymentMethod,
     onRecordPayment: recordPayment,
     onConfirmCredit: confirmCredit,
     onReverseCredit: reverseCredit,
@@ -25465,6 +25511,7 @@ function InvoicesView({
   onAddLine,
   onUpdateLine,
   onDeleteLine,
+  onFixPaymentMethod,
   externalSearchQ
 }) {
   const [statusFilter, setStatusFilter] = useState('all');
@@ -25873,6 +25920,8 @@ function InvoicesView({
         invoiceId: inv.id,
         ...data
       }) : null,
+      onFixPaymentMethod: onFixPaymentMethod,
+      paymentMethods: paymentMethods,
       onUpdateStatus: s => onUpdateStatus(inv.id, s),
       onRecordPayment: data => onRecordPayment({
         invoiceId: inv.id,
@@ -25935,6 +25984,7 @@ function InvoiceDetailPanel({
   isOverdue,
   membersByGroup,
   products,
+  paymentMethods,
   onVoid,
   onDelete,
   onRefund,
@@ -25946,7 +25996,8 @@ function InvoiceDetailPanel({
   onReverseCredit,
   onAddLine,
   onUpdateLine,
-  onDeleteLine
+  onDeleteLine,
+  onFixPaymentMethod
 }) {
   const [showPayForm, setShowPayForm] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
@@ -25970,6 +26021,9 @@ function InvoiceDetailPanel({
 
   // Void state
   const [showVoidForm, setShowVoidForm] = useState(false);
+  // Which receipt's method is being corrected, and to what.
+  const [fixing, setFixing] = useState(null);
+  const [fixMethod, setFixMethod] = useState('');
   const [voidReason, setVoidReason] = useState('');
   const [voidBusy, setVoidBusy] = useState(false);
   async function submitVoid() {
@@ -26608,12 +26662,57 @@ function InvoiceDetailPanel({
         fontFamily: 'monospace',
         fontSize: 11
       }
-    }, p.receipt_number || '—'), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement(MethodPill, {
+    }, p.receipt_number || '—'), /*#__PURE__*/React.createElement("td", null, fixing === p.id
+    /* ── CORRECTING IT, IN PLACE ──────────────────────────
+       The receipt number stays. That is the whole of why this
+       exists: a wrong method used to mean a refund, a credit
+       note, a second invoice and a second receipt -- and a
+       family looking at a bill they had already paid. One
+       field was wrong; one field changes. */ ? /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: 'inline-flex',
+        gap: 4,
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("select", {
+      className: "input",
+      style: {
+        padding: '3px 7px',
+        fontSize: 11,
+        width: 'auto'
+      },
+      value: fixMethod,
+      onChange: e => setFixMethod(e.target.value)
+    }, (paymentMethods || []).filter(m => m.is_active !== false).map(m => /*#__PURE__*/React.createElement("option", {
+      key: m.id,
+      value: m.code || m.name
+    }, m.name || m.code))), /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-primary small",
+      onClick: async () => {
+        await onFixPaymentMethod(p.id, fixMethod, p.payment_method);
+        setFixing(null);
+      }
+    }, "Save"), /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      onClick: () => setFixing(null)
+    }, "Cancel")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(MethodPill, {
       code: p.payment_method,
       small: true
     }), isRef ? /*#__PURE__*/React.createElement("span", {
       className: "small subtle"
-    }, " · Refund") : null), /*#__PURE__*/React.createElement("td", {
+    }, " · Refund") : null, onFixPaymentMethod && !isRef && /*#__PURE__*/React.createElement("button", {
+      className: "btn btn-ghost small",
+      style: {
+        marginLeft: 6,
+        padding: '1px 6px',
+        fontSize: 10
+      },
+      title: "The payment is right and the receipt number is right — only the method is wrong. Correcting it here keeps the same receipt; re-send that number if it has already gone out.",
+      onClick: () => {
+        setFixMethod(p.payment_method || '');
+        setFixing(p.id);
+      }
+    }, "✎"))), /*#__PURE__*/React.createElement("td", {
       style: {
         textAlign: 'right',
         fontWeight: 700,

@@ -1603,6 +1603,43 @@ function App({ currentUser, onLogout }){
     } catch(err){ handleErr(err); alert(err.message||'Failed to record refund'); }
   }
 
+  // ── Correct the method on a receipt that was already raised ─────────
+  // THE ONE THAT CAUSED ALL OF THIS. Reception marked a DuitNow payment
+  // as cash, noticed after the receipt was raised, and -- having no way
+  // to change it -- refunded the whole thing and started again. One
+  // RM100 payment ended up as two invoices, two receipts, a refund and
+  // a credit note, and the family's app showed the reversed one as an
+  // outstanding bill.
+  //
+  // Nothing about that was necessary. The payment happened, the amount
+  // is right, the receipt number is right; one field is wrong. So it is
+  // changed, in place.
+  //
+  // THE RECEIPT NUMBER DOES NOT MOVE, which is the point. If the slip
+  // has already gone out, re-send that same number and the customer has
+  // one document that was corrected -- not a refund, a cancellation and
+  // a replacement to explain.
+  //
+  // The old value is appended to the row's note rather than thrown away.
+  // A payment that quietly changes method between the cash book and the
+  // bank statement is its own kind of problem.
+  async function fixPaymentMethod(paymentId, method, oldMethod){
+    const m = String(method||'').trim();
+    if(!m){ alert('Choose the method it should have been.'); return; }
+    if(m === oldMethod) return;
+    try{
+      const rows = await selectRows('payments','notes',`&id=eq.${paymentId}`).catch(()=>[]);
+      const had = (rows && rows[0] && rows[0].notes) ? String(rows[0].notes) : '';
+      const trail = `Method corrected from ${oldMethod||'(none)'} to ${m} on ${todayStr()}.`;
+      await patchRows('payments',{id:paymentId},{
+        payment_method: m,
+        notes: had ? `${had} ${trail}` : trail
+      });
+      await loadInvoiceData();
+      setStatus(`Receipt method corrected to ${m}. The receipt number is unchanged — re-send that same receipt if it has already gone out.`);
+    } catch(err){ handleErr(err); alert(err.message||'Could not correct the method'); }
+  }
+
   async function deleteInvoice(id){
     if(!confirm('Permanently delete this invoice, all its lines, and all payments? This cannot be undone.')) return;
     try{
@@ -5808,6 +5845,7 @@ function App({ currentUser, onLogout }){
         invoiceSettings={invoiceSettings} paymentMethods={paymentMethods} onSaveSettings={saveInvoiceSettings}
         formatInvoiceNumber={formatInvoiceNumber} formatReceiptNumber={formatReceiptNumber}
         onVoid={voidInvoice} onDelete={invoiceSettings.allow_delete_invoice ? deleteInvoice : null} onRefund={refundInvoice} onEditVoidReason={updateVoidReason} onEditNotes={updateInvoiceNotes} onUpdateStatus={updateInvoiceStatus}
+        onFixPaymentMethod={fixPaymentMethod}
         onRecordPayment={recordPayment} onConfirmCredit={confirmCredit}
         onReverseCredit={reverseCredit} onAddLine={addInvoiceLine}
         onUpdateLine={updateInvoiceLine} onDeleteLine={deleteInvoiceLine}
@@ -16037,7 +16075,7 @@ function methodLabel(m){
 // Helper: resolve swimmer names for a group line
 
 
-function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, lessonTypeById, packageById, studentById, products, membersByGroup, invoiceSettings, paymentMethods, onSaveSettings, formatInvoiceNumber, formatReceiptNumber, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine, externalSearchQ }){
+function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, lessonTypeById, packageById, studentById, products, membersByGroup, invoiceSettings, paymentMethods, onSaveSettings, formatInvoiceNumber, formatReceiptNumber, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine, onFixPaymentMethod, externalSearchQ }){
   const [statusFilter,setStatusFilter]=useState('all');
   const [localSearchQ, setLocalSearchQ] = useState('');
   const searchQ = externalSearchQ !== undefined ? externalSearchQ : localSearchQ;
@@ -16230,6 +16268,8 @@ function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, 
             onEditNotes={onEditNotes ? (notes)=>onEditNotes(inv.id, notes) : null}
             onDelete={onDelete ? ()=>onDelete(inv.id) : null}
             onRefund={onRefund ? (data)=>onRefund({invoiceId:inv.id,...data}) : null}
+            onFixPaymentMethod={onFixPaymentMethod}
+            paymentMethods={paymentMethods}
             onUpdateStatus={(s)=>onUpdateStatus(inv.id,s)}
             onRecordPayment={(data)=>onRecordPayment({invoiceId:inv.id,...data})}
             onConfirmCredit={onConfirmCredit} onReverseCredit={onReverseCredit}
@@ -16253,7 +16293,7 @@ function InvoicesView({ branches, invoices, invoiceLines, pmts, pendingCredits, 
   </>;
 }
 
-function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, membersByGroup, products, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine }){
+function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, membersByGroup, products, paymentMethods, onVoid, onDelete, onRefund, onEditVoidReason, onEditNotes, onUpdateStatus, onRecordPayment, onConfirmCredit, onReverseCredit, onAddLine, onUpdateLine, onDeleteLine, onFixPaymentMethod }){
   const [showPayForm,setShowPayForm]=useState(false);
   const [lastReceipt,setLastReceipt]=useState(null);
   const outstanding=(invoice.status==='refunded'||invoice.status==='void')?0:Math.max(0,(Number(invoice.total_amount)||0)-(Number(invoice.amount_paid)||0));
@@ -16276,6 +16316,9 @@ function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, m
 
   // Void state
   const [showVoidForm,setShowVoidForm]=useState(false);
+  // Which receipt's method is being corrected, and to what.
+  const [fixing,setFixing]=useState(null);
+  const [fixMethod,setFixMethod]=useState('');
   const [voidReason,setVoidReason]=useState('');
   const [voidBusy,setVoidBusy]=useState(false);
   async function submitVoid(){
@@ -16525,7 +16568,32 @@ function InvoiceDetailPanel({ invoice, lines, pmts, pendingCredits, isOverdue, m
           <tbody>{pmts.map(p=>{ const isRef=p.kind==='refund'||Number(p.amount)<0; return <tr key={p.id}>
             <td>{p.payment_date||'—'}</td>
             <td style={{fontFamily:'monospace',fontSize:11}}>{p.receipt_number||'—'}</td>
-            <td><MethodPill code={p.payment_method} small/>{isRef?<span className="small subtle"> · Refund</span>:null}</td>
+            <td>{fixing===p.id
+              /* ── CORRECTING IT, IN PLACE ──────────────────────────
+                 The receipt number stays. That is the whole of why this
+                 exists: a wrong method used to mean a refund, a credit
+                 note, a second invoice and a second receipt -- and a
+                 family looking at a bill they had already paid. One
+                 field was wrong; one field changes. */
+              ? <span style={{display:'inline-flex',gap:4,alignItems:'center'}}>
+                  <select className="input" style={{padding:'3px 7px',fontSize:11,width:'auto'}}
+                    value={fixMethod} onChange={e=>setFixMethod(e.target.value)}>
+                    {(paymentMethods||[]).filter(m=>m.is_active!==false).map(m=>
+                      <option key={m.id} value={m.code||m.name}>{m.name||m.code}</option>)}
+                  </select>
+                  <button className="btn btn-primary small" onClick={async()=>{
+                    await onFixPaymentMethod(p.id, fixMethod, p.payment_method);
+                    setFixing(null);
+                  }}>Save</button>
+                  <button className="btn btn-ghost small" onClick={()=>setFixing(null)}>Cancel</button>
+                </span>
+              : <><MethodPill code={p.payment_method} small/>
+                  {isRef?<span className="small subtle"> · Refund</span>:null}
+                  {onFixPaymentMethod && !isRef &&
+                    <button className="btn btn-ghost small" style={{marginLeft:6,padding:'1px 6px',fontSize:10}}
+                      title="The payment is right and the receipt number is right — only the method is wrong. Correcting it here keeps the same receipt; re-send that number if it has already gone out."
+                      onClick={()=>{ setFixMethod(p.payment_method||''); setFixing(p.id); }}>✎</button>}
+                </>}</td>
             <td style={{textAlign:'right',fontWeight:700,color:isRef?'#DC2626':'var(--green-tx)'}}>{isRef?'−':''}RM {Math.abs(Number(p.amount)).toFixed(2)}</td>
             <td style={{whiteSpace:'nowrap'}}>
               <button className="btn btn-ghost small" title={isRef?'Print refund document':'Print receipt'}
