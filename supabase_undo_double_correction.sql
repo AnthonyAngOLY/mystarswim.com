@@ -132,8 +132,17 @@ begin
     'Correction reversed: the 30 Nov 2026 double deduction was put right twice, '
     || 'once by hand from the office on 6 December and once by '
     || 'supabase_fix_kuan_shao_cong_credit.sql on 7 December. One of the two '
-    || 'credits is taken back here. The swimmer is not out of pocket: 8 credits '
-    || 'bought, 4 classes attended, 4 remaining.');
+    || 'credits is taken back here. The swimmer is not out of pocket: '
+    -- COUNTED, NOT TYPED. This sentence was written on 7 December and
+    -- said "4 classes attended, 4 remaining", which was true that day.
+    -- The file then sat unrun while the swimmer kept coming to class, so
+    -- by the time anybody reached for it the sentence was false -- and it
+    -- is written into the ledger, permanently, as the centre's own
+    -- account of what it did. A correction that misstates the figures is
+    -- worse than no note.
+    || trim(to_char(v_bought,  'FM999990')) || ' credit(s) bought, '
+    || trim(to_char(v_classes, 'FM999990')) || ' class(es) taken, '
+    || trim(to_char(v_bought - v_classes, 'FM999990')) || ' remaining.');
 
   if coalesce((v_result ->> 'ok')::boolean, false) is not true then
     raise exception 'The credit was NOT taken back: %',
