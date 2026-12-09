@@ -576,17 +576,21 @@ const FILES = [
       }
     } },
 
-  // ── Removing one duplicate invoice ──────────────────────────────────
-  // IT DELETES A FINANCIAL DOCUMENT, which this system does not do, so
-  // nearly all of this probe is about the refusals. The one case it is
-  // for -- a document raised by a mis-keyed payment method, never sent,
-  // already reversed -- is narrow on purpose, and every guard that keeps
-  // it narrow is worth more than the delete itself.
-  { file: 'supabase_remove_duplicate_invoice.sql',
+  // ── Cancelling one duplicate invoice ────────────────────────────────
+  // THE FIRST VERSION OF THIS FILE DELETED, and that was the wrong call.
+  // A tax invoice series is expected to run unbroken -- the sequence is
+  // the control -- so a gap with no record is the weakest position
+  // there is. It cancels now: the number stays, the reason goes on it,
+  // and supabase_parent_hide_void.sql is what keeps it out of the
+  // family's app. The two files are halves of one answer.
+  //
+  // Most of this probe is still about the refusals, because the case it
+  // is for is narrow on purpose.
+  { file: 'supabase_void_duplicate_invoice.sql',
     probe: () => {
       const run = (number, account) => {
         const src = fs.readFileSync(
-          path.join(WORK, 'supabase_remove_duplicate_invoice.sql'), 'utf8')
+          path.join(WORK, 'supabase_void_duplicate_invoice.sql'), 'utf8')
           .replace("v_number  text := 'INV-202612-822';", `v_number  text := '${number}';`)
           .replace("v_account text := 'YEE CHEIN WONG';", `v_account text := '${account}';`);
         const f = path.join(WORK, 'dup_run.sql');
@@ -605,63 +609,68 @@ const FILES = [
       const mk = (num, acctId, total) => q(`insert into invoices
           (invoice_number, account_id, status, total_amount, amount_paid, issue_date)
           values ('${num}','${acctId}','paid',${total},${total},current_date) returning id`);
-      const alive = (num) => q(`select count(*) from invoices where invoice_number = '${num}'`);
+      const statusOf = (num) => q(`select coalesce(status,'') from invoices
+                                     where invoice_number = '${num}'`);
       try {
         const keep = mk('D-KEEP', acct, 100);
         const drop = mk('D-DROP', acct, 100);
         q(`insert into invoice_lines (invoice_id, description, amount)
              values ('${drop}','Lesson fee', 100)`);
-        // Cash receipt then the refund that reversed it: nets to zero.
         q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
              values ('${drop}','D-R1', 100, 'cash'),
                     ('${drop}','D-R2', -100, 'cash')`);
         q(`insert into payments (invoice_id, receipt_number, amount, payment_method)
              values ('${keep}','D-R3', 100, 'duitnow')`);
-        // A bystander invoice on another family, same amount.
-        const by = mk('D-OTHER', other, 100);
+        mk('D-OTHER', other, 100);
 
         // ── THE ACCOUNT NAME IS A KEY, NOT A LABEL ─────────────────
         let out = run('D-DROP', 'Some Other Name');
         if (!/NOTHING HAS BEEN DELETED/.test(out))
           throw new Error('the wrong account name did not stop it: ' + out);
-        if (alive('D-DROP') !== '1')
-          throw new Error('it deleted on the invoice number alone, which is a typo '
+        if (statusOf('D-DROP') !== 'paid')
+          throw new Error('it acted on the invoice number alone, which is a typo '
             + "away from somebody else's bill");
 
         // ── MONEY STILL ACCOUNTED FOR STOPS IT ─────────────────────
-        // The whole premise is that nothing happened. A ringgit still on
-        // the invoice means something did.
         q(`update payments set amount = -60 where receipt_number = 'D-R2'`);
         out = run('D-DROP', NAME);
         if (!/NOTHING HAS BEEN DELETED/.test(out) || !/still accounted for/.test(out))
-          throw new Error('an invoice still holding money was deleted: ' + out);
-        if (alive('D-DROP') !== '1') throw new Error('it deleted past its own refusal');
+          throw new Error('an invoice still holding money was cancelled: ' + out);
+        if (statusOf('D-DROP') !== 'paid') throw new Error('it acted past its own refusal');
         q(`update payments set amount = -100 where receipt_number = 'D-R2'`);
 
         // ── AND SO DOES HAVING NO TWIN ─────────────────────────────
-        // It removes one of a pair. With no pair, the premise is wrong
-        // and the family would be left with no invoice for real money.
         q(`update invoices set total_amount = 55 where invoice_number = 'D-KEEP'`);
         out = run('D-DROP', NAME);
         if (!/NOTHING HAS BEEN DELETED/.test(out) || !/no other live invoice/.test(out))
-          throw new Error('it removed one of a pair with no pair in sight: ' + out);
+          throw new Error('it cancelled one of a pair with no pair in sight: ' + out);
         q(`update invoices set total_amount = 100 where invoice_number = 'D-KEEP'`);
 
-        // ── AND WHEN ALL THREE HOLD, IT GOES, WHOLE ────────────────
+        // ── AND WHEN ALL THREE HOLD, IT CANCELS ────────────────────
         out = run('D-DROP', NAME);
-        if (alive('D-DROP') !== '0') throw new Error('it did not remove it: ' + out);
-        if (q(`select count(*) from payments where receipt_number in ('D-R1','D-R2')`) !== '0')
-          throw new Error('the receipts and the refund survived the invoice, leaving '
-            + 'documents naming an invoice number that is not there');
-        if (q(`select count(*) from invoice_lines where invoice_id = '${drop}'`) !== '0')
-          throw new Error('the invoice lines survived');
+        if (statusOf('D-DROP') !== 'void')
+          throw new Error('it did not cancel it: ' + out);
+
+        // THE NUMBER STAYS. That is the whole of the change from the
+        // version that deleted: an unbroken sequence is what shows
+        // nothing was taken out between two numbers.
+        if (q(`select count(*) from invoices where invoice_number = 'D-DROP'`) !== '1')
+          throw new Error('the invoice was removed from the sequence, which is the '
+            + 'fault this file was changed to stop making');
+        if (q(`select count(*) from payments where receipt_number in ('D-R1','D-R2')`) !== '2')
+          throw new Error('the receipts were removed, leaving gaps in the receipt '
+            + 'series as well');
+        if (!/[A-Za-z]/.test(q(`select coalesce(void_reason,'') from invoices
+                                  where invoice_number = 'D-DROP'`)))
+          throw new Error('it was cancelled with no reason on it, which is the one '
+            + 'thing that makes a cancellation answerable');
 
         // ── AND IT TOUCHES NOTHING ELSE ────────────────────────────
-        if (alive('D-KEEP') !== '1')
-          throw new Error('it removed the invoice that was being KEPT');
+        if (statusOf('D-KEEP') !== 'paid')
+          throw new Error('it touched the invoice that was being KEPT');
         if (q(`select count(*) from payments where receipt_number = 'D-R3'`) !== '1')
           throw new Error("it cleared the kept invoice's receipt");
-        if (alive('D-OTHER') !== '1')
+        if (statusOf('D-OTHER') !== 'paid')
           throw new Error("it reached into another family's account");
       } finally {
         q(`delete from payments where invoice_id in
@@ -670,6 +679,103 @@ const FILES = [
              (select id from invoices where account_id in ('${acct}','${other}'));
            delete from invoices where account_id in ('${acct}','${other}');
            delete from parent_accounts where id in ('${acct}','${other}')`);
+      }
+    } },
+
+  // ── Putting a deleted invoice back ──────────────────────────────────
+  // It WRITES a financial document at a number that is supposed to be
+  // gone, which is a thing to be wrong about only once. The guards are
+  // the file: it refuses if the number is back, if the twin it copies
+  // from is missing, and -- the one that matters most -- if either
+  // receipt number has since been issued to something else. Re-using a
+  // receipt number would be a worse fault than the gap it closes.
+  { file: 'supabase_restore_void_invoice.sql',
+    probe: () => {
+      const run = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f `
+          + path.join(WORK, 'supabase_restore_void_invoice.sql'));
+        if (r.status !== 0)
+          throw new Error('the file failed: '
+            + (r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+        return r.stdout || '';
+      };
+      const NUM = 'INV-202612-822', TWIN = 'INV-202612-823';
+      const R1 = 'RCT-202612-821', R2 = 'RCT-202612-823';
+      const acct = q(`insert into parent_accounts (display_name, phone_primary)
+                        values ('YEE CHEIN WONG','+60177777001') returning id`);
+      const gone = () => q(`select count(*) from invoices where invoice_number = '${NUM}'`);
+      try {
+        // No twin yet: it must not invent an invoice out of nothing.
+        if (!/NOTHING HAS BEEN CHANGED/.test(run()))
+          throw new Error('it wrote an invoice with no twin to copy from');
+        if (gone() !== '0') throw new Error('it wrote one anyway');
+
+        const twin = q(`insert into invoices
+            (invoice_number, account_id, account_name, status, total_amount,
+             amount_paid, issue_date)
+            values ('${TWIN}','${acct}','YEE CHEIN WONG','paid',100,100,
+                    date '2026-12-08') returning id`);
+        q(`insert into invoice_lines (invoice_id, description, amount)
+             values ('${twin}','Personal LTS — December', 100)`);
+
+        // ── THE RESTORE ────────────────────────────────────────────
+        let out = run();
+        if (gone() !== '1') throw new Error('nothing was put back: ' + out);
+        if (q(`select status from invoices where invoice_number = '${NUM}'`) !== 'void')
+          throw new Error('it came back as something other than cancelled');
+        if (q(`select coalesce(amount_paid,-1)::text from invoices
+                 where invoice_number = '${NUM}'`) !== '0')
+          throw new Error('it came back claiming money was paid against it');
+        // BOTH RECEIPT NUMBERS, netting to nothing. A restore that closed
+        // the invoice gap and left the receipt gaps would be half a job.
+        const recs = q(`select coalesce(string_agg(receipt_number, ',' order by receipt_number),'')
+                          from payments where invoice_id =
+                            (select id from invoices where invoice_number = '${NUM}')`);
+        if (recs !== R1 + ',' + R2)
+          throw new Error('the receipt numbers did not come back: ' + recs);
+        const net = q(`select coalesce(sum(amount),999)::text from payments
+                         where invoice_id = (select id from invoices
+                                               where invoice_number = '${NUM}')`);
+        if (Number(net) !== 0)
+          throw new Error('the restored receipts net to ' + net + ', not nothing, so '
+            + 'the arithmetic has been changed by putting a record back');
+        if (!/[A-Za-z]/.test(q(`select coalesce(void_reason,'') from invoices
+                                  where invoice_number = '${NUM}'`)))
+          throw new Error('it came back cancelled with no reason, which is the whole '
+            + 'point of putting it back rather than leaving a gap');
+        // The line is copied from the twin, not invented.
+        if (!/Personal LTS/.test(q(`select coalesce(string_agg(description,';'),'')
+                                      from invoice_lines where invoice_id =
+                                        (select id from invoices where invoice_number='${NUM}')`)))
+          throw new Error('the line was not copied from the twin');
+
+        // ── RUN IT TWICE AND IT STANDS DOWN ────────────────────────
+        out = run();
+        if (!/already exists/.test(out))
+          throw new Error('a second run did not stand down: ' + out);
+        if (q(`select count(*) from payments where receipt_number = '${R1}'`) !== '1')
+          throw new Error('a second run issued the receipt number again');
+
+        // ── AND IT REFUSES A RECEIPT NUMBER NOW IN USE ─────────────
+        // The one fault worse than the gap.
+        q(`delete from payments where invoice_id =
+             (select id from invoices where invoice_number = '${NUM}');
+           delete from invoice_lines where invoice_id =
+             (select id from invoices where invoice_number = '${NUM}');
+           delete from invoices where invoice_number = '${NUM}';
+           insert into payments (invoice_id, receipt_number, amount, payment_method)
+             values ('${twin}','${R1}', 1, 'cash')`);
+        out = run();
+        if (!/NOTHING HAS BEEN CHANGED/.test(out) || !/since been issued/.test(out))
+          throw new Error('it re-used a receipt number already in use: ' + out);
+        if (gone() !== '0') throw new Error('it wrote the invoice anyway');
+      } finally {
+        q(`delete from payments where invoice_id in
+             (select id from invoices where account_id = '${acct}');
+           delete from invoice_lines where invoice_id in
+             (select id from invoices where account_id = '${acct}');
+           delete from invoices where account_id = '${acct}';
+           delete from parent_accounts where id = '${acct}'`);
       }
     } },
 

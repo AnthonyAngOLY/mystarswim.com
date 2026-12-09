@@ -816,7 +816,8 @@ select part, action, state, name, detail
     --     supabase_signin_reset_attempts.sql     clears one number, for a demo
     --     supabase_parent_unlink_signin.sql      unclaims one account, by number
     --     supabase_purge_test_account.sql        removes one test account whole
-    --     supabase_remove_duplicate_invoice.sql  one duplicate that nets to nil
+    --     supabase_void_duplicate_invoice.sql    cancels one duplicate
+    --     supabase_restore_void_invoice.sql      puts a deleted number back
     --     supabase_signin_test_account.sql       a number the sign-in will answer
     --
     --   a repair whose fix now lives in the file it repaired:

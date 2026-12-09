@@ -1,14 +1,14 @@
 -- ════════════════════════════════════════════════════════════════════════
---  Remove one duplicate invoice that nets to nothing
+--  Cancel one duplicate invoice that nets to nothing
 -- ════════════════════════════════════════════════════════════════════════
 --  Run this whole file in the Supabase SQL editor.
 --  SET THE TWO KEYS ON THE MARKED LINES BELOW first.
 --
 --  ┌──────────────────────────────────────────────────────────────────┐
---  │  THIS FILE DELETES, and deleting a financial document is not     │
---  │  something this system does. It is for ONE case: a document      │
---  │  raised in error, never sent to the customer, and already        │
---  │  reversed so that it accounts for nothing. See WHEN IT REFUSES.  │
+--  │  IT CANCELS. IT DOES NOT DELETE. An earlier version of this file │
+--  │  removed the invoice outright and that was wrong — see WHY       │
+--  │  CANCEL RATHER THAN DELETE below. The number stays in the        │
+--  │  sequence; the customer stops seeing it.                         │
 --  └──────────────────────────────────────────────────────────────────┘
 --
 --  WHAT IT IS FOR
@@ -25,17 +25,26 @@
 --  figure, so the reversed invoice appears in the family's app as an
 --  OUTSTANDING BILL for the full amount.
 --
---  WHY DELETE RATHER THAN VOID, THIS ONCE
---  Void is right when something happened and was then undone: the
---  document is part of the story and the story is worth keeping. Here
---  nothing happened. The customer paid once, by one method. The second
---  invoice, its receipt, the refund and the credit note are all records
---  of a keystroke, and the only reader they have is a family who would
---  reasonably read them as a demand for money they have already paid.
+--  WHY CANCEL RATHER THAN DELETE
+--  The first version of this file deleted, on the reasoning that nothing
+--  had happened and so there was nothing to keep an audit trail OF. That
+--  holds for a scratch record. It is the wrong reasoning for a NUMBERED
+--  FINANCIAL DOCUMENT.
 --
---  The refund is the tell. A refund where no money moved is not a
---  refund; it is a correction that was made with the wrong tool. There
---  is nothing to keep an audit trail OF.
+--  A tax invoice series is expected to run unbroken, because the
+--  sequence is the control: an unbroken run is what shows nothing was
+--  taken out between two numbers. A gap with no record is the weakest
+--  position there is -- "we deleted it" cannot be evidenced, where "it
+--  is cancelled, and here is why" documents itself. Malaysian records
+--  run to seven years, and under LHDN e-invoicing a cancellation is a
+--  STATE carrying a reason, not a removal.
+--
+--  WHAT MAKES CANCELLING ENOUGH is the other half, already in:
+--  supabase_parent_hide_void.sql hides a void invoice that accounts for
+--  nothing, and its receipts with it. So the document stays on the
+--  office's record and in the sequence, and disappears from the
+--  family's app. Cancelling used to mean the customer went on seeing a
+--  phantom bill, which is why deleting looked like the only way out.
 --
 --  ════════════════════════════════════════════════════════════════════
 --  WHEN IT REFUSES, WHICH IS MOST OF THE TIME
@@ -72,8 +81,6 @@ declare
   v_n       integer;
   v_twin    text;
   v_pays    integer := 0;
-  v_notes   integer := 0;
-  v_lines   integer := 0;
   v_pend    integer := 0;
   v_showed  numeric;
 begin
@@ -159,40 +166,46 @@ begin
          else v_number || ' as paid' end
     || ', plus every receipt on it including the refund.');
 
-  -- ─── 5. Remove it, deepest first ───────────────────────────────────
-  -- credit_notes.invoice_id is ON DELETE RESTRICT, so the note has to go
-  -- before the invoice can. The office's own delete button does not
-  -- clear it and would fail here on the foreign key.
-  begin
-    delete from credit_notes where invoice_id = v_inv;
-    get diagnostics v_notes = row_count;
-  exception when undefined_table then
-    -- supabase_refund_documents.sql has not been run here. There can be
-    -- no credit note to clear, and that is not a reason to stop.
-    v_notes := 0;
-  end;
+  -- ─── 5. Cancel it ──────────────────────────────────────────────────
+  -- The payments stay exactly as they are. They net to nothing, which is
+  -- what the guard above proved, and they are the evidence that the
+  -- cancellation was clean. Only the invoice's own state changes.
+  update invoices
+     set status     = 'void',
+         voided_at  = coalesce(voided_at, now()),
+         void_reason = coalesce(nullif(btrim(coalesce(void_reason, '')), ''),
+                                'Raised in error and reversed; reissued elsewhere. '
+                                'Never sent to the customer; no money moved.'),
+         updated_at = now()
+   where id = v_inv;
 
+  -- A pending credit on a cancelled invoice must not be confirmable, or
+  -- somebody clicks it next month and credits a lesson nobody paid for
+  -- twice. This is the one thing that is removed rather than marked,
+  -- and it is the same thing the office's own Void button removes.
   begin
     delete from pending_credits where invoice_id = v_inv;
     get diagnostics v_pend = row_count;
   exception when undefined_table or undefined_column then v_pend := 0; end;
 
-  delete from payments where invoice_id = v_inv;
-  get diagnostics v_pays = row_count;
-
-  delete from invoice_lines where invoice_id = v_inv;
-  get diagnostics v_lines = row_count;
-
-  delete from invoices where id = v_inv;
-
-  insert into _dup values (5, 'removed',
-    '1 invoice, ' || v_lines || ' line(s), ' || v_pays || ' receipt(s) including '
-    || 'the refund, ' || v_notes || ' credit note(s)'
-    || case when v_pend > 0 then ', ' || v_pend || ' pending credit(s)' else '' end);
+  insert into _dup values (5, 'cancelled',
+    v_number || ' is now VOID, with its reason on it. Its '
+    || v_pays || ' receipt(s) stay, netting to nothing, which is the evidence '
+    || 'that it was clean'
+    || case when v_pend > 0
+            then '. ' || v_pend || ' pending credit(s) removed, so nobody can '
+              || 'confirm credits against a cancelled invoice' else '' end || '.');
 
   insert into _dup values (6, 'what she sees now',
-    v_twin || ' and its receipt. One invoice, one payment, the method she '
-    || 'actually used. Nothing to explain.');
+    case when exists (select 1 from pg_proc p
+                       where p.proname = 'my_invoices'
+                         and pg_get_functiondef(p.oid) like '%= ''void''%')
+         then v_twin || ' and its receipt. One invoice, one payment, the method '
+           || 'she actually used. The cancelled one is hidden from her app and '
+           || 'stays on the office''s record, in the sequence, with its reason.'
+         else 'SHE STILL SEES THE CANCELLED ONE, as an outstanding bill. '
+           || 'supabase_parent_hide_void.sql has not been run on this database, '
+           || 'and until it is, cancelling does not hide anything. Run it now.' end);
 end $$;
 
 -- ════════════════════════════════════════════════════════════════════════
