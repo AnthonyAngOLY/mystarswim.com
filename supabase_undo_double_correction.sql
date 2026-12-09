@@ -203,9 +203,17 @@ select part, item, detail from (
                 || 'changing anything else.' end
 
   union all
+  -- COUNTED, NOT TYPED, for the same reason as the ledger note above.
+  -- This sentence is the one somebody reads out to a parent, and it said
+  -- "four lessons have been taught, and four remain" for as long as the
+  -- file waited to be run. By the time it was, six had been taught and
+  -- two remained. Reading a wrong figure to a customer is the one place
+  -- a stale sentence costs something immediately.
   select 4, 'result', 'For the parent, if asked',
-         'Nothing they paid for has been lost. Eight credits were bought across two '
-      || 'payments, four lessons have been taught, and four remain. The two '
+         'Nothing they paid for has been lost. '
+      || (select bought from m) || ' credit(s) were bought, '
+      || (select n from c) || ' lesson(s) have been taught, and '
+      || ((select bought from m) - (select n from c)) || ' remain. The two '
       || 'corrections in the record are the centre putting right its own '
       || 'double-charge, and then removing the duplicate of that correction.'
 
