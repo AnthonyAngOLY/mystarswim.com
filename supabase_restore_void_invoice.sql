@@ -138,7 +138,7 @@ begin
   insert into _restore values (5, 'what the family sees',
     case when exists (select 1 from pg_proc p
                        where p.proname = 'my_invoices'
-                         and pg_get_functiondef(p.oid) like '%= ''void''%')
+                         and pg_get_functiondef(p.oid) like '%<> ''void''%')
          then 'Nothing. A void invoice that accounts for nothing is hidden from '
            || 'the app, and its receipts with it. The record is back for the '
            || 'office and the auditor only.'

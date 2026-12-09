@@ -199,7 +199,7 @@ begin
   insert into _dup values (6, 'what she sees now',
     case when exists (select 1 from pg_proc p
                        where p.proname = 'my_invoices'
-                         and pg_get_functiondef(p.oid) like '%= ''void''%')
+                         and pg_get_functiondef(p.oid) like '%<> ''void''%')
          then v_twin || ' and its receipt. One invoice, one payment, the method '
            || 'she actually used. The cancelled one is hidden from her app and '
            || 'stays on the office''s record, in the sequence, with its reason.'

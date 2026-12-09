@@ -685,9 +685,9 @@ chk (ord, file, adds, state) as (values
   (121, 'supabase_parent_hide_void.sql',
         'a cancelled invoice stops reading to the family as a bill they still owe',
       case when exists (select 1 from fn
-                         where n = 'my_invoices' and src like '%= ''void''%')
+                         where n = 'my_invoices' and src like '%<> ''void''%')
              and exists (select 1 from fn
-                          where n = 'my_receipts' and src like '%= ''void''%')
+                          where n = 'my_receipts' and src like '%<> ''void''%')
            then 'IN' else 'NOT IN' end),
   (120, 'supabase_signin_cleared_at.sql',
         'the column both sign-in gates read, which nothing had created',

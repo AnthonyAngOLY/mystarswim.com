@@ -358,10 +358,29 @@ select part, item, detail from (
          '+' || s.bought || ' paid for, across the life of the account'
     from sums s
   union all
+  -- NOT ALL OF THESE ARE UN-MARKINGS. This line used to call every
+  -- positive attendance row one, and on an account where the office had
+  -- corrected a double charge it read "3 un-markings" where only one
+  -- class had been un-marked. Somebody reading it then goes looking for
+  -- two un-markings that are not there -- in a report whose whole job is
+  -- to explain how a balance was reached. Counted apart, and the ledger
+  -- above names each one.
   select 702, '', '7 · the arithmetic', 'Credits put back',
          case when s.returned = 0 then 'none'
-              else '+' || s.returned || ' returned by ' || s.n_returned
-                || ' un-marking(s) — a class marked and then un-marked' end
+              else '+' || s.returned || ' returned across ' || s.n_returned
+                || ' row(s): '
+                || coalesce((select string_agg(x.what, ', ')
+                      from (select case when cp.notes ilike '%un-mark%'
+                                          then 'un-marked'
+                                        when cp.notes ilike '%correction%'
+                                          then 'a correction'
+                                        else 'returned by the office' end as what
+                              from credit_purchases cp
+                             where cp.student_id in (select id from target)
+                               and cp.credits_added > 0
+                               and coalesce(cp.source, '') like 'attendance%'
+                             order by cp.created_at) x), 'see the ledger above')
+                || '. Section 4 names each one.' end
     from sums s
   union all
   select 710, '', '7 · the arithmetic', 'Credits taken',

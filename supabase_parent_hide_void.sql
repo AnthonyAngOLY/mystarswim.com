@@ -32,10 +32,21 @@
 --  says this document should not have been issued; there is nothing for
 --  a customer to do with it but worry.
 --
---  AND ONLY WHEN IT NETS TO NOTHING. If money is still accounted for
---  against a void invoice, something real happened and the family keeps
---  the right to see it. That is the whole of the condition, and it is
---  why this cannot quietly hide a payment somebody made.
+--  WHATEVER IS RECORDED AGAINST IT. An earlier version hid a void
+--  invoice only while its payments netted to nothing, so that money
+--  somebody had really paid could not drop out of their sight. That
+--  guard was answering a real worry in the wrong place.
+--
+--  WHAT HAPPENS TO MONEY ON A VOID INVOICE
+--  The office's own Void button writes a reversal for whatever is live,
+--  so a cancelled invoice nets to nothing by the time it is cancelled.
+--  A void invoice still holding money is therefore not a customer
+--  problem -- it is a data problem, and showing the customer a cancelled
+--  document does not fix it. It tells them the centre is confused.
+--
+--  So the rule is the plain one, and the worry moves to where it can be
+--  acted on: the confirm block at the foot of this file NAMES any void
+--  invoice that still accounts for money, for the office to resolve.
 --
 --  A REFUNDED INVOICE IS NOT HIDDEN. A refund is a real event: money
 --  came back, and a parent should be able to see that it did. What was
@@ -74,23 +85,19 @@ language sql stable security definer set search_path = public as $$
      and my_parent_account_id() is not null
      -- A draft is the office still working. It is not a bill yet.
      and coalesce(i.status, '') <> 'draft'
-     -- A VOID INVOICE THAT ACCOUNTS FOR NOTHING is a document the office
-     -- has cancelled, and it was showing here as a debt. Hidden -- but
-     -- only while nothing is accounted for against it, so this can never
-     -- take a real payment out of a family's sight.
-     and not (
-       coalesce(i.status, '') = 'void'
-       and coalesce((select sum(p.amount) from payments p
-                      where p.invoice_id = i.id), 0) = 0
-     )
+     -- A VOID INVOICE IS NOT A BILL. Cancelled is cancelled: the office
+     -- has said this document should not have been issued, so it does
+     -- not appear, whatever is recorded against it. Anthony's rule, and
+     -- the simpler one -- see WHAT HAPPENS TO MONEY ON A VOID INVOICE.
+     and coalesce(i.status, '') <> 'void'
    order by i.issue_date desc nulls last, i.invoice_number desc;
 $$;
 
 comment on function my_invoices() is
-  'The family''s bills. Drafts are not bills yet. A void invoice that '
-  'accounts for nothing is hidden: it was appearing as an outstanding '
-  'debt for the full amount, because the card reads total minus paid '
-  'and a cancelled invoice has nothing paid against it.';
+  'The family''s bills. Drafts are not bills yet, and a void invoice is '
+  'not one either: cancelled is cancelled. Before this, a void invoice '
+  'appeared as an outstanding debt for its full amount, because the card '
+  'reads total minus paid and a cancelled invoice has nothing paid.';
 
 
 -- ─── The receipts ───────────────────────────────────────────────────────
@@ -114,18 +121,14 @@ language sql stable security definer set search_path = public as $$
     join invoices i on i.id = pm.invoice_id
    where i.account_id = my_parent_account_id()
      and my_parent_account_id() is not null
-     and not (
-       coalesce(i.status, '') = 'void'
-       and coalesce((select sum(p.amount) from payments p
-                      where p.invoice_id = i.id), 0) = 0
-     )
+     and coalesce(i.status, '') <> 'void'
    order by pm.payment_date desc nulls last, pm.receipt_number desc;
 $$;
 
 comment on function my_receipts() is
   'The family''s receipts, refunds included — a parent who was refunded '
-  'should see that it happened. Receipts on a hidden void invoice are '
-  'left out, because a receipt naming an invoice that appears nowhere is '
+  'should see that it happened. Receipts on a cancelled invoice are left '
+  'out, because a receipt naming an invoice that appears nowhere is '
   'worse than showing both or neither.';
 
 notify pgrst, 'reload schema';
@@ -141,7 +144,7 @@ select part, item, detail from (
   select 1 as ord, 'installed' as part, 'my_invoices and my_receipts' as item,
          case when (select count(*) from pg_proc p
                      where p.proname in ('my_invoices','my_receipts')
-                       and pg_get_functiondef(p.oid) like '%= ''void''%') = 2
+                       and pg_get_functiondef(p.oid) like '%<> ''void''%') = 2
               then 'both carry the void rule'
               else 'ONE OR BOTH DID NOT TAKE. Read the error above; nothing '
                 || 'below is reliable until they both do.' end as detail
@@ -150,11 +153,37 @@ select part, item, detail from (
   select 2, 'what was showing', 'cancelled invoices in families'' apps',
          (select count(*)::text from invoices i
            where coalesce(i.status, '') = 'void'
-             and i.account_id is not null
-             and coalesce((select sum(p.amount) from payments p
-                            where p.invoice_id = i.id), 0) = 0)
+             and i.account_id is not null)
       || ' of them, each as an outstanding bill for its full amount. '
       || 'Hidden from this moment.'
+
+  -- ── THE ONE THING THIS FILE NO LONGER PROTECTS AGAINST ────────────
+  -- Hiding every void invoice is the right rule for the customer, and
+  -- it means money recorded against a cancelled invoice is no longer
+  -- visible to anybody by accident. That is not a reason to show the
+  -- customer a cancelled document -- it is a reason for the office to
+  -- know. Named here, every time this file is run.
+  union all
+  select 2.5, 'for the office', 'void invoices still holding money',
+         case when (select count(*) from invoices i
+                     where coalesce(i.status, '') = 'void'
+                       and coalesce((select sum(p.amount) from payments p
+                                      where p.invoice_id = i.id), 0) <> 0) = 0
+              then 'None. Every cancelled invoice nets to nothing, which is what '
+                || 'the Void button leaves behind, so nothing is hidden that still '
+                || 'accounts for money.'
+              else 'THESE NET TO SOMETHING AND ARE NOW HIDDEN FROM THE FAMILY: '
+                || (select string_agg(i.invoice_number || ' (RM '
+                      || to_char(coalesce((select sum(p.amount) from payments p
+                                            where p.invoice_id = i.id), 0),
+                                 'FM999999990.00') || ')', ', ' order by i.invoice_number)
+                      from invoices i
+                     where coalesce(i.status, '') = 'void'
+                       and coalesce((select sum(p.amount) from payments p
+                                      where p.invoice_id = i.id), 0) <> 0)
+                || '.  Resolve each one: refund it, or move the payment to the '
+                || 'invoice it belongs to. Nobody is being shown a debt, but the '
+                || 'money is sitting on a document that does not exist any more.' end
 
   union all
   select 3, 'still shown, on purpose', 'refunds',

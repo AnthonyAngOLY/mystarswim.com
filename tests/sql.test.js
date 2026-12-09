@@ -554,9 +554,16 @@ const FILES = [
         if (/T-VOIDZ/.test(nums))
           throw new Error('a cancelled invoice that accounts for nothing is still '
             + 'shown, and the card reads it as a bill for the full amount: ' + nums);
-        if (!/T-VOIDM/.test(nums))
-          throw new Error('a void invoice STILL HOLDING RM40 was hidden. Money a '
-            + 'family paid must never drop out of their app: ' + nums);
+        // ANTHONY'S RULE: cancelled is cancelled, whatever is recorded
+        // against it. An earlier version kept a money-holding void
+        // visible so a real payment could not drop out of sight; that
+        // worry was being answered in the wrong place. Showing a family
+        // a cancelled document does not resolve a stray payment, it
+        // just tells them the centre is confused. The file reports
+        // those to the OFFICE instead, which is tested below.
+        if (/T-VOIDM/.test(nums))
+          throw new Error('a cancelled invoice is still shown to the family '
+            + 'because money is recorded against it: ' + nums);
 
         // The receipts follow the invoice, both ways.
         const rec = q(`select coalesce(string_agg(receipt_number, ',' order by receipt_number), '')
@@ -564,8 +571,22 @@ const FILES = [
         if (/R-A|R-B/.test(rec))
           throw new Error('receipts on a hidden invoice are still listed, naming an '
             + 'invoice number that appears nowhere: ' + rec);
-        if (!/R-KEEP/.test(rec))
-          throw new Error('the receipt on the money-holding void invoice vanished: ' + rec);
+        if (/R-KEEP/.test(rec))
+          throw new Error('a receipt on a cancelled invoice is still listed: ' + rec);
+
+        // ── AND THE OFFICE IS TOLD ──────────────────────────────────
+        // The money has not stopped existing; it has stopped being the
+        // customer's problem. If this file did not name it, hiding the
+        // invoice would bury a stray payment where nobody looks.
+        const rpt = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -f `
+          + path.join(WORK, 'supabase_parent_hide_void.sql'));
+        if (rpt.status !== 0)
+          throw new Error('the file does not re-run: '
+            + (rpt.stderr || '').trim().split('\n').slice(-2).join(' | '));
+        if (!/T-VOIDM/.test(rpt.stdout || ''))
+          throw new Error('a cancelled invoice still holding RM40 was hidden from '
+            + 'the family and named to nobody, so the money is buried: '
+            + (rpt.stdout || '').slice(0, 300));
       } finally {
         // ONLY THE ROWS THIS PROBE MADE. The account is the suite's
         // standing family and other probes read it.
@@ -4489,8 +4510,30 @@ const FILES = [
       if (!/Credits bought\|\+4 /.test(unmark))
         throw new Error('an un-mark was counted as a credit bought. Bought is what '
           + 'was paid for; a credit handed back by un-marking a class is not.');
-      if (!/Credits put back\|\+1 returned by 1 un-marking/.test(unmark))
+      if (!/Credits put back\|\+1 returned across 1 row\(s\): un-marked/.test(unmark))
         throw new Error('the un-mark is not reported on its own line: ' + unmark);
+      // AND A CORRECTION IS NOT AN UN-MARKING. This line used to call
+      // every positive attendance row an un-marking, so an account the
+      // office had corrected twice read "3 un-markings" where one class
+      // had been un-marked -- sending whoever read it looking for two
+      // that do not exist, in the one report meant to explain a balance.
+      q(`insert into credit_purchases (student_id, lesson_type_id, purchase_date,
+                                       credits_added, source, notes)
+           values ('${ST}', '${LT}', date '2026-11-25', 1, 'attendance',
+                   'Correction: double deduction put right by the centre');`);
+      const mixed = run('Audit Fixture Swimmer').join('\n');
+      if (!/Credits put back\|\+2 returned across 2 row\(s\)/.test(mixed))
+        throw new Error('the two put-backs were not counted: ' + mixed);
+      if (!/un-marked, a correction|a correction, un-marked/.test(mixed))
+        throw new Error('a correction is still being described as an un-marking, '
+          + 'which sends the reader hunting for a class that was never un-marked: '
+          + mixed);
+      // AND TAKE IT BACK. Everything below counts on the balance this
+      // fixture was built to have; a row left here moves it by one and
+      // the read-only check further down reads as a failure of the file
+      // rather than of this probe.
+      q(`delete from credit_purchases where student_id = '${ST}'
+           and notes like 'Correction: double deduction put right%'`);
       q(`delete from credit_purchases where student_id = '${ST}'
           and purchase_date = date '2026-11-24';`);
 
