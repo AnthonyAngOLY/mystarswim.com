@@ -4543,8 +4543,20 @@ const FILES = [
       // Run the file as Anthony runs it, against the name of the
       // fixture swimmer, and read what comes back.
       const run = (name) => {
-        const src = fs.readFileSync(path.join(WORK, 'supabase_swimmer_credit_audit.sql'), 'utf8')
-          .replace("'Kuan Shao Cong'::text as swimmer_name", `'${name}'::text as swimmer_name`);
+        // MATCHED ON THE SHAPE, NOT ON THE NAME. This used to key on the
+        // literal 'Kuan Shao Cong', and the day the file was pointed at a
+        // different family the replace became a silent no-op: the probe
+        // then ran the audit against whatever name the file happened to
+        // carry, and every assertion below failed for a reason that had
+        // nothing to do with the thing being tested. The name at the top
+        // of that file is meant to change -- it is the one line Anthony
+        // edits -- so nothing here may depend on which name it is.
+        const raw = fs.readFileSync(path.join(WORK, 'supabase_swimmer_credit_audit.sql'), 'utf8');
+        const RE = /'[^']*'::text as swimmer_name/;
+        if (!RE.test(raw))
+          throw new Error('the audit no longer carries a swimmer name in the shape this '
+            + 'probe can set, so it is running against whoever the file names');
+        const src = raw.replace(RE, `'${name}'::text as swimmer_name`);
         const f = path.join(WORK, 'audit_run.sql');
         fs.writeFileSync(f, src); fs.chmodSync(f, 0o644);
         const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F '|' -f ${f}`);

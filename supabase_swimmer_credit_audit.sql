@@ -5,10 +5,16 @@
 --  creates nothing, changes nothing and can be run as often as you like.
 --
 --  WHO IT IS ABOUT
---  Set at the top, in one place. It is written for the Kuan Shao Cong
---  query -- 4 credits showing where 5 were expected -- but it is not
---  about that swimmer: change the two lines under THE SWIMMER and it
---  answers the same questions for anybody.
+--  Set at the top, in one place: the single line under THE SWIMMER. It
+--  is currently set to LIM YU ZHE, the family whose duplicate invoice and
+--  receipt were settled in December. It is not about any one swimmer --
+--  change that line and it answers the same questions for anybody.
+--
+--  CHANGE THE LINE, NOT THE RUN. This file has twice been run with a
+--  name left over from the swimmer before, which answers confidently
+--  about the wrong child and reads exactly like an answer about the
+--  right one. Section 1 prints the name it actually found, at the top of
+--  the output: read it before you read anything else.
 --
 --  WHAT IT ANSWERS, IN THE ORDER ASKED
 --    1  Who this is, and what they are enrolled on.
@@ -55,7 +61,7 @@ with
 -- loosely and case-blind, so 'kuan shao' is enough; if two swimmers
 -- match, section 1 lists both and you can narrow it.
 params as (
-  select 'Kuan Shao Cong'::text as swimmer_name
+  select 'Lim Yu Zhe'::text as swimmer_name
 ),
 
 target as (
