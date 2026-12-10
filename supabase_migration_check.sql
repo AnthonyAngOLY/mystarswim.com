@@ -822,6 +822,8 @@ select part, action, state, name, detail
     --     supabase_syllabus_icons_check.sql      which roundels will load
     --     supabase_login_check.sql               why a Scheduler login is refused
     --     supabase_signin_diagnose.sql           why "we could not check that just now"
+    --     supabase_wrong_pool_rehearsal.sql      drives one wrong-pool case here and
+    --                                            deletes everything it built
     --
     --   one-off operations, run deliberately and not part of the schema:
     --     supabase_go_live_purge.sql             clears the trial attendance

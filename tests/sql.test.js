@@ -5349,6 +5349,67 @@ const FILES = [
       if (q(`select body from terms_defaults`) !== before)
         throw new Error('running it twice changes the document twice');
     } },
+  // ── A REHEARSAL, AND WHY IT IS ITSELF TESTED ─────────────────────────
+  // It is a one-off tool Anthony runs by hand against the live database,
+  // and the one thing it must never do is leave its own fixtures behind
+  // in production. Reading cannot tell you whether the cleanup actually
+  // reaches every table it filled, or whether the report says FAILED
+  // when something is wrong rather than only when nothing is. Both are
+  // checked here by running it exactly as he runs it.
+  { file: 'supabase_wrong_pool_rehearsal.sql',
+    probe: () => {
+      // attendance_is_admin() is stubbed in this fixture off _test_state
+      // rather than off a token, so the file's own jwt claim does not
+      // reach it. Set the flag the stub reads instead -- the gate is not
+      // what this probe is about.
+      const emp = q(`select id from admin_employees limit 1`);
+      q(`update _test_state set crew = '${emp}', att_admin = true`);
+      const run = () => {
+        const r = psql(`-d ${DB} -v ON_ERROR_STOP=1 -tAq -F'|' -f `
+                       + path.join(WORK, 'supabase_wrong_pool_rehearsal.sql'));
+        if (r.status !== 0)
+          throw new Error('it does not run: '
+            + (r.stderr || '').trim().split('\n').slice(-3).join(' | '));
+        return (r.stdout || '').trim();
+      };
+      const out = run();
+
+      // EVERY STEP REPORTED, AND NONE OF THEM FAILED.
+      if (/FAILED/.test(out))
+        throw new Error('the rehearsal reports a failure against a database the '
+          + 'migration is installed on:\n' + out);
+      if (/IT STOPPED PART WAY/.test(out))
+        throw new Error('it did not get through:\n' + out);
+      for (const want of [/The session moved/, /measured again/,
+                          /tap was accepted/, /alert closed with it/,
+                          /40 km away stays refused/,
+                          /times-only correction moved no pool/,
+                          /pool that does not exist/, /pool that has been retired/,
+                          /Everything it built is gone/]) {
+        if (!want.test(out))
+          throw new Error('the report is missing ' + want + ':\n' + out);
+      }
+
+      // AND IT REALLY DID TAKE ITS OWN FIXTURES AWAY. This is the whole
+      // risk of handing somebody a file that writes to production.
+      const left = q(`select count(*) from locations where name like '(rehearsal)%'`);
+      if (left !== '0')
+        throw new Error(left + ' rehearsal pool(s) were left in the database');
+      const sh = q(`select count(*) from shifts where shift_date = date '2027-02-08'`);
+      if (sh !== '0')
+        throw new Error(sh + ' rehearsal session(s) were left in the database');
+      const au = q(`select count(*) from audit_log where action = 'times_corrected'
+                      and after_json->>'reason' like '%rehearsal%'`);
+      if (au !== '0')
+        throw new Error(au + ' rehearsal audit row(s) were left in the database');
+
+      // Twice in a row, because a tool that can only be run once is one
+      // that will be run a second time and do something else.
+      const again = run();
+      if (/FAILED|IT STOPPED PART WAY/.test(again))
+        throw new Error('running it a second time does not behave the same:\n' + again);
+    } },
+
   { file: 'supabase_migration_check.sql',
     probe: () => {
       // Read-only, so running it again costs nothing. The install step
