@@ -53,10 +53,28 @@ const ME = 'crew-me';
 const MAIN = { name: 'Main Pool' };
 const KIDS = { name: 'Kids Pool' };
 
+// A wall-clock time in the pool's timezone, offset by some minutes from
+// now, as 'HH:MM:SS'. Clamped inside the day so that a run just after
+// midnight cannot hand back a time on yesterday.
+function hhmmssKL(offsetMin) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur',
+    hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const get = (t) => Number(parts.filter(x => x.type === t)[0].value);
+  let mins = get('hour') * 60 + get('minute') + offsetMin;
+  mins = Math.max(1, Math.min(24 * 60 - 2, mins));
+  return String(Math.floor(mins / 60)).padStart(2, '0') + ':'
+       + String(mins % 60).padStart(2, '0') + ':00';
+}
+
 const SHIFTS = [
   { id: 'sh-yest', shift_date: addDays(TODAY, -1), start_time: '09:00:00', end_time: '11:00:00',
     status: 'attended', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
-  { id: 'sh-today', shift_date: TODAY, start_time: '09:00:00', end_time: '11:00:00',
+  // TODAY'S SESSION IS IN THE WATER RIGHT NOW, whatever time the suite is
+  // run at. It used to sit at 09:00-11:00, which meant the check-in button
+  // existed before eleven and not after -- a test written against it would
+  // pass all morning and fail at lunch. That shape of failure has already
+  // cost an afternoon in this repo, so the hour is computed, not typed.
+  { id: 'sh-today', shift_date: TODAY, start_time: hhmmssKL(-60), end_time: hhmmssKL(+60),
     status: 'scheduled', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
   { id: 'sh-mon-am', shift_date: NEXT_MON, start_time: '09:00:00', end_time: '11:00:00',
     status: 'scheduled', is_void: false, locations: MAIN, shift_categories: { name: 'Group' } },
@@ -608,6 +626,41 @@ http.createServer((req, res) => {
     return send(res, 200, JSON.stringify(ALERTS
       .filter(a => !want || a.status === want)
       .filter(a => !who  || a.crew_id === who)));
+  }
+  // ── The punch Edge Function ────────────────────────────────────────────
+  // Enough of it to drive the refusal and the way past it, and no more.
+  // The function's own behaviour is covered by edgefn.test.js against the
+  // real file; what this serves is the SHAPE the phone has to read -- a
+  // 403 naming the reasons, and a 200 when one comes back.
+  //
+  // The reason labels here are deliberately NOT the ones in index.ts. If
+  // the app ever renders a reason from a list of its own rather than from
+  // the response, these labels will not appear on screen and the test
+  // says so.
+  if (p === '/functions/v1/punch') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    return req.on('end', () => {
+      let d = {}; try { d = JSON.parse(body || '{}'); } catch (_e) { d = {}; }
+      WROTE.punches.push(d);
+      if (!d.override_reason) {
+        return send(res, 403, JSON.stringify({
+          ok: false,
+          reason: 'outside_geofence',
+          error: 'You are 420 m from Mock Pool. Move closer and try again.',
+          distance_m: 420, radius_m: 150, location_name: 'Mock Pool',
+          can_override: [
+            { reason: 'wrong_location',  label: 'MOCKLABEL the pool is wrong' },
+            { reason: 'cannot_check_in', label: 'MOCKLABEL the tap will not go through' }
+          ]
+        }));
+      }
+      return send(res, 200, JSON.stringify({
+        ok: true, punch_id: 'p-1', punched_at: new Date().toISOString(),
+        type: d.type, distance_m: 420, inside_fence: false,
+        location_name: 'Mock Pool', status: 'scheduled', late_min: 0, early_min: 0
+      }));
+    });
   }
   if (p === '/rest/v1/punches') {
     if (req.method === 'POST') {

@@ -2323,10 +2323,15 @@ function App({ currentUser, onLogout }){
     await loadAttendanceAlerts();
     await refreshOpenAlertCount();
   }
-  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt){
+  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt, locationId){
+    // p_location_id goes on the end with a default, so a phone running an
+    // older build and calling the six-argument shape still reaches the same
+    // body. Sending the pool it already has is harmless: the function works
+    // out for itself whether it moved, and only re-measures if it did.
     await rpcCall('correct_shift_times', {
       p_shift_id: shiftId, p_start: start, p_end: end, p_reason: reason,
-      p_in_at: inAt || null, p_out_at: outAt || null });
+      p_in_at: inAt || null, p_out_at: outAt || null,
+      p_location_id: locationId || null });
     await loadAttendanceAlerts();
   }
 
@@ -21395,7 +21400,8 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
       setBusy(true);
       try{
         await correctTimes(s.id, modal.newStart, modal.newEnd,
-                           modal.fixReason.trim(), null, modal.outAt || null);
+                           modal.fixReason.trim(), null, modal.outAt || null,
+                           modal.newLoc || null);
         setModal(null);
       }
       catch(ex){ setModal({...modal, err:String(ex && ex.message || 'Could not correct that.')}); }
@@ -21655,7 +21661,7 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
             <button className="btn btn-ghost small"
               onClick={()=>setModal({...modal, mode:'roster', err:'',
                 newStart: hhmm24(modal.s.start_time), newEnd: hhmm24(modal.s.end_time),
-                fixReason:'', outAt:''})}>
+                newLoc: modal.s.location_id || '', fixReason:'', outAt:''})}>
               The roster was wrong…</button>
           </div>}
 
@@ -21810,6 +21816,40 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
             <div className="small subtle" style={{margin:'-4px 0 12px'}}>
               Rostered {hhmm(modal.s.start_time)}–{hhmm(modal.s.end_time)}.
             </div>
+            {/* ── The pool ──────────────────────────────────────
+                A class rostered at the wrong pool is the other half of
+                "the roster was wrong", and until now the only half that
+                could not be settled here — the reviewer could fix the
+                times and was then left with a coach who had stood at the
+                right poolside all morning and still could not tap in.
+
+                Moving it re-measures every tap that carried coordinates
+                against the pool it should have been, so a tap the WRONG
+                fence refused is accepted on the spot. That happens in the
+                database, not here, which is why the figures match the ones
+                the fence itself used. The list is the active pools plus,
+                if it has since been retired, the one this session is on —
+                otherwise the select would silently show the wrong pool as
+                selected. */}
+            {(()=>{
+              const live = (locations||[]).filter(l=>l.is_active !== false);
+              const cur  = locById[modal.s.location_id];
+              const opts = (cur && live.indexOf(cur) < 0) ? [cur].concat(live) : live;
+              const moved = modal.newLoc &&
+                            modal.newLoc !== (modal.s.location_id || '');
+              return <div className="field"><label>Pool</label>
+                <select className="input" value={modal.newLoc || ''}
+                  onChange={e=>setModal({...modal,newLoc:e.target.value})}>
+                  {!modal.s.location_id && <option value="">— no pool on the roster —</option>}
+                  {opts.map(l=><option key={l.id} value={l.id}>
+                    {l.name}{l.is_active === false ? ' (retired)' : ''}</option>)}
+                </select>
+                <div className="small subtle" style={{marginTop:4}}>
+                  {moved
+                    ? 'Every tap on this session is measured again against the new pool. One that was refused by the wrong fence but is inside the right one is accepted, and the geofence alert closes with it.'
+                    : 'Leave it as it is unless the class was rostered at the wrong pool.'}
+                </div></div>;
+            })()}
             {modal.a.type==='no_checkout' && <div className="field">
               <label>Check-out time <span className="subtle"
                 style={{fontWeight:400}}>(optional)</span></label>

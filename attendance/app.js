@@ -22,7 +22,7 @@
   // build from three weeks ago for as long as nobody refreshes it, and
   // nothing makes it refresh — so when a function it calls changes shape,
   // the database has to be able to say so.
-  var BUILD = 40;
+  var BUILD = 41;
 
   var cfg = window.APP_CONFIG || {};
   var TZ = 'Asia/Kuala_Lumpur';
@@ -3489,7 +3489,25 @@
     });
   }
 
-  function punch(shiftId, type, btn) {
+  // A COACH STANDING AT THE RIGHT POOLSIDE IS NOT A FRAUD CASE.
+  //
+  // Two things go wrong often enough to need an answer that is not "try
+  // again": the class is rostered at a pool it is not at, and the fix for
+  // that is an hour away in the office; and the tap is from the right place
+  // but the phone's fix is poor enough that the fence refuses it -- a wet
+  // deck, a roof, a handset that reports 300 m of accuracy indoors.
+  //
+  // Neither is settled by making them stand there tapping. So the refusal
+  // offers the two reasons the Edge Function names, and tapping one sends
+  // the SAME coordinates again with that reason attached. The punch is
+  // accepted, inside_fence still records that they were outside, and an
+  // alert goes to the office to be settled -- which is the point: a tap
+  // from outside that nobody had to look at would be a fence in name only.
+  //
+  // THE REASONS COME FROM THE REFUSAL, never from a list in here. The
+  // function sends can_override precisely so that the phone and the fence
+  // cannot disagree about which reasons exist.
+  function punch(shiftId, type, btn, overrideReason) {
     var msg = $('punchMsg');
     msg.innerHTML = '';
     btn.disabled = true;
@@ -3499,22 +3517,36 @@
     getPosition().then(function (c) {
       lastFix = c.latitude; lastLng = c.longitude;
       btn.textContent = 'Sending…';
+      var payload = {
+        shift_id: shiftId, type: type,
+        lat: c.latitude, lng: c.longitude, accuracy_m: c.accuracy
+      };
+      if (overrideReason) payload.override_reason = overrideReason;
       return api('/functions/v1/punch', {
         method: 'POST',
-        body: JSON.stringify({
-          shift_id: shiftId, type: type,
-          lat: c.latitude, lng: c.longitude, accuracy_m: c.accuracy
-        })
+        body: JSON.stringify(payload)
       }).then(function (r) {
         return r.json().then(function (d) { return { ok: r.ok, body: d }; });
       });
     }).then(function (res) {
-      if (!res.ok) throw new Error(res.body && res.body.error ? res.body.error : 'Could not record that.');
+      if (!res.ok) {
+        var b = res.body || {};
+        // The one refusal with a way forward. Everything else is still
+        // just a sentence.
+        if (b.reason === 'outside_geofence' && b.can_override && b.can_override.length) {
+          offerOverride(shiftId, type, btn, b);
+          return;
+        }
+        throw new Error(b.error ? b.error : 'Could not record that.');
+      }
       var d = res.body.distance_m;
       var where = d == null ? '' : ' · ' + (d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m') + ' from the pool';
       msg.innerHTML = '<div class="note ok">'
         + '<b>✓ ' + (type === 'in' ? 'Checked in' : 'Checked out') + ' at '
         + esc(fmtClock(res.body.punched_at)) + '</b>' + esc(where)
+        + (res.body.inside_fence === false
+            ? '<div class="small">Recorded from outside ' + esc(res.body.location_name || 'the pool')
+              + '. Your admin will see this and settle it.</div>' : '')
         + '<div class="ll">' + esc(lastFix.toFixed(6) + ', ' + lastLng.toFixed(6)) + '</div>'
         + '</div>';
       loadToday();
@@ -3522,6 +3554,33 @@
       msg.innerHTML = '<div class="note err">' + esc(e.message) + '</div>';
       btn.disabled = false;
       btn.textContent = type === 'in' ? 'Check in' : 'Check out';
+    });
+  }
+
+  // The refusal, and under it the two ways past it. The original button is
+  // put back as well: moving closer and tapping again is still the right
+  // answer when they can, and taking it away would make the override the
+  // only road rather than the last one.
+  function offerOverride(shiftId, type, btn, body) {
+    var msg = $('punchMsg');
+    btn.disabled = false;
+    btn.textContent = type === 'in' ? 'Check in' : 'Check out';
+    msg.innerHTML = '<div class="note err">' + esc(body.error || 'You are too far from the pool.')
+      + '<div class="small" style="margin-top:8px">'
+      + 'If moving closer will not help, say which of these it is. '
+      + 'Your check-in goes through and your admin is asked to settle it.'
+      + '</div>'
+      + '<div class="ovr">' + body.can_override.map(function (o) {
+          return '<button class="btn ghost" data-ovr="' + esc(o.reason) + '">'
+               + esc(o.label) + '</button>';
+        }).join('') + '</div>'
+      + '</div>';
+    Array.prototype.forEach.call(msg.querySelectorAll('[data-ovr]'), function (b) {
+      b.addEventListener('click', function () {
+        // Re-tapped through the ORIGINAL button, so the "Sending…" label
+        // and the disabling land where the coach is already looking.
+        punch(shiftId, type, btn, b.getAttribute('data-ovr'));
+      });
     });
   }
 

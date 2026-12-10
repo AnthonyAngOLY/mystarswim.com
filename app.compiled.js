@@ -3327,14 +3327,19 @@ function App({
     await loadAttendanceAlerts();
     await refreshOpenAlertCount();
   }
-  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt) {
+  async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt, locationId) {
+    // p_location_id goes on the end with a default, so a phone running an
+    // older build and calling the six-argument shape still reaches the same
+    // body. Sending the pool it already has is harmless: the function works
+    // out for itself whether it moved, and only re-measures if it did.
     await rpcCall('correct_shift_times', {
       p_shift_id: shiftId,
       p_start: start,
       p_end: end,
       p_reason: reason,
       p_in_at: inAt || null,
-      p_out_at: outAt || null
+      p_out_at: outAt || null,
+      p_location_id: locationId || null
     });
     await loadAttendanceAlerts();
   }
@@ -35633,7 +35638,7 @@ function AttendanceAlertsView({
       }
       setBusy(true);
       try {
-        await correctTimes(s.id, modal.newStart, modal.newEnd, modal.fixReason.trim(), null, modal.outAt || null);
+        await correctTimes(s.id, modal.newStart, modal.newEnd, modal.fixReason.trim(), null, modal.outAt || null, modal.newLoc || null);
         setModal(null);
       } catch (ex) {
         setModal({
@@ -35984,6 +35989,7 @@ function AttendanceAlertsView({
         err: '',
         newStart: hhmm24(modal.s.start_time),
         newEnd: hhmm24(modal.s.end_time),
+        newLoc: modal.s.location_id || '',
         fixReason: '',
         outAt: ''
       })
@@ -36172,7 +36178,32 @@ function AttendanceAlertsView({
       style: {
         margin: '-4px 0 12px'
       }
-    }, "Rostered ", hhmm(modal.s.start_time), "–", hhmm(modal.s.end_time), "."), modal.a.type === 'no_checkout' && /*#__PURE__*/React.createElement("div", {
+    }, "Rostered ", hhmm(modal.s.start_time), "–", hhmm(modal.s.end_time), "."), (() => {
+      const live = (locations || []).filter(l => l.is_active !== false);
+      const cur = locById[modal.s.location_id];
+      const opts = cur && live.indexOf(cur) < 0 ? [cur].concat(live) : live;
+      const moved = modal.newLoc && modal.newLoc !== (modal.s.location_id || '');
+      return /*#__PURE__*/React.createElement("div", {
+        className: "field"
+      }, /*#__PURE__*/React.createElement("label", null, "Pool"), /*#__PURE__*/React.createElement("select", {
+        className: "input",
+        value: modal.newLoc || '',
+        onChange: e => setModal({
+          ...modal,
+          newLoc: e.target.value
+        })
+      }, !modal.s.location_id && /*#__PURE__*/React.createElement("option", {
+        value: ""
+      }, "— no pool on the roster —"), opts.map(l => /*#__PURE__*/React.createElement("option", {
+        key: l.id,
+        value: l.id
+      }, l.name, l.is_active === false ? ' (retired)' : ''))), /*#__PURE__*/React.createElement("div", {
+        className: "small subtle",
+        style: {
+          marginTop: 4
+        }
+      }, moved ? 'Every tap on this session is measured again against the new pool. One that was refused by the wrong fence but is inside the right one is accepted, and the geofence alert closes with it.' : 'Leave it as it is unless the class was rostered at the wrong pool.'));
+    })(), modal.a.type === 'no_checkout' && /*#__PURE__*/React.createElement("div", {
       className: "field"
     }, /*#__PURE__*/React.createElement("label", null, "Check-out time ", /*#__PURE__*/React.createElement("span", {
       className: "subtle",

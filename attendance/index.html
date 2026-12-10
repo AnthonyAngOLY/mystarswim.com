@@ -464,6 +464,12 @@
   .pick-row input{margin:0; width:18px; height:18px; flex:none}
   .pick-row b{font-weight:700; min-width:104px}
   .pick-row .sub{margin:0; font-size:12px; color:var(--muted)}
+  /* The two ways past a refused check-in, stacked under it. Full width
+     and tall, because this is read one-handed on a wet pool deck by
+     somebody who has already tapped once and been told no. */
+  .ovr{display:flex; flex-direction:column; gap:8px; margin-top:10px}
+  .ovr .btn{margin-top:0; padding:12px 10px; font-size:14px; text-align:left;
+    line-height:1.35}
   .lv-h2{font-size:15px; font-weight:700; margin:22px 0 8px}
   .lv-bal{display:grid; grid-template-columns:1fr auto; gap:2px 10px; align-items:baseline;
     background:var(--surface); border:1px solid var(--border); border-radius:10px;

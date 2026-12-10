@@ -4104,7 +4104,12 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const props = {
       employees: [{ id: C, full_name: 'Ani Binti Osman' }],
       categories: [{ id: 'cat1', name: 'Regular' }],
-      locations: [{ id: 'loc1', name: 'Main Pool' }],
+      locations: [
+        { id: 'loc1', name: 'Main Pool' },
+        { id: 'loc2', name: 'Kids Pool' },
+        // Retired, and so not somewhere a class can be moved TO.
+        { id: 'loc3', name: 'Old Pool', is_active: false }
+      ],
       leaveTypes: [
         { id: 'lt-al', code: 'AL', label: 'Annual leave', is_active: true },
         { id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true },
@@ -4130,8 +4135,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       enterPunch: async () => {},
       markLeave: async (ids, typeId, note, pay) => {
         sent.leave = { ids, typeId, note, pay }; },
-      correctTimes: async (id, st, en, why, inAt, outAt) => {
-        sent.roster = { id, st, en, why, inAt, outAt }; },
+      correctTimes: async (id, st, en, why, inAt, outAt, locId) => {
+        sent.roster = { id, st, en, why, inAt, outAt, locId }; },
       onRefresh: async () => {}
     };
 
@@ -4227,6 +4232,14 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     const card2 = document.querySelector('.modal-card');
     const times = [...card2.querySelectorAll('input[type="time"]')];
     out.prefilled = times.map(i => i.value);
+    // ── The pool ───────────────────────────────────────────
+    // It must open on the pool the session is ALREADY at. A select that
+    // opens on the first pool in the list silently moves every class
+    // somebody corrects the times on.
+    const pool = card2.querySelector('select');
+    out.poolOffered = !!pool;
+    out.poolOpensOn = pool && pool.value;
+    out.poolChoices = pool && [...pool.options].map(o => o.textContent);
     // Save with no reason: the database refuses it and so must the screen.
     await click(byText(/Correct and close/));
     out.refusedNoReason = /why the times/i.test(document.querySelector('.modal-card').innerText)
@@ -4238,6 +4251,15 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     });
     setV(times[1], '17:00');
     setV(why, 'Rostered to 15:00 in error; the class runs to 17:00');
+    if (pool) {
+      const d = Object.getOwnPropertyDescriptor(
+        window.HTMLSelectElement.prototype, 'value');
+      d.set.call(pool, 'loc2');
+      pool.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 150));
+      out.poolWarns = /measured again/i.test(
+        document.querySelector('.modal-card').innerText);
+    }
     await new Promise(r => setTimeout(r, 150));
     await click(byText(/Correct and close/));
     out.roster = sent.roster;
@@ -4344,6 +4366,44 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the reason did not reach the call');
     if (ROUTE.roster.id !== 's-bad')
       throw new Error('the wrong session was corrected');
+  });
+
+  // ── The pool, which is the other half of "the roster was wrong" ──────
+  //
+  // A class rostered at the wrong pool is the case that could not be
+  // settled from this screen at all: the reviewer could fix the times and
+  // was still left with a coach who had stood at the right poolside and
+  // could not tap in. Moving it re-measures the taps, so one the WRONG
+  // fence refused is accepted.
+  await step('the roster panel offers the pool, opened on the one it is at', async () => {
+    if (!ROUTE.poolOffered)
+      throw new Error('the pool cannot be corrected, so a class rostered at the wrong '
+        + 'pool still has to go to somebody with database access');
+    if (ROUTE.poolOpensOn !== 'loc1')
+      throw new Error('the select opened on ' + JSON.stringify(ROUTE.poolOpensOn)
+        + ' rather than the pool the session is at — correcting a time would quietly '
+        + 'move the class as well');
+  });
+
+  await step('a retired pool is not somewhere a class can be moved to', async () => {
+    const choices = (ROUTE.poolChoices || []).join(' | ');
+    if (/Old Pool/.test(choices))
+      throw new Error('a pool that has been retired is still offered: ' + choices);
+    if (!/Kids Pool/.test(choices))
+      throw new Error('the other live pool is not offered, so nothing can be moved: '
+        + choices);
+  });
+
+  await step('moving the pool says what it will do to the taps', async () => {
+    if (!ROUTE.poolWarns)
+      throw new Error('the reviewer is not told that moving the pool re-measures every '
+        + 'tap on the session, which is the whole reason for doing it');
+  });
+
+  await step('and the new pool reaches the call', async () => {
+    if (ROUTE.roster.locId !== 'loc2')
+      throw new Error('the pool picked did not reach the database: '
+        + JSON.stringify(ROUTE.roster));
   });
 
   // ── A day worked on a holiday comes back ──────────────────────────────

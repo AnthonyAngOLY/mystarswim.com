@@ -3592,7 +3592,9 @@ const FILES = [
 
       let noReason = false;
       try { q(`select correct_shift_times('${bad}'::uuid, '13:00', '17:00', '   ')`); }
-      catch (e) { noReason = /why the times/.test(String(e.message)); }
+      // Matched on the demand, not on the noun: the same function now corrects
+      // the pool as well, so its message says 'session' where it once said 'times'.
+      catch (e) { noReason = /Say why/.test(String(e.message)); }
       if (!noReason)
         throw new Error('a published roster was changed with no reason recorded');
 
@@ -3643,8 +3645,129 @@ const FILES = [
 
       callableByWorkerNotPublic('mark_sessions_as_leave(uuid[], uuid, text)');
       callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time)');
+      mayCall('correct_shift_times(uuid, time, time, text, time, time)');
       mayCall('mark_sessions_as_leave(uuid[], uuid, text)');
     } },
+  // ── The roster can be wrong about WHERE ─────────────────────────────
+  // The coach stands at the right pool, taps, and is told they are
+  // kilometres from where they should be. The tap is refused and there
+  // is nothing either side can do about it afterwards except hand-enter
+  // a time the coach already supplied.
+  //
+  // What makes correcting the pool more than a label change is that the
+  // coordinates are already on the punch row. So the distance can be
+  // re-measured against the pool they SHOULD have been rostered to, and
+  // the answer does not depend on anybody's word for where they were.
+  { file: 'supabase_roster_location_correction.sql',
+    probe: () => {
+      const emp = q(`select id from admin_employees limit 1`);
+      const cat = q(`select id from shift_categories limit 1`);
+      q(`update _test_state set crew = '${emp}', att_admin = true`);
+      // Two pools 2 km apart. The roster says WRONG; the coach is at RIGHT.
+      const wrong = q(`insert into locations (name, lat, lng, radius_m)
+                         values ('Wrong Pool', 4.6000, 101.1000, 150) returning id`);
+      const right = q(`insert into locations (name, lat, lng, radius_m)
+                         values ('Right Pool', 4.6180, 101.1000, 150) returning id`);
+      const mk = () => q(`insert into shifts
+          (crew_id, shift_date, start_time, end_time, location_id, category_id, status)
+          values ('${emp}', date '2027-02-08', '09:00', '11:00', '${wrong}',
+                  '${cat}', 'geofence_flag') returning id`);
+      try {
+        const sh = mk();
+        // The tap the wrong fence refused: at Right Pool, measured against
+        // Wrong Pool, so rejected. Exactly what the Edge Function writes.
+        const pin = q(`insert into punches
+            (shift_id, crew_id, type, source, accepted, inside_fence,
+             lat, lng, distance_m, punched_at)
+            values ('${sh}','${emp}','in','worker', false, false,
+                    4.6180, 101.1000, 2000,
+                    (date '2027-02-08' + time '09:00') at time zone 'Asia/Kuala_Lumpur')
+            returning id`);
+        q(`insert into alerts (shift_id, crew_id, type)
+             values ('${sh}','${emp}','geofence')`);
+
+        // ── A POOL THAT IS NOT A POOL IS REFUSED ──────────────────────
+        let bad = false;
+        try { q(`select correct_shift_times('${sh}'::uuid,'09:00','11:00','Wrong pool',
+                   null, null, '00000000-0000-0000-0000-000000000000'::uuid)`); }
+        catch (e) { bad = /No such pool/.test(String(e.message)); }
+        if (!bad) throw new Error('a session was moved to a pool that does not exist');
+
+        // ── AND SO IS ONE THE CENTRE HAS SWITCHED OFF ─────────────────
+        const off = q(`insert into locations (name, lat, lng, is_active)
+                         values ('Closed Pool', 4.6, 101.1, false) returning id`);
+        let shut = false;
+        try { q(`select correct_shift_times('${sh}'::uuid,'09:00','11:00','Wrong pool',
+                   null, null, '${off}'::uuid)`); }
+        catch (e) { shut = /switched off/.test(String(e.message)); }
+        if (!shut) throw new Error('a session was rostered to a pool the centre is not using');
+
+        // ── MOVING IT RE-MEASURES AND RESCUES THE TAP ─────────────────
+        const out = JSON.parse(q(`select correct_shift_times('${sh}'::uuid,
+          '09:00','11:00','Rostered to Wrong Pool in error; the class is at Right Pool',
+          null, null, '${right}'::uuid)`));
+        if (out.location_moved !== true)
+          throw new Error('it did not report the pool moving: ' + JSON.stringify(out));
+        if (q(`select location_id from shifts where id = '${sh}'`) !== right)
+          throw new Error('the session is still on the wrong pool');
+        // THE POINT. The tap was always good; it was measured from the
+        // wrong point. Re-measured, it is inside, so it is accepted.
+        const after = JSON.parse(q(`select row_to_json(x) from (
+          select accepted, inside_fence, distance_m from punches where id = '${pin}') x`));
+        if (after.inside_fence !== true)
+          throw new Error('the tap was not re-measured against the corrected pool: '
+            + JSON.stringify(after));
+        if (Number(after.distance_m) > 5)
+          throw new Error('re-measured to ' + after.distance_m + ' m from a pool the '
+            + 'coach was standing on, so the arithmetic is wrong');
+        if (after.accepted !== true)
+          throw new Error('a tap refused only by the WRONG fence is still refused '
+            + 'after the pool was corrected, so the office must still hand-enter a '
+            + 'time the coach already gave: ' + JSON.stringify(after));
+        if (out.punches_accepted !== 1)
+          throw new Error('it did not report accepting the tap: ' + JSON.stringify(out));
+        // And the session reads as worked, not flagged.
+        if (q(`select status from shifts where id = '${sh}'`) === 'geofence_flag')
+          throw new Error('the session is still flagged for the wrong place');
+        if (q(`select status from alerts where shift_id = '${sh}'`) !== 'resolved')
+          throw new Error('the geofence alert the wrong pool raised is still open');
+
+        // ── A TAP THAT IS STILL OUTSIDE STAYS REFUSED ─────────────────
+        // Moving a pool must not be a way to wave through a tap made
+        // somewhere else entirely.
+        const sh2 = mk();
+        const far = q(`insert into punches
+            (shift_id, crew_id, type, source, accepted, inside_fence,
+             lat, lng, distance_m, punched_at)
+            values ('${sh2}','${emp}','in','worker', false, false,
+                    4.9000, 101.4000, 9000, now()) returning id`);
+        q(`select correct_shift_times('${sh2}'::uuid,'09:00','11:00',
+             'Moved to Right Pool', null, null, '${right}'::uuid)`);
+        const stillOut = JSON.parse(q(`select row_to_json(x) from (
+          select accepted, inside_fence from punches where id = '${far}') x`));
+        if (stillOut.accepted === true || stillOut.inside_fence === true)
+          throw new Error('a tap made kilometres away was accepted by moving the '
+            + 'pool, which makes the fence worth nothing: ' + JSON.stringify(stillOut));
+
+        // ── AND A TIMES-ONLY CORRECTION LEAVES THE POOL ALONE ─────────
+        // Six arguments, as an installed phone still sends.
+        const sh3 = mk();
+        q(`select correct_shift_times('${sh3}'::uuid,'09:00','12:00','End time wrong')`);
+        if (q(`select location_id from shifts where id = '${sh3}'`) !== wrong)
+          throw new Error('a correction that named no pool moved one anyway');
+
+        callableByWorkerNotPublic('correct_shift_times(uuid, time, time, text, time, time, uuid)');
+        mayCall('correct_shift_times(uuid, time, time, text, time, time, uuid)');
+      } finally {
+        q(`delete from alerts where shift_id in
+             (select id from shifts where location_id in ('${wrong}','${right}'));
+           delete from punches where shift_id in
+             (select id from shifts where location_id in ('${wrong}','${right}'));
+           delete from shifts where location_id in ('${wrong}','${right}');
+           delete from locations where name in ('Wrong Pool','Right Pool','Closed Pool')`);
+      }
+    } },
+
   // ── A READ-ONLY FILE, AND THE REASON IT IS STILL TESTED ──────────────
   // It creates nothing and changes nothing, so "does it install" is the
   // whole of what reading it can tell you. What reading cannot tell you

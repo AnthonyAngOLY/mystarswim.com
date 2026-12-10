@@ -263,6 +263,69 @@ const FOUND = {
     post(load(punchClient(shift, punches, settings), ENV, PUNCH),
          { shift_id: 'sh-1', type, lat: POOL.lat, lng: POOL.lng, accuracy_m: 8 }, 'jwt');
 
+  // The same tap, made from somewhere else. 4.70/101.20 is roughly 15 km
+  // from the pool, so nothing about the radius is being shaved.
+  const tapFar = (shift, punches, type, override) =>
+    post(load(punchClient(shift, punches, null), ENV, PUNCH),
+         Object.assign({ shift_id: 'sh-1', type, lat: 4.70, lng: 101.20, accuracy_m: 8 },
+                       override ? { override_reason: override } : {}), 'jwt');
+
+  // ── Tapping through a fence, with a reason ───────────────────────────
+  // An out-of-radius tap used to be refused and that was the end of it.
+  // A coach standing at the right pool on a session rostered to the wrong
+  // one had no way to record that they were there, and nobody was asked
+  // to explain anything, because nothing had been raised.
+  //
+  // What makes saying why safe is that it COSTS A REVIEW. The tap is
+  // accepted and an alert is raised, so somebody has to come and settle
+  // it. Without that alert this would be a way past the fence rather than
+  // a way of putting the question to the office.
+  await step('a tap from far away is still refused when no reason is given', async () => {
+    const r = await tapFar({ start_time: hhmm(-5), end_time: hhmm(55) }, [], 'in');
+    if (r.status !== 403)
+      throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
+    if (r.body.reason !== 'outside_geofence')
+      throw new Error('refused for something else: ' + JSON.stringify(r.body));
+    // And it tells the phone what it may offer, so the two cannot
+    // disagree about which reasons exist.
+    const offered = (r.body.can_override || []).map((o) => o.reason).sort().join(',');
+    if (offered !== 'cannot_check_in,wrong_location')
+      throw new Error('the refusal does not name the ways through: ' + offered);
+  });
+
+  await step('a made-up reason is not a reason', async () => {
+    const r = await tapFar({ start_time: hhmm(-5), end_time: hhmm(55) }, [], 'in', 'because');
+    if (r.status !== 400)
+      throw new Error('free text was accepted as a reason: ' + r.status
+        + ' ' + JSON.stringify(r.body));
+  });
+
+  await step('with a reason it goes through, and raises an alert to settle', async () => {
+    const client = punchClient({ start_time: hhmm(-5), end_time: hhmm(55) }, [], null);
+    const r = await post(load(client, ENV, PUNCH),
+      { shift_id: 'sh-1', type: 'in', lat: 4.70, lng: 101.20, accuracy_m: 8,
+        override_reason: 'wrong_location' }, 'jwt');
+    if (r.status !== 200)
+      throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
+    const wrote = client.calls.insert.filter((x) => x[0] === 'punches');
+    const row = (wrote[0] || [])[1] || {};
+    if (row.accepted !== true)
+      throw new Error('the tap was not accepted though a reason was given: '
+        + JSON.stringify(row));
+    // WHERE THEY WERE DOES NOT CHANGE BECAUSE THEY EXPLAINED IT.
+    if (row.inside_fence !== false)
+      throw new Error('saying why rewrote the record of where they stood: '
+        + JSON.stringify(row));
+    if (!/outside the fence/.test(String(row.remark || '')))
+      throw new Error('the reason is not on the punch: ' + JSON.stringify(row));
+    const alerts = client.calls.insert
+      .filter((x) => x[0] === 'alerts').map((x) => x[1] || {});
+    if (!alerts.some((a) => a.type === 'geofence'))
+      throw new Error('nobody was asked to settle an accepted tap from outside the '
+        + 'fence, which makes it a way past the fence rather than a way to the '
+        + 'office: ' + JSON.stringify(alerts));
+  });
+
   await step('a check-out 45 minutes after the end is accepted on a 60-minute window', async () => {
     const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
                         [{ id: 'p1', type: 'in' }], 'out');

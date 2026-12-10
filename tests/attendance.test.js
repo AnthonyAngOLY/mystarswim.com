@@ -35,6 +35,11 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
   const page = await (await b.newContext({
     viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true
   })).newPage();
+  // A fix the fence will refuse, so that the refusal and the way past it
+  // can be driven. The mock answers 403 to a tap with no reason whatever
+  // the coordinates are; this is here so the app gets a position at all.
+  await page.context().grantPermissions(['geolocation']);
+  await page.context().setGeolocation({ latitude: 4.5975, longitude: 101.0901 });
   const errs = [];
   let fail = 0;
   page.on('pageerror', e => errs.push('PAGEERROR: ' + e.message));
@@ -1479,6 +1484,57 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8907';
       throw new Error('a coach is offered no way to explain anything, because one '
         + 'column the pill wanted is not there yet');
     await noEmbed(false);
+  });
+
+  // ── Checking in from outside the fence ────────────────────────────────
+  // A coach standing at the right poolside whose class is rostered at the
+  // wrong pool, or whose phone will not get a fix through a roof, is the
+  // case this exists for. The fence refuses them; the refusal has to carry
+  // a way forward, and the way forward has to be the FUNCTION'S reasons
+  // rather than a list the app keeps.
+  await step('a refused check-in offers the reasons the function named', async () => {
+    await goMobile('?is_hr=0&is_admin=0&db_admin=0');
+    const btn = page.locator('#todayList [data-punch][data-type="in"]').first();
+    if (!await btn.count())
+      throw new Error('there is no check-in button on today, so nothing can be refused');
+    await btn.click();
+    await page.waitForTimeout(1400);
+    const txt = await page.locator('#punchMsg').textContent();
+    if (!/Move closer/.test(txt || ''))
+      throw new Error('the refusal itself did not reach the screen: ' + txt);
+    const offered = await page.locator('#punchMsg [data-ovr]').count();
+    if (offered !== 2)
+      throw new Error('the refusal offered ' + offered + ' ways forward, not the two '
+        + 'the function named — a coach who cannot move closer is stuck');
+    // The labels are the MOCK'S, which do not appear anywhere in app.js.
+    // An app rendering its own list of reasons fails here, and that is the
+    // point of the assertion: the phone and the fence cannot be allowed to
+    // disagree about which reasons exist.
+    if (!/MOCKLABEL/.test(txt || ''))
+      throw new Error('the reasons on screen are the app\'s own, not the ones the '
+        + 'function sent — the two can now drift apart');
+  });
+
+  await step('picking one sends that reason and the tap goes through', async () => {
+    const first = page.locator('#punchMsg [data-ovr]').first();
+    const reason = await first.getAttribute('data-ovr');
+    await first.click();
+    await page.waitForTimeout(1600);
+    const sent = await (await fetch(BASE + '/__wrote')).json().catch(() => null);
+    const last = sent && sent.punches && sent.punches[sent.punches.length - 1];
+    if (!last) throw new Error('no punch reached the function at all');
+    if (last.override_reason !== reason)
+      throw new Error('the reason sent was ' + JSON.stringify(last.override_reason)
+        + ', not the ' + JSON.stringify(reason) + ' the coach picked');
+    if (last.lat == null || last.lng == null)
+      throw new Error('the override was sent with no coordinates, so there is nothing '
+        + 'for the office to check it against');
+    const txt = await page.locator('#punchMsg').textContent();
+    if (!/Checked in/.test(txt || ''))
+      throw new Error('the tap was accepted but the screen does not say so: ' + txt);
+    if (!/settle/.test(txt || ''))
+      throw new Error('the coach is not told the office has been asked to settle it, so '
+        + 'an override reads exactly like an ordinary check-in');
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

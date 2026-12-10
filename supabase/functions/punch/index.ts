@@ -119,10 +119,37 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null);
     if (!body) return json({ error: "Bad request." }, 400);
 
-    const { shift_id, type, lat, lng, accuracy_m } = body as {
+    const { shift_id, type, lat, lng, accuracy_m, override_reason } = body as {
       shift_id?: string; type?: string;
       lat?: number; lng?: number; accuracy_m?: number;
+      override_reason?: string;
     };
+
+    // ── TAPPING THROUGH A FENCE, WITH A REASON ──────────────────────────
+    // Until now an out-of-radius tap was simply refused, and that was the
+    // end of it: the coach standing at the right pool on a session
+    // rostered to the wrong one had no way to record that they were
+    // there, and nobody was asked to explain anything because nothing had
+    // been raised.
+    //
+    // They can now say why and go through. What that costs is a review:
+    // the tap is accepted and an alert is raised, so somebody has to come
+    // and settle it. That is the trade, and it is what keeps the fence
+    // worth having -- this is not a way past it, it is a way of putting
+    // the question to the office with the coordinates attached.
+    //
+    // A REASON IT DOES NOT RECOGNISE IS NOT A REASON. Free text would
+    // make this a box to type anything into; two named cases are what the
+    // review screen can actually act on.
+    const OVERRIDES: Record<string, string> = {
+      wrong_location: "The pool on the roster is not where this class is.",
+      cannot_check_in: "On location, but the tap would not go through.",
+    };
+    const override = typeof override_reason === "string" && override_reason in OVERRIDES
+      ? override_reason : null;
+    if (override_reason && !override) {
+      return json({ error: "That is not a reason this app knows." }, 400);
+    }
 
     if (!shift_id || (type !== "in" && type !== "out")) {
       return json({ error: "shift_id and type ('in'|'out') are required." }, 400);
@@ -247,10 +274,21 @@ Deno.serve(async (req) => {
       accuracy_m: typeof accuracy_m === "number" ? accuracy_m : null,
       distance_m: Math.round(dist * 10) / 10,
       inside_fence: inside,
-      accepted: inside,
+      // ACCEPTED WHEN THEY SAID WHY. inside_fence stays false either way:
+      // it records where they were, and that does not change because
+      // somebody gave a reason. Only whether the tap counts changes.
+      accepted: inside || override !== null,
       source: "worker",
       created_by: authUserId,
-      remark: suspiciousAccuracy ? "Reported GPS accuracy was 0 m — possible mocked location." : null,
+      remark: [
+        !inside && override
+          ? `Tapped from outside the fence: ${OVERRIDES[override]} ` +
+            `${Math.round(dist)} m from ${loc.name}, fence ${radius} m.`
+          : null,
+        suspiciousAccuracy
+          ? "Reported GPS accuracy was 0 m — possible mocked location."
+          : null,
+      ].filter(Boolean).join(" ") || null,
       // punched_at deliberately omitted: the column default is the server clock.
     };
 
@@ -258,7 +296,18 @@ Deno.serve(async (req) => {
       .from("punches").insert(punchRow).select("id, punched_at").single();
     if (punchErr) return json({ error: "Could not record the punch.", detail: punchErr.message }, 500);
 
-    if (!inside) {
+    if (!inside && override) {
+      // Through the fence, on the record, and now somebody's to settle.
+      // The alert is the whole point: an accepted tap from outside the
+      // radius that nobody had to look at would be a fence in name only.
+      // 'geofence' is the existing type, so it lands in the queue the
+      // office already works and the review screen already knows.
+      await db.from("alerts")
+        .insert({ shift_id, crew_id: crew.id, type: "geofence" })
+        .select().maybeSingle();          // unique partial index dedupes
+    }
+
+    if (!inside && !override) {
       // Rejected, and logged above — that punch row carries the time, the
       // coordinates, the distance and the verdict, and Live shows it against
       // the session with a map link. No alert is raised: an alert is a thing
@@ -276,6 +325,9 @@ Deno.serve(async (req) => {
         distance_m: Math.round(dist),
         radius_m: radius,
         location_name: loc.name,
+        // What the phone offers next. Sent rather than hard-coded in the
+        // app so that the two cannot disagree about which reasons exist.
+        can_override: Object.entries(OVERRIDES).map(([k, v]) => ({ reason: k, label: v })),
       }, 403);
     }
 
@@ -334,6 +386,14 @@ Deno.serve(async (req) => {
       punched_at: punch.punched_at,
       type,
       distance_m: Math.round(dist),
+      // Two fields the phone needs to tell an ordinary tap from one that
+      // only went through because a reason was given. Without them an
+      // override looks exactly like a normal check-in on the screen, and
+      // the coach walks away not knowing the office has been asked to
+      // settle anything. inside_fence is where they were; it does not
+      // change because they explained themselves.
+      inside_fence: inside,
+      location_name: loc.name,
       status: patch.status,
       late_min: patch.late_min ?? shift.late_min ?? 0,
       early_min: patch.early_min ?? shift.early_min ?? 0,

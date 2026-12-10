@@ -666,8 +666,16 @@ chk (ord, file, adds, state) as (values
                  or to_regprocedure(
                       'public.mark_sessions_as_leave(uuid[],uuid,text,text)')
                    is not null)
-             and to_regprocedure(
-                'public.correct_shift_times(uuid,time,time,text,time,time)') is not null
+             -- EITHER ARITY. supabase_roster_location_correction.sql appends
+             -- a seventh argument and drops the six-argument version, which
+             -- is the right way to add one -- so looking only for the old
+             -- shape reports this file missing once the newer one is run.
+             and (to_regprocedure(
+                   'public.correct_shift_times(uuid,time,time,text,time,time)')
+                   is not null
+                  or to_regprocedure(
+                   'public.correct_shift_times(uuid,time,time,text,time,time,uuid)')
+                   is not null)
            then 'IN' else 'NOT IN' end),
   (107, 'supabase_holiday_in_lieu.sql',
         'a day worked on a public holiday comes back as leave, and says why',
@@ -682,6 +690,11 @@ chk (ord, file, adds, state) as (values
   -- Reads only: one swimmer's credits and marks on a single timeline.
   -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
   -- missing -- not with a code, not with a password.
+  (122, 'supabase_roster_location_correction.sql',
+        'a session rostered to the wrong pool can be moved, and its taps re-measured',
+      case when to_regprocedure(
+                'public.correct_shift_times(uuid,time,time,text,time,time,uuid)') is not null
+           then 'IN' else 'NOT IN' end),
   (121, 'supabase_parent_hide_void.sql',
         'a cancelled invoice stops reading to the family as a bill they still owe',
       case when exists (select 1 from fn
