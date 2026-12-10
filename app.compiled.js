@@ -3330,17 +3330,28 @@ function App({
   async function attCorrectShiftTimes(shiftId, start, end, reason, inAt, outAt, locationId) {
     // p_location_id goes on the end with a default, so a phone running an
     // older build and calling the six-argument shape still reaches the same
-    // body. Sending the pool it already has is harmless: the function works
-    // out for itself whether it moved, and only re-measures if it did.
-    await rpcCall('correct_shift_times', {
+    // body.
+    //
+    // THE KEY IS OMITTED, NOT SENT AS NULL, WHEN THE POOL HAS NOT MOVED.
+    // PostgREST picks the function by the SET OF ARGUMENT NAMES, so a
+    // p_location_id sent to a database that has not had the migration run
+    // yet matches nothing at all and comes back PGRST202 -- which would
+    // break every correction, including the ordinary times-only one that
+    // worked yesterday. Netlify publishes this bundle the moment the merge
+    // lands and the SQL is run by hand afterwards, so that window is real.
+    // Omitting the key keeps a times-only correction working throughout it,
+    // and a correction that moves the pool is one that needs the migration
+    // anyway.
+    var args = {
       p_shift_id: shiftId,
       p_start: start,
       p_end: end,
       p_reason: reason,
       p_in_at: inAt || null,
-      p_out_at: outAt || null,
-      p_location_id: locationId || null
-    });
+      p_out_at: outAt || null
+    };
+    if (locationId) args.p_location_id = locationId;
+    await rpcCall('correct_shift_times', args);
     await loadAttendanceAlerts();
   }
   async function attResolveAlert(alertRow, out) {
@@ -35638,7 +35649,12 @@ function AttendanceAlertsView({
       }
       setBusy(true);
       try {
-        await correctTimes(s.id, modal.newStart, modal.newEnd, modal.fixReason.trim(), null, modal.outAt || null, modal.newLoc || null);
+        await correctTimes(s.id, modal.newStart, modal.newEnd, modal.fixReason.trim(), null, modal.outAt || null,
+        // Only when it MOVED. The select opens on the
+        // pool the session is already at, so sending
+        // what it holds would make every correction a
+        // pool correction.
+        modal.newLoc && modal.newLoc !== (modal.s.location_id || '') ? modal.newLoc : null);
         setModal(null);
       } catch (ex) {
         setModal({

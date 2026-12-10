@@ -4264,6 +4264,24 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     await click(byText(/Correct and close/));
     out.roster = sent.roster;
 
+    // ── And again, leaving the pool alone ──────────────────────────
+    // The ordinary correction: the times were wrong, the pool was not.
+    // It must send NO pool at all rather than the one already on the
+    // session, because the key being present at all is what decides
+    // which function PostgREST calls.
+    sent.roster = null;
+    const rows3 = [...host.querySelectorAll('tr')];
+    const pmRow2 = rows3.find(r => /14:00|2:00/.test(r.textContent));
+    [...pmRow2.querySelectorAll('button')].find(byText(/Review/)).click();
+    await new Promise(r => setTimeout(r, 200));
+    await click(byText(/roster was wrong/));
+    const card5 = document.querySelector('.modal-card');
+    const why2 = card5.querySelector('input:not([type="time"])');
+    setV(why2, 'Ran half an hour over');
+    await new Promise(r => setTimeout(r, 150));
+    await click(byText(/Correct and close/));
+    out.rosterNoMove = sent.roster;
+
     root.unmount(); host.remove();
     return out;
   });
@@ -4404,6 +4422,24 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     if (ROUTE.roster.locId !== 'loc2')
       throw new Error('the pool picked did not reach the database: '
         + JSON.stringify(ROUTE.roster));
+  });
+
+  // A CORRECTION THAT DOES NOT MOVE THE POOL SENDS NO POOL.
+  //
+  // Not fussiness: PostgREST picks the function by the set of argument
+  // NAMES, so a p_location_id sent to a database that has not had the
+  // migration run yet matches nothing and comes back PGRST202. Netlify
+  // publishes the bundle the moment a merge lands and the SQL is run by
+  // hand afterwards, so there is a real window in which the ordinary
+  // times-only correction has to keep working against the old function.
+  await step('a correction that leaves the pool alone sends no pool', async () => {
+    if (!ROUTE.rosterNoMove)
+      throw new Error('the second correction was never sent');
+    if (ROUTE.rosterNoMove.locId)
+      throw new Error('a correction that did not move the pool sent one anyway ('
+        + JSON.stringify(ROUTE.rosterNoMove.locId) + '), which against a database '
+        + 'still waiting for the migration is a function-not-found rather than a '
+        + 'correction');
   });
 
   // ── A day worked on a holiday comes back ──────────────────────────────
