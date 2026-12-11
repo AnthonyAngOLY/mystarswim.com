@@ -165,6 +165,10 @@ const SETPW = { fail: false, saved: 0 };
 // Flipped by /__archive, so a signed-in session can be archived from
 // under the app exactly as archiving a family does.
 const ARCHIVED = { on: false };
+// Flipped by /__noacct, so the screen can be checked on a family that
+// has not been given a number yet -- a database where
+// supabase_account_numbers.sql has not been run.
+const ACCT_NO = { value: 'KWAN-3182' };
 
 const RPC = {
   my_family: () => (ARCHIVED.on ? {
@@ -175,6 +179,8 @@ const RPC = {
   } : {
     ok: true, account_id: 'acct-1', display_name: 'Kwan Suk Lee',
     phone: '+60123456001',
+    // What the office quotes and the registration form asks for.
+    account_no: ACCT_NO.value,
     children: [{ id: 'stu-1', name: 'Kobe Kwan', age: 4, lesson_type: 'Toddler Group' },
                { id: 'stu-2', name: 'Mira Kwan', age: 6, lesson_type: 'Learn to Swim' }]
   }),
@@ -336,6 +342,14 @@ http.createServer((req, res) => {
   if (p === '/__archive') {
     ARCHIVED.on = new URL(req.url, 'http://x').searchParams.get('on') === '1';
     return send(res, 200, JSON.stringify(ARCHIVED));
+  }
+  if (p === '/__noacct') {
+    // A family on a database where the account numbers have not been
+    // handed out yet. The card must hide itself rather than print
+    // nothing in a large bold face.
+    ACCT_NO.value = new URL(req.url, 'http://x').searchParams.get('on') === '1'
+      ? null : 'KWAN-3182';
+    return send(res, 200, JSON.stringify(ACCT_NO));
   }
   if (p === '/__login') {
     const q = new URL(req.url, 'http://x').searchParams;

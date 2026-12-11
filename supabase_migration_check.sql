@@ -690,6 +690,11 @@ chk (ord, file, adds, state) as (values
   -- Reads only: one swimmer's credits and marks on a single timeline.
   -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
   -- missing -- not with a code, not with a password.
+  (124, 'supabase_parent_account_number.sql',
+        'a family can read their own account number off their own app',
+      case when exists (select 1 from fn
+                         where n = 'my_family' and src like '%account_no%')
+           then 'IN' else 'NOT IN' end),
   (123, 'supabase_find_account_country_code.sql',
         'a + means that country, so a foreign number stops colliding with a Malaysian one',
       case when to_regprocedure('public.phone_e164(text)') is not null

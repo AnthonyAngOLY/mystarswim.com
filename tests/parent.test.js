@@ -41,6 +41,56 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
     if (await page.locator('#v-home').isHidden()) throw new Error('Home is not showing');
   });
 
+  // ── The account number ─────────────────────────────────────────────
+  //
+  // It is what the office asks for on the phone and what the
+  // registration form asks for when a second child is added, and the
+  // only place a family could read it was a paper receipt -- while the
+  // office's own screen showed a different code that looked like one and
+  // was not. So it has to be ON the home screen, not behind a menu:
+  // being hard to find IS the fault being fixed here.
+  await step('the account number is on the home screen, not behind a menu', async () => {
+    const card = page.locator('#homeAcct');
+    if (await card.isHidden())
+      throw new Error('the account number is not on the home screen at all');
+    const t = await card.textContent();
+    if (!/KWAN-3182/.test(t))
+      throw new Error('the card is there but the number is not in it: ' + t);
+    // Above the fold on a phone, and above everything else on the page.
+    const a = await card.boundingBox();
+    const next = await page.locator('#v-home .h').first().boundingBox();
+    if (!a || a.y > 420)
+      throw new Error('the account number is ' + Math.round(a ? a.y : -1)
+        + 'px down the page, which on a phone is not "visible"');
+    if (next && a.y > next.y)
+      throw new Error('the account number sits below the first heading rather '
+        + 'than at the top of the screen');
+  });
+
+  await step('and it says what the number is for', async () => {
+    const t = await page.locator('#homeAcct').textContent();
+    if (!/register another child/i.test(t) || !/call/i.test(t))
+      throw new Error('the card shows a number with no hint of why it matters, '
+        + 'which is how it gets ignored: ' + t);
+  });
+
+  // A database where supabase_account_numbers.sql has not been run has
+  // no numbers to show. A large bold blank reads as the app being
+  // broken, so the card takes itself away instead.
+  await step('a family with no number yet sees no empty card', async () => {
+    await page.request.get(BASE + '/__noacct?on=1');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.locator('#homeAcct').isVisible())
+      throw new Error('the card is drawn with nothing in it for a family that '
+        + 'has not been given a number yet');
+    await page.request.get(BASE + '/__noacct?on=0');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    if (await page.locator('#homeAcct').isHidden())
+      throw new Error('the card did not come back');
+  });
+
   // ── Progress ───────────────────────────────────────────────────────
   await step('Progress collates every swimmer, not one at a time', async () => {
     await tab('Progress');

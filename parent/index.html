@@ -230,6 +230,26 @@
     background:var(--surface); border:1px solid var(--border);
     border-radius:14px; padding:14px; margin-bottom:12px;
   }
+  /* ── The account number ──────────────────────────────────────────────
+     Big, selectable and at the top. A parent reads this down a phone
+     line or copies it into the registration form, so it is set in a
+     tabular face at a size that survives being read aloud in a noisy
+     reception, with the letters and digits spaced apart. */
+  .acct-card{background:var(--surface); border:1px solid var(--border);
+    border-radius:14px; padding:13px 14px 12px; margin-bottom:12px;
+    border-left:4px solid var(--brand, #1D4ED8)}
+  .acct-label{font-size:11.5px; font-weight:800; letter-spacing:.05em;
+    text-transform:uppercase; color:var(--muted)}
+  .acct-no{display:flex; align-items:center; gap:10px; width:100%;
+    background:none; border:0; padding:3px 0 0; margin:0; cursor:pointer;
+    font:inherit; font-size:25px; font-weight:800; letter-spacing:.06em;
+    color:inherit; font-variant-numeric:tabular-nums; text-align:left;
+    -webkit-user-select:all; user-select:all}
+  .acct-no:active{opacity:.6}
+  .acct-copy{font-size:15px; font-weight:400; color:var(--muted);
+    -webkit-user-select:none; user-select:none}
+  .acct-hint{font-size:12.5px; color:var(--muted); line-height:1.45; margin-top:3px}
+  .acct-ok{color:var(--green-tx, #047857); font-weight:700}
   .h{font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase;
      color:var(--muted); margin:18px 2px 8px}
   .h:first-child{margin-top:2px}
@@ -452,6 +472,7 @@
     </button>
     <div class="who-menu hidden" id="whoMenu" role="menu">
       <div class="who-menu-num" id="whoPhone"></div>
+      <div class="who-menu-num" id="whoAcct"></div>
       <button class="who-menu-item" id="changePwBtn" type="button" role="menuitem">Change password</button>
       <button class="who-menu-item" id="signOutBtn" type="button" role="menuitem">Sign out</button>
     </div>
@@ -463,6 +484,20 @@
     <!-- Home -->
     <div id="v-home">
       <div id="homeBanner"></div>
+      <!-- THE ACCOUNT NUMBER, FIRST THING ON THE PAGE.
+           It is what the office asks for on the phone and what the
+           registration form asks for when a second child is added, and
+           until now the only place a family could read it was a paper
+           receipt. First on the home screen, not behind a menu: the
+           whole fault being fixed is that it was hard to find. -->
+      <div id="homeAcct" class="acct-card hidden">
+        <div class="acct-label">Your account number</div>
+        <button type="button" class="acct-no" id="acctNo"
+                title="Tap to copy"><span id="acctNoTxt">—</span><span
+                class="acct-copy" aria-hidden="true">⧉</span></button>
+        <div class="acct-hint">Quote this when you call us, or when you
+          register another child.</div>
+      </div>
       <div class="h">Next up</div>
       <div id="homeNext"></div>
       <div class="h">Your swimmers</div>

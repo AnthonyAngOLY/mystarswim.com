@@ -2470,6 +2470,33 @@ const FILES = [
   // ── THE COUNTRY IS PART OF THE NUMBER ────────────────────────────────
   // Installed right after the file it replaces find_account() in, so the
   // probe below runs against the new body rather than the old one.
+  // Must install AFTER supabase_parent_access_archived.sql, whose body
+  // this one is built on: installed before it, that file would re-create
+  // my_family() from the older body and silently drop the account number
+  // again. The list is the order, so this entry's position IS the rule.
+  { file: 'supabase_parent_account_number.sql',
+    probe: () => {
+      const out = q(`select my_family()`);
+      // Not signed in here, so the shape that comes back is the refusal.
+      // What matters is that the body carries the key at all, and that
+      // the archived-family behaviour it was built on survived.
+      const src = q(`select prosrc from pg_proc where proname = 'my_family' limit 1`);
+      if (!/account_no/.test(src))
+        throw new Error('my_family() does not return the account number, so the '
+          + 'family still cannot read it anywhere but a paper receipt');
+      if (!/parent_account_is_live/.test(src))
+        throw new Error('the archived-family check was dropped by rebuilding '
+          + 'my_family() from an older body -- an archived family would be left '
+          + 'holding the door again');
+      if (!/jsonb_build_object/.test(src))
+        throw new Error('my_family() no longer returns jsonb, so a key added to '
+          + 'it is no longer invisible to a phone on an older build');
+      if (!/Not signed in/.test(out) && !/ok/.test(out))
+        throw new Error('my_family() did not answer at all: ' + out);
+      // And it is still reachable by the role the app signs in as.
+      mayCall('my_family()');
+    } },
+
   { file: 'supabase_find_account_country_code.sql',
     probe: () => {
       const A = 'cc000000-0000-0000-0000-0000000000a1';

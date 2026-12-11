@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 21;
+  var BUILD = 22;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -350,6 +350,54 @@
     });
   }
 
+  // ── The account number ───────────────────────────────────────────────
+  //
+  // TAN-7391. It is what the office asks for on the phone and what the
+  // registration form asks for when a second child is added, and the
+  // only place a family could read it before was a paper receipt --
+  // while the office's own screen showed a different code that looked
+  // like one and was not. So it goes at the top of the home screen,
+  // not behind the account menu: being hard to find IS the fault.
+  //
+  // Null until supabase_account_numbers.sql has given this family a
+  // number. The card hides itself rather than printing nothing in a
+  // large bold face, which reads as the app being broken.
+  function showAccountNumber(no) {
+    var card = $('homeAcct'), menu = $('whoAcct');
+    var has = !!(no && String(no).trim());
+    if (menu) menu.textContent = has ? 'Account ' + no : '';
+    if (!card) return;
+    if (!has) { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    $('acctNoTxt').textContent = no;
+  }
+
+  // Tap to copy, because the next thing a parent does with this number
+  // is paste it into the registration form. The clipboard is refused
+  // often enough -- an insecure origin, an older browser, a permission
+  // the user never sees -- that the failure has to be silent and the
+  // number has to stay selectable by hand either way, which is what
+  // user-select:all on the button is for.
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('#acctNo');
+    if (!b) return;
+    var no = ($('acctNoTxt') || {}).textContent || '';
+    if (!no) return;
+    var done = function () {
+      var hint = b.parentNode.querySelector('.acct-hint');
+      if (!hint || hint.dataset.busy) return;
+      var was = hint.innerHTML;
+      hint.dataset.busy = '1';
+      hint.innerHTML = '<span class="acct-ok">\u2713 Copied</span>';
+      setTimeout(function () { hint.innerHTML = was; delete hint.dataset.busy; }, 1600);
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(no).then(done, function () {});
+      }
+    } catch (_e) { /* select it by hand; the number is still there */ }
+  });
+
   // ── Loading the app ──────────────────────────────────────────────────
   function enter() {
     return rpc('my_family').then(function (f) {
@@ -375,6 +423,7 @@
       // worth a tap to see rather than a permanent line of small print.
       $('whoPhone').textContent = family.phone
         ? 'Signed in as ' + family.phone : 'Signed in';
+      showAccountNumber(family.account_no);
       wkStart = mondayOf(todayKL());
       wkDay = todayKL();
       setView('home');
