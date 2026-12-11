@@ -74,6 +74,44 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
         + 'which is how it gets ignored: ' + t);
   });
 
+  // TAP TO COPY, because the next thing a parent does with this number
+  // is paste it into the registration form.
+  //
+  // This path was shipped untested: headless Chromium refuses the
+  // clipboard, so every earlier run took the silent fallback and nobody
+  // would have noticed the confirmation never appearing. The permission
+  // is granted for this step only.
+  await step('tapping the number copies it, and says so', async () => {
+    await page.context().grantPermissions(['clipboard-write', 'clipboard-read'],
+      { origin: BASE });
+    await page.locator('#acctNo').click();
+    await page.waitForTimeout(400);
+    const t = await page.locator('#homeAcct').textContent();
+    if (!/Copied/i.test(t))
+      throw new Error('nothing told the parent the number was copied: ' + t);
+    const held = await page.evaluate(() => navigator.clipboard.readText());
+    if (held !== 'KWAN-3182')
+      throw new Error('the clipboard holds ' + JSON.stringify(held)
+        + ' rather than the account number');
+    // And it goes back to saying what the number is for.
+    await page.waitForTimeout(1800);
+    const after = await page.locator('#homeAcct').textContent();
+    if (/Copied/i.test(after) || !/register another child/i.test(after))
+      throw new Error('the card never went back to its hint: ' + after);
+  });
+
+  // The clipboard is refused often enough -- an insecure origin, an
+  // older browser, a permission nobody granted -- that the number has
+  // to stay copyable by hand. user-select:all on the button is what
+  // makes one tap select the whole thing.
+  await step('and the number is selectable when the clipboard is refused', async () => {
+    const sel = await page.locator('#acctNo').evaluate(
+      el => getComputedStyle(el).webkitUserSelect || getComputedStyle(el).userSelect);
+    if (sel !== 'all')
+      throw new Error('one tap does not select the whole number (' + sel
+        + '), so a parent whose clipboard is blocked has to drag across it');
+  });
+
   // A database where supabase_account_numbers.sql has not been run has
   // no numbers to show. A large bold blank reads as the app being
   // broken, so the card takes itself away instead.
