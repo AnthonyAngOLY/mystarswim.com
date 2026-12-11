@@ -1412,6 +1412,20 @@ function App({
   const [error, setError] = useState('');
   const [sessions, setSessions] = useState([]);
   const [students, setStudents] = useState([]);
+  // THE ACCOUNT NUMBER THE PARENT IS ACTUALLY TOLD TO QUOTE.
+  //
+  // parent_accounts.account_no -- TAN-7391 -- assigned by
+  // supabase_account_numbers.sql and printed on their receipts. It is
+  // the ONLY account number that exists: find_account() matches on it,
+  // and the intake form's "I have registered before" asks for it.
+  //
+  // This screen used to show 'AC' and six characters of the account's
+  // uuid instead, built here in the browser and stored nowhere. It looked
+  // exactly like an account number, so it was read out, written down and
+  // typed into the intake form -- where it cannot match, because no such
+  // string exists in the database. Searching for it here failed too, for
+  // the same reason. One invented code, two dead ends.
+  const [accountNoById, setAccountNoById] = useState({});
   const [familyGroups, setFamilyGroups] = useState([]);
   const [groupMemberships, setGroupMemberships] = useState([]);
   const [creditBalances, setCreditBalances] = useState([]);
@@ -3494,8 +3508,18 @@ function App({
   }
   async function loadStudents() {
     try {
-      const [rows, enrollmentRows] = await Promise.all([selectAllRows('students', '*', '&order=name.asc'), selectAllRows('student_enrollments', '*').catch(() => []) // table may not exist yet
-      ]);
+      const [rows, enrollmentRows, acctRows] = await Promise.all([selectAllRows('students', '*', '&order=name.asc'), selectAllRows('student_enrollments', '*').catch(() => []),
+      // table may not exist yet
+      // Tolerated missing, like the enrolments above: a database that
+      // has not had supabase_account_numbers.sql run yet has neither
+      // the column nor the numbers, and the screen simply shows no
+      // account number rather than failing to load.
+      selectAllRows('parent_accounts', 'id,account_no').catch(() => [])]);
+      const accNo = {};
+      (acctRows || []).forEach(a => {
+        if (a && a.id && a.account_no) accNo[a.id] = a.account_no;
+      });
+      setAccountNoById(accNo);
       const byStudent = {};
       (enrollmentRows || []).forEach(e => {
         if (!byStudent[e.student_id]) byStudent[e.student_id] = [];
@@ -7315,7 +7339,10 @@ function App({
       }
       if (!m[key]) {
         const rawId = s.accountId || '';
-        const displayCode = rawId ? 'AC·' + rawId.replace(/-/g, '').slice(0, 6).toUpperCase() : '';
+        // The real one, or none. NEVER a stand-in: a code that looks like
+        // an account number and is not one is worse than a blank, because
+        // a blank sends somebody to look it up and a wrong one does not.
+        const displayCode = rawId && accountNoById[rawId] || '';
         m[key] = {
           key,
           displayCode,
@@ -7360,7 +7387,7 @@ function App({
       if (b.key === '__unassigned__') return -1;
       return a.name.localeCompare(b.name);
     });
-  }, [studentsWithGroups, currentBranchId]);
+  }, [studentsWithGroups, currentBranchId, accountNoById]);
 
   // AFTER parentGroups, and that is not cosmetic. This sat ABOVE it and
   // took the whole admin app down with "Cannot access 'parentGroups'
@@ -18493,6 +18520,12 @@ function ParentsView({
       w.document.close();
     }
   }
+
+  // TAN-7391, tan7391, "TAN 7391" and a pasted "TAN‑7391" are all the
+  // same account number. Strip everything that is not a letter or a
+  // digit and compare -- somebody reading a number off a receipt over
+  // the phone will not reproduce the hyphen, and should not have to.
+  const acctKey = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const filtered = (parentGroups || []).filter(pg => {
     if (statusFilter === 'active' && !pg.isActive) return false;
     if (statusFilter === 'archived' && pg.isActive) return false;
@@ -18500,6 +18533,11 @@ function ParentsView({
   }).filter(pg => {
     if (!searchQ.trim()) return true;
     const q = searchQ.toLowerCase();
+    // THE ACCOUNT NUMBER FIRST. It is the one thing somebody searching
+    // has in front of them on paper, and it was the one thing this
+    // box did not look at.
+    const qk = acctKey(searchQ);
+    if (qk && acctKey(pg.displayCode).includes(qk)) return true;
     if ((pg.name || '').toLowerCase().includes(q)) return true;
     if ((pg.email || '').toLowerCase().includes(q)) return true;
     if ((pg.phone || '').toLowerCase().includes(q)) return true;
@@ -18512,6 +18550,8 @@ function ParentsView({
   function matchesSearch(pg) {
     if (!searchQ.trim()) return false;
     const q = searchQ.toLowerCase();
+    const qk = acctKey(searchQ);
+    if (qk && acctKey(pg.displayCode).includes(qk)) return true;
     if ((pg.name || '').toLowerCase().includes(q)) return true;
     if ((pg.email || '').toLowerCase().includes(q)) return true;
     if ((pg.phone || '').toLowerCase().includes(q)) return true;
@@ -18663,7 +18703,7 @@ function ParentsView({
       maxWidth: 420,
       display: 'none'
     },
-    placeholder: "Search by account name, email, phone, or swimmer name…",
+    placeholder: "Search by account number, name, email, phone, or swimmer name…",
     value: searchQ,
     onChange: e => setSearchQ(e.target.value)
   }), /*#__PURE__*/React.createElement("div", {
@@ -18816,7 +18856,7 @@ function ParentsView({
       title: `One or more swimmers in this account have sessions scheduled in the week of ${selectedWeekStart}`
     }), pg.name, pg.displayCode && /*#__PURE__*/React.createElement("span", {
       className: "acct-display-code",
-      title: "Unique account ID"
+      title: "The account number the family quotes"
     }, pg.displayCode), !pg.isActive && /*#__PURE__*/React.createElement("span", {
       className: "parent-archived-badge",
       title: "All swimmers under this parent are archived"

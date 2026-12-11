@@ -436,6 +436,16 @@ function IntakeForm(){
         <div className="health-note" style={{marginBottom:10}}>
           Your account number is on your receipts — it looks like <strong>TAN-7391</strong>.
           We also need a phone number already on the account, so we know it is you.
+          {/* A NUMBER THAT IS NOT MALAYSIAN HAS TO SAY SO. Without a
+              country code we read a number as Malaysian, because here it
+              almost always is — which means a number from abroad typed
+              without its + is looked up as the wrong number entirely and
+              simply does not find them. One sentence here is cheaper than
+              a parent giving up and starting a duplicate family. */}
+          <div style={{marginTop:6}}>
+            Outside Malaysia? Type your number with the country code and the
+            plus, like <strong>+65 9123 4567</strong>.
+          </div>
         </div>
         <div className="field-row">
           <div className="field" style={{marginBottom:0}}><label>Account number</label>

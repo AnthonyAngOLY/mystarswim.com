@@ -605,7 +605,11 @@ function IntakeForm() {
     style: {
       marginBottom: 10
     }
-  }, "Your account number is on your receipts — it looks like ", /*#__PURE__*/React.createElement("strong", null, "TAN-7391"), ". We also need a phone number already on the account, so we know it is you."), /*#__PURE__*/React.createElement("div", {
+  }, "Your account number is on your receipts — it looks like ", /*#__PURE__*/React.createElement("strong", null, "TAN-7391"), ". We also need a phone number already on the account, so we know it is you.", /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 6
+    }
+  }, "Outside Malaysia? Type your number with the country code and the plus, like ", /*#__PURE__*/React.createElement("strong", null, "+65 9123 4567"), ".")), /*#__PURE__*/React.createElement("div", {
     className: "field-row"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field",

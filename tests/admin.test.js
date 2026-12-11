@@ -6301,6 +6301,97 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'Move the hook below what it depends on.');
   });
 
+  // ── THE ACCOUNT NUMBER IS THE ONE THING SOMEBODY SEARCHES BY ─────────
+  //
+  // This screen used to print 'AC' and six characters of the account's
+  // uuid, built in the browser and stored nowhere. It looked exactly
+  // like an account number, so it was read out, written down and typed
+  // into the intake form -- where no such string exists, so it could
+  // never match. Searching for it HERE failed too, because the box
+  // looked at name, email, phone and swimmer name and not at the code
+  // the same screen was displaying.
+  //
+  // The real number is parent_accounts.account_no, TAN-7391, which is
+  // what find_account() matches and what is printed on the receipts.
+  const ACCTQ = await page.evaluate(async () => {
+    if (typeof ParentsView !== 'function') return { error: 'ParentsView is not on the page' };
+    const host = document.createElement('div');
+    host.id = '__acct-host';
+    document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    const groups = [
+      { key:'id:a1', accountId:'a1', displayCode:'WONG-4821', isActive:true,
+        name:'Yee Chein Wong', email:'y@example.com', phone:'+60173811391',
+        swimmers:[{ id:'s1', name:'Lim Yu Zhe' }] },
+      { key:'id:a2', accountId:'a2', displayCode:'TAN-7391', isActive:true,
+        name:'Tan Family', email:'t@example.com', phone:'+60123456789',
+        swimmers:[{ id:'s2', name:'Tan Wei' }] }
+    ];
+    const draw = async (q) => {
+      root.render(React.createElement(ParentsView, {
+        accountSection:'accounts', setAccountSection(){}, branches:[],
+        parentGroups: groups, lessonTypes:[], lessonTypeById:{}, packages:[],
+        packageById:{}, gradingPrograms:[], products:[], familyGroups:[],
+        groupById:{}, membersByGroup:{}, groupMemberships:[], creditByKey:{},
+        subscriptions:[], scheduleByStudent:{}, sessions:[], poolById:{},
+        groupIdsByStudent:{}, externalSearchQ:q,
+        addStudent(){}, updateStudent(){}, deleteStudent(){}, deleteAccount(){},
+        addGroup(){}, updateGroup(){}, deleteGroup(){}, setStudentGroup(){},
+        addStudentToGroup(){}, removeStudentFromGroup(){}, addSubscription(){},
+        cancelSubscription(){}, adjustBalanceTo(){}, createInvoice(){},
+        setAdminSection(){}, onJumpToSession(){}, setView(){}
+      }));
+      await new Promise(r => setTimeout(r, 220));
+      const txt = host.innerText || '';
+      return { empty: /No accounts match/.test(txt),
+               wong: /Yee Chein Wong/.test(txt), tan: /Tan Family/.test(txt),
+               showsCode: /WONG-4821/.test(txt), hasInvented: /AC[\u00b7\-][0-9A-F]{6}/.test(txt) };
+    };
+    const out = {
+      blank:   await draw(''),
+      exact:   await draw('WONG-4821'),
+      lower:   await draw('wong-4821'),
+      nohyph:  await draw('WONG4821'),
+      spaced:  await draw('wong 4821'),
+      other:   await draw('TAN-7391'),
+      nomatch: await draw('ZZZZ-9999')
+    };
+    root.unmount(); host.remove();
+    return out;
+  });
+
+  await step('the accounts list shows the real account number', async () => {
+    if (ACCTQ.error) throw new Error(ACCTQ.error);
+    if (!ACCTQ.blank.showsCode)
+      throw new Error('the account number is not on the screen at all');
+    if (ACCTQ.blank.hasInvented)
+      throw new Error('a code built from the account uuid is still being shown, '
+        + 'and it is not an account number: it cannot be searched here and it '
+        + 'cannot be used in the intake form');
+  });
+
+  await step('and searching that number finds the family', async () => {
+    if (!ACCTQ.exact.wong || ACCTQ.exact.tan)
+      throw new Error('searching the account number printed on this very screen '
+        + 'did not find the one family it belongs to: ' + JSON.stringify(ACCTQ.exact));
+  });
+
+  // Somebody reading a number off a receipt down a phone line does not
+  // reproduce the hyphen or the capitals, and should not have to.
+  await step('however it was copied off the receipt', async () => {
+    for (const k of ['lower', 'nohyph', 'spaced']) {
+      if (!ACCTQ[k].wong)
+        throw new Error('"' + k + '" is the same account number written the way '
+          + 'somebody reads it out, and it found nothing');
+      if (ACCTQ[k].tan)
+        throw new Error('"' + k + '" matched a family it does not belong to');
+    }
+    if (!ACCTQ.other.tan || ACCTQ.other.wong)
+      throw new Error('the other account number matched the wrong family');
+    if (!ACCTQ.nomatch.empty)
+      throw new Error('an account number belonging to nobody still matched somebody');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

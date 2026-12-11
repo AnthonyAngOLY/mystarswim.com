@@ -2467,6 +2467,93 @@ const FILES = [
       if (q(`select count(*) from parent_accounts where account_no is null`) !== '0')
         throw new Error('an existing family was left without a number');
     } },
+  // ── THE COUNTRY IS PART OF THE NUMBER ────────────────────────────────
+  // Installed right after the file it replaces find_account() in, so the
+  // probe below runs against the new body rather than the old one.
+  { file: 'supabase_find_account_country_code.sql',
+    probe: () => {
+      const A = 'cc000000-0000-0000-0000-0000000000a1';
+      const B = 'cc000000-0000-0000-0000-0000000000a2';
+      try {
+      q(`insert into parent_accounts (id, display_name, phone_primary, account_no)
+           values ('${A}', 'Wong Family', '+60173811391', 'WONG-4821'),
+                  ('${B}', 'Tan Family',  '+6591234567',  'TAN-7391')`);
+      const find = (no, ph) => JSON.parse(q(
+        `select find_account(${no === null ? 'null' : `'${no}'`}, '${ph}')`));
+
+      // ── NOTHING A MALAYSIAN FAMILY DOES CHANGES ──────────────────
+      // The trunk zero, the country code, the spaces somebody types --
+      // all of it still finds them, exactly as it did before.
+      for (const ph of ['0173811391', '017-381 1391', '+60173811391', '60173811391']) {
+        const r = find('WONG-4821', ph);
+        if (r.ok !== true)
+          throw new Error('a Malaysian number written as "' + ph + '" stopped '
+            + 'finding the family it belongs to: ' + JSON.stringify(r));
+      }
+
+      // ── THE ACCOUNT NUMBER AS IT COMES OFF A RECEIPT ─────────────
+      for (const no of ['WONG-4821', 'wong-4821', 'wong 4821', 'WONG4821']) {
+        if (find(no, '0173811391').ok !== true)
+          throw new Error('"' + no + '" is the same account number written the '
+            + 'way somebody reads it out, and it was not accepted');
+      }
+
+      // ── AND THE COUNTRY NOW COUNTS ───────────────────────────────
+      // THE TWO NUMBERS BELOW COLLIDE ON THEIR LAST NINE DIGITS, which
+      // is the whole point and was nearly missed: an earlier version of
+      // this probe used two numbers that did not collide, so it passed
+      // just as happily with the country thrown away. Check the digits
+      // before trusting the assertion.
+      //
+      //   Singapore  +65 91234567  ->  6591234567  ->  tail 591234567
+      //   Malaysia   0591234567    ->   591234567  ->  tail 591234567
+      //
+      // Same nine digits, two countries, and under the old rule one
+      // account.
+      const sg = '+6591234567', myLookalike = '0591234567';
+      const tail = (p) => p.replace(/\D/g, '').slice(-9);
+      if (tail(sg) !== tail(myLookalike))
+        throw new Error('this probe is not testing what it says it is: '
+          + sg + ' and ' + myLookalike + ' do not collide on their last nine '
+          + 'digits, so throwing the country away would pass too');
+
+      if (find('TAN-7391', sg).ok !== true)
+        throw new Error('a Singapore number does not find its own account');
+      const crossed = find('TAN-7391', myLookalike);
+      if (crossed.ok === true)
+        throw new Error('a Malaysian number was accepted against a Singapore '
+          + 'account because the two end in the same nine digits -- which is '
+          + 'exactly the collision the country code exists to prevent');
+      // And the reverse: the Singapore number must not answer for a
+      // Malaysian account that ends the same way.
+      const C = 'cc000000-0000-0000-0000-0000000000a3';
+      q(`insert into parent_accounts (id, display_name, phone_primary, account_no)
+           values ('${C}', 'Lookalike Family', '${myLookalike}', 'LOOK-0001')`);
+      if (find('LOOK-0001', myLookalike).ok !== true)
+        throw new Error('a plain Malaysian number stopped finding its own account');
+      if (find('LOOK-0001', sg).ok === true)
+        throw new Error('a Singapore number answered for a Malaysian account');
+      q(`delete from parent_accounts where id = '${C}'`);
+
+      // ── AND IT STILL REFUSES ON EITHER ALONE ─────────────────────
+      // The account number identifies; it does not authenticate.
+      if (find('WONG-4821', '+60999999999').ok === true)
+        throw new Error('the account number alone let somebody in');
+      if (find('NOPE-0000', '0173811391').ok === true)
+        throw new Error('a phone number alone let somebody in');
+      // ONE SENTENCE BOTH WAYS. Two different refusals tell somebody
+      // guessing which half they got right.
+      const wrongNo = find('NOPE-0000', '0173811391').error;
+      const wrongPh = find('WONG-4821', '+60999999999').error;
+      if (wrongNo !== wrongPh)
+        throw new Error('the two refusals read differently, which tells a '
+          + 'guesser which half landed:\n  ' + wrongNo + '\n  ' + wrongPh);
+      } finally {
+        q(`delete from parent_accounts where id in ('${A}','${B}',
+             'cc000000-0000-0000-0000-0000000000a3')`);
+      }
+    } },
+
   { file: 'supabase_certificates_to_issue.sql',
     probe: () => {
       const stu = q(`select id from students limit 1`);

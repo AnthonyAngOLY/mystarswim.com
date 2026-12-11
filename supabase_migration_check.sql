@@ -690,6 +690,11 @@ chk (ord, file, adds, state) as (values
   -- Reads only: one swimmer's credits and marks on a single timeline.
   -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
   -- missing -- not with a code, not with a password.
+  (123, 'supabase_find_account_country_code.sql',
+        'a + means that country, so a foreign number stops colliding with a Malaysian one',
+      case when to_regprocedure('public.phone_e164(text)') is not null
+            and to_regprocedure('public.account_no_key(text)') is not null
+           then 'IN' else 'NOT IN' end),
   (122, 'supabase_roster_location_correction.sql',
         'a session rostered to the wrong pool can be moved, and its taps re-measured',
       case when to_regprocedure(
