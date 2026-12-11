@@ -38,7 +38,8 @@
 --  Sign-in. That matches on ss_normalise_phone(), which deliberately
 --  returns null for anything that is not a Malaysian mobile, and is a
 --  separate decision recorded in supabase_parent_accounts_migration.sql.
---  phone_tail() is left in place and still does exactly what it did.
+--  phone_tail() is left in place, unchanged, because other things may
+--  yet read it -- but find_account() no longer calls it at all.
 -- ════════════════════════════════════════════════════════════════════════
 
 
@@ -163,8 +164,8 @@ select 'phone' as part,
        case when phone_e164(w.typed) is null then 'not a number'
             else phone_e164(w.typed) end
        || case when btrim(w.typed) like '+%'
-               then ' - matched exactly, country and all'
-               else ' - matched on its last 9 digits, as before' end as detail
+               then ' - the country was named, so it is matched as given'
+               else ' - no country named, so read as Malaysian' end as detail
   from (values ('012-345 6001'), ('0123456001'), ('+60123456001'),
                ('+65 9123 4567'), ('+44 7700 900123')) as w(typed)
 union all
@@ -172,6 +173,10 @@ select 'account number', w.typed, account_no_key(w.typed)
   from (values ('TAN-7391'), ('tan 7391'), ('TAN7391'), ('not-a-number'))
        as w(typed)
 union all
-select 'ready', 'find_account', 'reads the country when one is given, and '
-     || 'is unchanged for a number typed without a +.'
+select 'ready', 'find_account',
+       'Both sides go through the rule above and are then compared WHOLE. '
+    || 'The last nine digits are no longer compared by anything: a '
+    || 'Malaysian family is unaffected because every spelling of their '
+    || 'number lands on the same +60 form, and two countries can no '
+    || 'longer share one identity.'
  order by 1 desc, 2;
