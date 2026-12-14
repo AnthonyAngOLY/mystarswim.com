@@ -61,6 +61,73 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' — got ' + a + ', 
     ok(/\s200\b/.test(line), '/get is not a 200 rewrite — the printed address would change in the bar');
   });
 
+  // ── A manual nobody can reach is not a manual ────────────────────────
+  //
+  // guide.html had no address of its own and nothing a parent ever saw
+  // linked to it. It was reachable from the marketing site, the staff
+  // guide and the admin app -- everyone except the person it was written
+  // for. A parent setting up from the printed QR lands on welcome.html,
+  // gets in, and never finds it.
+  await step('/guide is served, and as a rewrite not a redirect', () => {
+    const r = read('_redirects');
+    const line = r.split('\n').filter(l => /^\/guide\s/.test(l))[0];
+    ok(line, 'nothing in _redirects answers /guide');
+    ok(/\/guide\.html/.test(line), '/guide does not reach guide.html');
+    ok(/\s200\b/.test(line),
+      '/guide is not a 200 rewrite -- the short address would vanish from the bar');
+  });
+
+  await step('the page a parent lands on points at the manual', () => {
+    const w = read('welcome.html');
+    ok(/mystarswim\.com\/guide/.test(w),
+      'welcome.html never mentions the guide, so a parent who sets up from the '
+      + 'printed QR has no way to find out what the app does');
+    ok(/href="[^"]*\/guide"/.test(w),
+      'the guide is named on welcome.html but not linked, so it has to be typed');
+  });
+
+  // ── The account number ───────────────────────────────────────────────
+  //
+  // It is what the office asks for on the phone and what the
+  // registration form asks for when a second child is added. It is now
+  // the first card on the parent app's Home screen -- and for a while it
+  // was taught nowhere at all, while the office's own screen showed a
+  // different code that looked like one and could not be used as one.
+  await step('the guides teach the account number, and its real shape', () => {
+    for (const f of ['welcome.html', 'guide.html', 'staff-guide.html']) {
+      const g = read(f);
+      ok(/account number/i.test(g), f + ' never mentions the account number');
+      ok(/TAN-7391/.test(g),
+        f + ' does not show what one looks like, which is the whole of what '
+        + 'makes it recognisable on a receipt');
+    }
+  });
+
+  // THE SHAPE IT PROMISES IS THE SHAPE THE DATABASE ENFORCES. The column
+  // is checked against ^[A-Z]{2,4}-[0-9]{4}$, so an example with the
+  // wrong number of letters or digits teaches a parent to look for
+  // something they will never see.
+  await step('the example account number is one the database would accept', () => {
+    const migration = read('supabase_account_numbers.sql');
+    const m = migration.match(/\^\[A-Z\]\{(\d),(\d)\}-\[0-9\]\{(\d)\}\$/);
+    ok(m, 'the account_no constraint is no longer where this test can read it');
+    const re = new RegExp('^[A-Z]{' + m[1] + ',' + m[2] + '}-[0-9]{' + m[3] + '}$');
+    ok(re.test('TAN-7391'),
+      'every guide prints TAN-7391 as the example, and the database would now '
+      + 'refuse it: the constraint is ' + m[0]);
+  });
+
+  // The office was reading out the wrong thing for a while, so the staff
+  // guide has to say which is which.
+  await step('the staff guide warns off the code that was not one', () => {
+    const g = read('staff-guide.html');
+    ok(/AC-something|AC·|AC-/.test(g),
+      'the staff guide does not mention the AC code at all, so somebody who '
+      + 'learnt it will go on reading it out');
+    ok(/country code|\+/.test(g),
+      'the staff guide does not tell staff what to do with a number from abroad');
+  });
+
   // ── The manual against the app it describes ──────────────────────────
   await step('the six tabs the manual names are the six the app has', () => {
     const shell = read('parent/index.html');

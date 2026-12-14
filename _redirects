@@ -55,3 +55,15 @@ http://app.mystarswim.com/*           /parent/:splat       200!
 #  reached only on www and the apex — which is where it is wanted.
 /get     /welcome.html   200
 /GET     /welcome.html   200
+
+#  mystarswim.com/guide is the manual -- the whole app explained, rather
+#  than the minute it takes to get in. The same rewrite for the same
+#  reason: it is a short address a person can be told over a counter.
+#
+#  It had no address at all until now, and nothing a parent ever saw
+#  linked to it. It was reachable from the marketing site, the staff
+#  guide and the admin app, which is everyone except the person it was
+#  written for -- so a parent who set up from the printed QR got in and
+#  never found it.
+/guide   /guide.html     200
+/GUIDE   /guide.html     200
