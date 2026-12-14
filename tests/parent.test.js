@@ -37,6 +37,59 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8906';
   await page.goto(BASE + '/parent/', { waitUntil: 'networkidle' });
   await page.waitForTimeout(900);
 
+  // ── What's in the app ──────────────────────────────────────────────
+  //
+  // Shown ONCE. The whole argument for this shape over a spotlight tour
+  // is that it uses a moment the parent is not mid-task; a screen that
+  // came back would throw that away and become the interruption the
+  // tour was rejected for being.
+  //
+  // It runs before everything else here because it is what the app
+  // opens on, on a browser that has never seen it -- which is what every
+  // other step in this file is then running behind.
+  await step('a first open shows what is in the app', async () => {
+    if (await page.locator('#s-tour').isHidden())
+      throw new Error('nothing explains the app on a first open');
+    const t = await page.locator('#s-tour').textContent();
+    // The six it names must be the six that exist. The manual is held to
+    // this in guides.test.js; the screen inside the app has to be too.
+    for (const tab of ['Home', 'Classes', 'Progress', 'Credits', 'Billing', 'Inbox'])
+      if (!t.includes(tab))
+        throw new Error('the screen never mentions the "' + tab + '" tab');
+    // And the two things the labels do not say, which are the reason it
+    // exists at all rather than being six labels read back.
+    if (!/does not book/i.test(t))
+      throw new Error('it does not say the app cannot book, which is the single '
+        + 'most common wrong assumption a parent arrives with');
+    if (!/Tap a swimmer/i.test(t))
+      throw new Error('it does not say that tapping a swimmer opens their '
+        + 'syllabus and notes, which is the part no label tells them');
+  });
+
+  await step('and it never comes back once it has been read', async () => {
+    await page.locator('#tourDone').click();
+    await page.waitForTimeout(350);
+    if (await page.locator('#s-tour').isVisible())
+      throw new Error('Start did not dismiss it');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(1100);
+    if (await page.locator('#s-tour').isVisible())
+      throw new Error('it came back on the next open, which makes it the '
+        + 'interruption a spotlight tour was rejected for being');
+  });
+
+  await step('but it can be opened again on purpose', async () => {
+    await page.locator('#whoBtn').click();
+    await page.waitForTimeout(300);
+    await page.locator('#tourBtn').click();
+    await page.waitForTimeout(350);
+    if (await page.locator('#s-tour').isHidden())
+      throw new Error('the account menu does not reopen it, so a parent who '
+        + 'dismissed it on day one can never read it again');
+    await page.locator('#tourDone').click();
+    await page.waitForTimeout(300);
+  });
+
   await step('the app opens on Home', async () => {
     if (await page.locator('#v-home').isHidden()) throw new Error('Home is not showing');
   });

@@ -230,6 +230,30 @@
     background:var(--surface); border:1px solid var(--border);
     border-radius:14px; padding:14px; margin-bottom:12px;
   }
+  /* ── What's in the app ───────────────────────────────────
+     A plain page, not a modal over the app: there is nothing behind it
+     worth seeing through to, and a scrim would only make the six lines
+     harder to read. It scrolls, because a small phone in a large font
+     setting will not fit it. */
+  #s-tour{position:fixed; inset:0; z-index:95; background:var(--bg);
+    overflow-y:auto; -webkit-overflow-scrolling:touch}
+  .tour-wrap{max-width:560px; margin:0 auto; padding:26px 20px 24px;
+    min-height:100%; display:flex; flex-direction:column}
+  .tour-h{font-size:23px; font-weight:800; line-height:1.25; margin:0}
+  .tour-sub{font-size:13.5px; color:var(--muted); margin:8px 0 18px}
+  .tour-row{display:flex; gap:13px; align-items:flex-start; margin-bottom:14px}
+  .tour-ic{font-size:21px; width:28px; text-align:center; flex:none; line-height:1.2}
+  .tour-row b{display:block; font-weight:700; font-size:15px}
+  .tour-row span{display:block; font-size:13px; color:var(--muted); line-height:1.45}
+  .tour-note{background:var(--surface); border:1px solid var(--border);
+    border-radius:12px; padding:11px 13px; font-size:13.5px; line-height:1.5;
+    margin-top:9px}
+  /* Pushed to the bottom on a tall screen, straight after the text on a
+     short one -- margin-top:auto rather than a fixed footer, which would
+     sit on top of the last line when the text is long. */
+  .tour-foot{margin-top:auto; padding-top:20px}
+  .tour-link{font-size:12.5px; color:var(--muted); text-align:center; margin-top:10px}
+
   /* ── The account number ──────────────────────────────────────────────
      Big, selectable and at the top. A parent reads this down a phone
      line or copies it into the registration form, so it is set in a
@@ -473,6 +497,7 @@
     <div class="who-menu hidden" id="whoMenu" role="menu">
       <div class="who-menu-num" id="whoPhone"></div>
       <div class="who-menu-num" id="whoAcct"></div>
+      <button class="who-menu-item" id="tourBtn" type="button" role="menuitem">What's in the app</button>
       <button class="who-menu-item" id="changePwBtn" type="button" role="menuitem">Change password</button>
       <button class="who-menu-item" id="signOutBtn" type="button" role="menuitem">Sign out</button>
     </div>
@@ -574,6 +599,58 @@
     <button data-v="billing"><b>🧾</b>Billing</button>
     <button data-v="msgs"><b>✉️</b>Inbox<span id="msgDot"></span></button>
   </nav>
+</section>
+
+<!-- ── What's in the app ──────────────────────────────────────────────
+     Shown ONCE, and at the one moment a parent is not mid-task: they
+     have just typed a code and chosen a password, so there is nothing
+     behind this screen they were trying to get at.
+
+     Deliberately NOT a spotlight tour. A tour stands between a parent
+     and the question they opened the app to answer -- when is the
+     class, what did the coach say -- on the one day they were in a
+     hurry. And its value is proportional to how hard the app is to
+     understand: six labelled buttons do not need three steps of
+     explaining.
+
+     So what it teaches is the part that is NOT obvious from the
+     labels: that tapping a swimmer opens their syllabus, and that the
+     app shows but does not do. The six lines are orientation, not the
+     point. -->
+<section id="s-tour" class="hidden">
+  <div class="tour-wrap">
+    <h1 class="tour-h">What's in the app</h1>
+    <p class="tour-sub">Six buttons along the bottom. That is the whole thing.</p>
+
+    <div class="tour-row"><div class="tour-ic">🏠</div><div>
+      <b>Home</b><span>Your account number, your swimmers, and what is next</span></div></div>
+    <div class="tour-row"><div class="tour-ic">📅</div><div>
+      <b>Classes</b><span>Day, time and pool, ahead</span></div></div>
+    <div class="tour-row"><div class="tour-ic">📈</div><div>
+      <b>Progress</b><span>What the coaches have written</span></div></div>
+    <div class="tour-row"><div class="tour-ic">⭐</div><div>
+      <b>Credits</b><span>Classes left, per swimmer</span></div></div>
+    <div class="tour-row"><div class="tour-ic">🧾</div><div>
+      <b>Billing</b><span>Invoices and receipts</span></div></div>
+    <div class="tour-row"><div class="tour-ic">✉️</div><div>
+      <b>Inbox</b><span>Messages from us. A red dot means something unread</span></div></div>
+
+    <!-- The two things the labels do not say. -->
+    <div class="tour-note">
+      <b>Tap a swimmer's name</b> for the syllabus they are working through
+      and every note their coaches have written.
+    </div>
+    <div class="tour-note">
+      <b>The app shows; it does not book.</b> To add, move or cancel a class,
+      speak to us as you always have.
+    </div>
+
+    <div class="tour-foot">
+      <button class="btn" id="tourDone">Start</button>
+      <p class="tour-link">The full guide is at
+        <a href="https://www.mystarswim.com/guide">mystarswim.com/guide</a></p>
+    </div>
+  </div>
 </section>
 
 <script src="./config.js"></script>

@@ -15,7 +15,7 @@
   // Installable. Registered relative, so the scope is this directory and
   // never the whole site — which matters when the same files are also
   // served from the root of app.mystarswim.com.
-  var BUILD = 22;
+  var BUILD = 23;
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
@@ -173,6 +173,11 @@
     note($('loginNote'), '');
     note($('otpNote'), '');
     hide($('s-app')); hide($('s-otp')); hide($('s-setpw')); hide($('s-askcode'));
+    // Not marked seen: they are being signed out, not dismissing it. A
+    // recheck can fail while this is open -- an archived family, a
+    // session that expired -- and the login screen would otherwise draw
+    // underneath it.
+    hide($('s-tour'));
     show($('s-login'));
     if ($('pw')) $('pw').value = '';
   }
@@ -427,9 +432,52 @@
       wkStart = mondayOf(todayKL());
       wkDay = todayKL();
       setView('home');
+      maybeShowTour();
       return Promise.all([loadHome(), loadMessages()]);
     });
   }
+
+  // ── What's in the app ────────────────────────────────────────────────
+  //
+  // ONCE, EVER, and then only from the account menu. The flag is per
+  // phone rather than per account, because it is a property of this
+  // person having seen this screen, not of the family -- a second parent
+  // on a second handset has not seen it.
+  //
+  // localStorage can throw and can come back empty: a private window, a
+  // browser with site data blocked, a phone that cleared it. Every path
+  // through here treats that as "not seen", which shows the screen one
+  // extra time rather than hiding it forever. Of the two ways to be
+  // wrong, that is the harmless one.
+  var TOUR_KEY = 'ssb.parent.tour.v1';
+
+  function tourSeen() {
+    try { return localStorage.getItem(TOUR_KEY) === '1'; }
+    catch (_e) { return false; }
+  }
+  function markTourSeen() {
+    try { localStorage.setItem(TOUR_KEY, '1'); } catch (_e) { /* shown again; no harm */ }
+  }
+
+  function showTour() {
+    closeWhoMenu();
+    show($('s-tour'));
+    // The screen it replaces may be scrolled halfway down.
+    try { $('s-tour').scrollTop = 0; } catch (_e) {}
+  }
+  function hideTour() {
+    hide($('s-tour'));
+    markTourSeen();
+  }
+  function maybeShowTour() {
+    if (!tourSeen()) showTour();
+  }
+
+  $('tourDone').addEventListener('click', hideTour);
+  // From the menu it is a re-read, not a first run, so it still marks
+  // itself seen on the way out -- otherwise opening it deliberately
+  // would arm it to appear by itself on the next sign-in.
+  $('tourBtn').addEventListener('click', showTour);
 
   function setView(v) {
     view = v;
