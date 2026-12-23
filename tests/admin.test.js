@@ -6717,6 +6717,151 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'device looking at it');
   });
 
+  // ── THE OFFICE FILING THE CERTIFICATE ────────────────────────────────
+  //
+  // Driven through the real app, signed in, not by mounting the view
+  // with a stand-in: the part that can go quietly wrong is where the
+  // bytes are PUT, and that lives in App's attachLeaveDoc, which a
+  // mounted view never reaches.
+  //
+  // THE FOLDER IS THE WHOLE POINT. leave_docs_own_read lets a coach read
+  // what sits under their own crew id and nothing else, so a certificate
+  // filed anywhere else uploads cleanly, clears the chase list, and is
+  // invisible to the one person entitled to see it. Nothing on the
+  // screen would ever say so.
+  const FILED = await (async () => {
+    const out = { pageErrors: [] };
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 1000 } });
+    const fp = await ctx.newPage();
+    await offline(fp);
+    fp.on('pageerror', e => out.pageErrors.push(e.message));
+    await fp.request.get(BASE + '/__leave?on=1');
+    await fp.request.get(BASE + '/__reset');
+    try {
+      await fp.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+      await fp.waitForSelector('input[type=password]', { timeout: 10000 });
+      // The OWNER seat. canApproveLeave() is sysadmin and centre owner
+      // only, and the Attach button is behind canDecide -- so the
+      // scheduler this file signs in as elsewhere would see no button
+      // and this would pass by never testing anything.
+      await fp.locator('#root input').first().fill('owner');
+      await fp.fill('input[type=password]', 'suite-password');
+      await fp.click('button[type=submit]');
+      await fp.waitForTimeout(2000);
+      await fp.locator('.main-nav .nav-btn').filter({ hasText: 'System' }).first().click();
+      await fp.waitForTimeout(900);
+      await fp.locator('.main-nav .nav-btn').filter({ hasText: 'Leave' }).first().click();
+      await fp.waitForTimeout(1200);
+
+      // Both rows, to see which of them offers to take a file.
+      await fp.locator('button').filter({ hasText: /^All \(/ }).first().click();
+      await fp.waitForTimeout(500);
+      out.allRows = await fp.evaluate(() => [...document.querySelectorAll('tbody tr')]
+        .map(t => ({ text: (t.innerText || '').replace(/\s+/g, ' '),
+                     takesFile: !!t.querySelector('input[type=file]') })));
+
+      await fp.locator('button').filter({ hasText: 'Awaiting document' }).first().click();
+      await fp.waitForTimeout(500);
+      out.chipBefore = await fp.evaluate(() => {
+        const el = [...document.querySelectorAll('button')]
+          .find(x => /Awaiting document/.test(x.textContent || ''));
+        return el ? el.textContent.trim() : null;
+      });
+      out.inputs = await fp.locator('tbody input[type=file]').count();
+
+      await fp.locator('tbody input[type=file]').first().setInputFiles({
+        name: 'MC Khor 22 Dec.pdf', mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.4 not really a pdf') });
+      await fp.waitForTimeout(2500);
+
+      out.uploads = await (await fp.request.get(BASE + '/__uploads')).json();
+      out.patches = await (await fp.request.get(BASE + '/__patches')).json();
+      out.chipAfter = await fp.evaluate(() => {
+        const el = [...document.querySelectorAll('button')]
+          .find(x => /Awaiting document/.test(x.textContent || ''));
+        return el ? el.textContent.trim() : null;
+      });
+    } catch (e) { out.error = String(e && e.message || e); }
+    await fp.request.get(BASE + '/__leave?on=0');
+    await fp.request.get(BASE + '/__reset');
+    await ctx.close();
+    return out;
+  })();
+
+  await step('the office can file a certificate against an approved leave', async () => {
+    if (FILED.error) throw new Error(FILED.error);
+    if (FILED.chipBefore === null || !/\(1\)/.test(FILED.chipBefore))
+      throw new Error('the leave that owes a certificate is not on the chase list '
+        + 'to begin with, so nothing below proves anything: ' + FILED.chipBefore);
+    if (FILED.inputs !== 1)
+      throw new Error('found ' + FILED.inputs + ' ways to attach a file on that row, '
+        + 'expected exactly 1');
+    if (!FILED.uploads.length)
+      throw new Error('choosing a file uploaded nothing at all');
+    if (FILED.uploads.length !== 1)
+      throw new Error('one certificate went up ' + FILED.uploads.length + ' times');
+    if (FILED.uploads[0].bucket !== 'leave-docs')
+      throw new Error('filed into the ' + FILED.uploads[0].bucket + ' bucket, which '
+        + 'is not where leave documents are read from');
+    if (!FILED.uploads[0].bytes)
+      throw new Error('the request carried no bytes, so the bucket holds an empty file');
+  });
+
+  await step("and files it under the crew member's own id", async () => {
+    if (FILED.error) return;
+    const path = String((FILED.uploads[0] || {}).path || '');
+    if (!path.startsWith('crew-ein/'))
+      throw new Error('filed at ' + JSON.stringify(path) + '. leave_docs_own_read '
+        + 'keys on the first folder of the name, so a certificate filed anywhere '
+        + "but under the coach's own crew id is invisible to the one person "
+        + 'entitled to read it -- and the upload still succeeds, so nothing says so');
+    if (path.indexOf('/') !== path.lastIndexOf('/'))
+      throw new Error('the name has a folder inside the folder: ' + path);
+    if (FILED.uploads[0].raw.includes('%2520'))
+      throw new Error('the name was encoded twice on the way up: ' + FILED.uploads[0].raw);
+  });
+
+  await step('and points the leave record at the file it just uploaded', async () => {
+    if (FILED.error) return;
+    const pat = FILED.patches['/rest/v1/leave_requests'];
+    if (!pat)
+      throw new Error('the file went up and the leave record was never told, so the '
+        + 'certificate is in the bucket and the chase list still says it is owed');
+    if (!/id=eq\.lr1/.test(pat.query || ''))
+      throw new Error('the wrong leave was updated: ' + pat.query);
+    if (pat.body.document_path !== FILED.uploads[0].path)
+      throw new Error('the leave points at ' + JSON.stringify(pat.body.document_path)
+        + ' but the file was put at ' + JSON.stringify(FILED.uploads[0].path));
+    const wrote = Object.keys(pat.body || {});
+    if (wrote.length !== 1)
+      throw new Error('filing a document also wrote ' + wrote.join(', ')
+        + ' -- it must touch nothing but document_path');
+  });
+
+  await step('which takes that leave off the chase list', async () => {
+    if (FILED.error) return;
+    if (FILED.chipAfter !== null && !/\(0\)/.test(FILED.chipAfter))
+      throw new Error('still being chased after the certificate was filed: '
+        + FILED.chipAfter);
+  });
+
+  await step('leave that needs no document is offered no way to attach one', async () => {
+    if (FILED.error) return;
+    const rows = FILED.allRows || [];
+    if (rows.length !== 2)
+      throw new Error('expected both leaves listed under All, got ' + rows.length);
+    const annual = rows.find(r => /Annual leave/.test(r.text));
+    if (!annual) throw new Error('the annual leave is not listed: '
+      + JSON.stringify(rows.map(r => r.text)));
+    if (annual.takesFile)
+      throw new Error('annual leave is offering to take a certificate it never '
+        + 'needed, which puts documents on records nobody will ever look at');
+  });
+
+  await step('no page errors while filing', async () => {
+    if (FILED.pageErrors.length) throw new Error(FILED.pageErrors[0]);
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

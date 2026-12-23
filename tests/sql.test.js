@@ -2474,6 +2474,47 @@ const FILES = [
   // this one is built on: installed before it, that file would re-create
   // my_family() from the older body and silently drop the account number
   // again. The list is the order, so this entry's position IS the rule.
+  // ── THE OFFICE CAN FILE WHAT IT WAS HANDED ───────────────────────────
+  // leave-docs had an INSERT policy for a crew member's own folder and
+  // nothing for HR, so a certificate handed in at the counter could not
+  // be filed at all. The chase list on the Leave screen names exactly
+  // those rows, and without this policy it can never be cleared.
+  { file: 'supabase_leave_doc_office_upload.sql',
+    probe: () => {
+      const pol = q(`select coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+                       from pg_policy p
+                       join pg_class c on c.oid = p.polrelid
+                       join pg_namespace n on n.oid = c.relnamespace
+                      where n.nspname = 'storage' and c.relname = 'objects'
+                        and p.polname = 'leave_docs_hr_insert'`);
+      if (!pol) throw new Error('the policy is not there, so the office still cannot '
+        + 'file a certificate');
+      if (!/leave-docs/.test(pol))
+        throw new Error('the policy is not confined to the leave-docs bucket: ' + pol);
+      if (!/attendance_is_hr/.test(pol))
+        throw new Error('the policy does not check attendance_is_hr(), so it is not '
+          + 'the office this lets in: ' + pol);
+      // INSERT only. A policy that also granted update or delete here
+      // would be a wider change than the one the file describes.
+      const cmd = q(`select p.polcmd::text from pg_policy p
+                       join pg_class c on c.oid = p.polrelid
+                       join pg_namespace n on n.oid = c.relnamespace
+                      where n.nspname='storage' and c.relname='objects'
+                        and p.polname='leave_docs_hr_insert'`);
+      if (cmd !== 'a')
+        throw new Error('the policy covers ' + cmd + ', not insert alone');
+      // Re-runnable: it drops itself first, and a second pass must leave
+      // exactly one policy rather than failing on the duplicate name.
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+           + path.join(WORK, 'supabase_leave_doc_office_upload.sql'));
+      const n = q(`select count(*) from pg_policy p
+                     join pg_class c on c.oid = p.polrelid
+                     join pg_namespace s on s.oid = c.relnamespace
+                    where s.nspname='storage' and c.relname='objects'
+                      and p.polname='leave_docs_hr_insert'`);
+      if (n !== '1') throw new Error('running it twice left ' + n + ' copies of the policy');
+    } },
+
   { file: 'supabase_parent_account_number.sql',
     probe: () => {
       const out = q(`select my_family()`);

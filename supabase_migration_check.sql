@@ -687,6 +687,17 @@ chk (ord, file, adds, state) as (values
   (115, 'supabase_undo_double_correction.sql',
         'One credit back off: the 30 Nov fault was corrected twice',
       'CHECK BY EYE'),
+  -- A storage policy, not a function: HR may put a file in leave-docs.
+  -- Until it is in, the Attach button on the Leave screen refuses with a
+  -- row-security error and the chase list can never be cleared.
+  (125, 'supabase_leave_doc_office_upload.sql',
+        'the office can file a certificate it was handed at the counter',
+      case when exists (select 1 from pg_policy p
+                         join pg_class c on c.oid = p.polrelid
+                         join pg_namespace n on n.oid = c.relnamespace
+                        where n.nspname = 'storage' and c.relname = 'objects'
+                          and p.polname = 'leave_docs_hr_insert')
+           then 'IN' else 'NOT IN' end),
   -- Reads only: one swimmer's credits and marks on a single timeline.
   -- RUN THIS ONE FIRST IF IT IS NOT IN. Nobody can sign in while it is
   -- missing -- not with a code, not with a password.

@@ -41,6 +41,35 @@ const STATE = { failTerms: false };
 // Which scheduler modules are switched off. Empty is the shipped state.
 const MODULES = { hidden: [] };
 
+// Leave, OFF by default. The roster, the attendance report and the
+// alerts screen all read these same rows, and the suite walks every one
+// of those screens with a real signed-in app -- so leaving them switched
+// on would change what six unrelated screens draw. /__leave?on=1 turns
+// them on for the one test that needs a chaseable leave to exist.
+const LEAVE = {
+  on: false,
+  types: [
+    { id: 't-med', code: 'medical', label: 'Medical leave', is_paid: true,
+      requires_document: true, sort_order: 2, is_active: true },
+    { id: 't-ann', code: 'annual', label: 'Annual leave', is_paid: true,
+      requires_document: false, sort_order: 1, is_active: true }
+  ],
+  rows: []
+};
+const LEAVE_ROWS = () => ([
+  // Approved medical leave with nothing filed: the office was handed the
+  // certificate on paper and it has to get in somehow.
+  { id: 'lr1', crew_id: 'crew-ein', leave_type_id: 't-med',
+    start_date: '2026-12-22', end_date: '2026-12-23', days: 2.0,
+    status: 'approved', reason: 'MC', document_path: null,
+    applied_at: '2026-12-21T02:00:00Z', decision_note: null },
+  // Needs no document. Must never grow an Attach button.
+  { id: 'lr2', crew_id: 'crew-ein', leave_type_id: 't-ann',
+    start_date: '2026-11-02', end_date: '2026-11-02', days: 1.0,
+    status: 'approved', reason: 'Holiday', document_path: null,
+    applied_at: '2026-10-30T02:00:00Z', decision_note: null }
+]);
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -63,6 +92,11 @@ const json = (res, code, obj) => send(res, code, JSON.stringify(obj));
 
 // table path -> the last PATCH body seen for it.
 const PATCHES = {};
+// What was sent to a storage bucket. The path matters as much as the
+// bytes: a leave document filed anywhere but under the crew member's
+// own id is invisible to the one person entitled to read it, because
+// leave_docs_own_read keys on the first folder of the name.
+const UPLOADS = [];
 // and the last POST. A list the office manages is only managed if the
 // row actually reaches the table; a dialog that closes cleanly looks
 // identical whether it wrote the right columns, the wrong ones, or none.
@@ -131,11 +165,22 @@ http.createServer((req, res) => {
   // no test: it sends you looking at innocent code.
   if (p === '/__reset') {
     for (const k of Object.keys(PATCHES)) delete PATCHES[k];
+    UPLOADS.length = 0;
     for (const k of Object.keys(INSERTS)) delete INSERTS[k];
     DELETES.length = CLAIMS.length = MARKS.length = 0;
     DRAFTS.length = ISSUES.length = EDITS.length = VOIDS.length = REGISTER_Q.length = 0;
     return json(res, 200, { reset: true });
   }
+  // Switch the leave rows on for a test. ?on=1 ; ?on=0 clears them again.
+  if (p === '/__leave') {
+    LEAVE.on = url.searchParams.get('on') === '1';
+    LEAVE.rows = LEAVE.on ? LEAVE_ROWS() : [];
+    return json(res, 200, { on: LEAVE.on, rows: LEAVE.rows });
+  }
+  if (p === '/rest/v1/leave_types' && LEAVE.on) return json(res, 200, LEAVE.types);
+  if (p === '/rest/v1/leave_requests' && LEAVE.on && req.method === 'GET')
+    return json(res, 200, LEAVE.rows);
+
   // Switch modules off for a test. ?hidden=programme,enroll ; ?hidden= clears.
   if (p === '/__modules') {
     const h = url.searchParams.get('hidden');
@@ -163,6 +208,7 @@ http.createServer((req, res) => {
     return json(res, 200, [{ id: true, hidden: MODULES.hidden }]);
   }
   if (p === '/__patches') return json(res, 200, PATCHES);
+  if (p === '/__uploads') return json(res, 200, UPLOADS);
   if (p === '/__inserts') return json(res, 200, INSERTS);
   if (p === '/__usedreset') return json(res, 200, {});
   if (p === '/__deletes') return json(res, 200, DELETES);
@@ -192,12 +238,41 @@ http.createServer((req, res) => {
       return json(res, 200, [{ id: 'new1' }]);
     });
   }
+  // Storage. Takes the bytes and remembers where they were put.
+  if (req.method === 'POST' && p.startsWith('/storage/v1/object/')) {
+    let n = 0;
+    req.on('data', (c) => { n += c.length; });
+    return req.on('end', () => {
+      const rest = p.replace('/storage/v1/object/', '');
+      const slash = rest.indexOf('/');
+      const raw = rest.slice(slash + 1);
+      // Both spellings. The name is URL-encoded on the way up and stored
+      // decoded on the leave row, so a test comparing the two needs the
+      // decoded form -- and keeping the raw one beside it is what would
+      // show a name encoded twice.
+      let name = raw; try { name = decodeURIComponent(raw); } catch (_e) { name = raw; }
+      UPLOADS.push({ bucket: rest.slice(0, slash), path: name, raw,
+                     bytes: n, type: req.headers['content-type'] || '' });
+      return json(res, 200, { Id: 'up1', Key: rest });
+    });
+  }
+
   if (req.method === 'PATCH') {
     let raw = '';
     req.on('data', (c) => { raw += c; });
     return req.on('end', () => {
-      try { PATCHES[p] = { query: url.search, body: JSON.parse(raw || '{}') }; }
-      catch (_e) { PATCHES[p] = { query: url.search, body: raw }; }
+      let body = raw;
+      try { body = JSON.parse(raw || '{}'); } catch (_e) { body = raw; }
+      PATCHES[p] = { query: url.search, body };
+      // A write to the leave rows actually lands, so the screen that
+      // reloads straight afterwards sees what it wrote. Without this the
+      // chase list is still full after a successful filing, and a test
+      // cannot tell a working upload from one that uploaded and then
+      // recorded nothing.
+      if (LEAVE.on && p === '/rest/v1/leave_requests' && body && typeof body === 'object') {
+        const want = String(url.searchParams.get('id') || '').replace(/^eq\./, '');
+        LEAVE.rows = LEAVE.rows.map(r => r.id === want ? { ...r, ...body } : r);
+      }
       return json(res, 200, []);
     });
   }

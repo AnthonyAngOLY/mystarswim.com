@@ -2093,6 +2093,46 @@ function App({ currentUser, onLogout }){
     return await selectAllRows('crew_documents','*',
       `&crew_id=eq.${crewId}&order=uploaded_at.desc`);
   }
+  // ── THE CERTIFICATE HANDED IN AT THE COUNTER ────────────────────
+  //
+  // A coach applying through their own app cannot send without
+  // photographing the MC, so their leave arrives with it attached. A
+  // session the OFFICE marks as leave has none, and the certificate turns
+  // up later on WhatsApp -- at the office, on a phone that is not the
+  // coach's. This is how it gets filed.
+  //
+  // UNDER THE CREW MEMBER'S OWN ID, not the office's. leave_docs_own_read
+  // lets a coach read what sits under their own crew id and nothing else,
+  // so a certificate filed anywhere else would be invisible to the one
+  // person entitled to see it.
+  async function attachLeaveDoc(request, file){
+    if(!request || !request.crew_id) throw new Error('That leave has no crew member on it.');
+    const safe = (file.name||'document').replace(/[^\w.\- ]+/g,'_').slice(0,80);
+    const path = `${request.crew_id}/${Date.now()}-${safe}`;
+    const res = await fetch(`${cfg.supabaseUrl}/storage/v1/object/leave-docs/${encodeURI(path)}`, {
+      method:'POST',
+      headers: { ...authHeadersFor(), 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    if(!res.ok){
+      const t = await res.text();
+      // The one worth naming: until supabase_leave_doc_office_upload.sql
+      // has been run there is no policy letting the office write here at
+      // all, and storage answers with a row-security refusal that reads
+      // like nothing in particular.
+      throw new Error(/row-level security|violates|not authorized|403/i.test(t)
+          ? 'The office is not allowed to file documents yet — '
+            + 'supabase_leave_doc_office_upload.sql has not been run.'
+        : /mime|content type/i.test(t)
+          ? 'That kind of file is not accepted here — PDF, JPG, PNG or WebP.'
+        : /exceeded|too large/i.test(t) ? 'That file is over the 5 MB limit.'
+        : 'Could not upload that file.');
+    }
+    // HR already has write on leave_requests, so this needs no function.
+    await patchRows('leave_requests', { id: request.id }, { document_path: path });
+    return path;
+  }
+
   async function uploadCrewDoc(crewId, file, kind, note){
     const safe = (file.name||'file').replace(/[^\w.\- ]+/g,'_').slice(0,80);
     const path = `${crewId}/${Date.now()}-${safe}`;
@@ -5731,6 +5771,7 @@ function App({ currentUser, onLogout }){
         requests={leaveRequests} types={leaveTypes} employees={adminEmployees}
         filter={leaveFilter} setFilter={setLeaveFilter}
         decideLeave={decideLeave} docUrl={leaveDocUrl} onRefresh={loadLeave}
+        attachDoc={attachLeaveDoc}
         lieuRows={lieuRows} grantLieu={grantLieu} revokeLieu={revokeLieu}
         unusedRows={unusedRows} carryForward={carryForward}
         leaveYear={leaveYear}
@@ -23970,7 +24011,7 @@ function CarryPanel({ rows, employees, year, carry, canDecide }){
   </div>;
 }
 
-function AdminLeaveView({ requests, types, employees, filter, setFilter, decideLeave, docUrl, onRefresh, canDecide, lieuRows, grantLieu, revokeLieu, unusedRows, carryForward, leaveYear }){
+function AdminLeaveView({ requests, types, employees, filter, setFilter, decideLeave, docUrl, onRefresh, canDecide, lieuRows, grantLieu, revokeLieu, unusedRows, carryForward, leaveYear, attachDoc }){
   const [modal,setModal]=useState(null);
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
@@ -24031,6 +24072,20 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
   async function openDoc(path){
     try{ window.open(await docUrl(path), '_blank', 'noopener'); }
     catch(e){ alert(e.message||'Could not open that document.'); }
+  }
+
+  // Which row is uploading, so the button on THAT row says so and the
+  // others stay usable. A single busy flag would freeze the whole table
+  // while one certificate goes up.
+  const [attaching,setAttaching]=useState(null);
+  async function attach(r, file){
+    if(!file) return;
+    setAttaching(r.id);
+    try{
+      await attachDoc(r, file);
+      await onRefresh();
+    }catch(e){ alert(e.message || 'Could not attach that document.'); }
+    finally{ setAttaching(null); }
   }
 
   return <div style={{maxWidth:1120,margin:'18px auto 0'}}>
@@ -24105,6 +24160,21 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
                       {r.document_path && <button className="btn btn-ghost small"
                         style={{padding:'1px 6px',fontSize:10,marginLeft:6}}
                         onClick={()=>openDoc(r.document_path)}>📎 Document</button>}
+                      {/* Only where one is owed: a kind that requires a
+                          document, approved, and nothing filed. A label
+                          wrapping a hidden input rather than a button and
+                          a ref, because there is one of these per row. */}
+                      {canDecide && needsDoc(r) && (attaching===r.id
+                        ? <span className="small" style={{marginLeft:6,fontWeight:700}}>Filing…</span>
+                        : <label className="btn btn-ghost small"
+                            style={{padding:'1px 6px',fontSize:10,marginLeft:6,cursor:'pointer'}}
+                            title="File the certificate the office was handed">
+                            ↑ Attach
+                            <input type="file" style={{display:'none'}}
+                              accept="application/pdf,image/jpeg,image/png,image/webp"
+                              onChange={ev=>{ const f=ev.target.files&&ev.target.files[0];
+                                              ev.target.value=''; attach(r, f); }} />
+                          </label>)}
                       {r.decision_note && <div className="small" style={{color:'#475569',marginTop:2}}>
                         Note: {r.decision_note}</div>}
                     </td>
