@@ -239,8 +239,45 @@ async function rest(path, opts = {}) {
     });
   }
   const txt = await res.text();
-  if (!res.ok) throw new Error(txt || `HTTP ${res.status}`);
+  if (!res.ok) throw restError(txt, res.status);
   return txt ? JSON.parse(txt) : null;
+}
+
+// ─── What the office is shown when the database says no ──────────────────
+// PostgREST answers with a JSON object. This used to be thrown whole, so
+// a dialog printed forty words of code, details, hint and message at
+// somebody trying to mark a leave -- which says nothing about what to do
+// and looks like the app has broken.
+//
+// THE CODE IS KEPT ON THE ERROR, not scraped back out of the sentence.
+// Three places in this file branch on which failure it was, and they
+// used to match on the raw text; they read err.code now, and the raw
+// body is still on err.raw for anybody debugging.
+function restError(txt, status) {
+  let d = null;
+  try {
+    d = JSON.parse(txt);
+  } catch (_e) {
+    d = null;
+  }
+  const code = d && d.code || '';
+  const msg = d && (d.message || d.error) || '';
+  let out;
+  if (code === 'PGRST202' || code === 'PGRST205') {
+    // Not a mistake anybody made: a migration has not been run. Name the
+    // thing that is missing, because that is what identifies the file.
+    const what = (String(msg).match(/public\.([A-Za-z0-9_]+)/) || [])[1] || '';
+    out = 'This part of the system needs a database update that has not been ' + 'run yet' + (what ? ' (' + what + ')' : '') + '. Nothing was saved. ' + 'Tell Anthony — it is one file to run, not a fault in what you typed.';
+  } else if (msg) {
+    out = String(msg) + (d && d.hint ? ' ' + d.hint : '');
+  } else {
+    out = txt || `HTTP ${status}`;
+  }
+  const e = new Error(out);
+  e.code = code;
+  e.status = status;
+  e.raw = txt;
+  return e;
 }
 async function selectRows(table, select = '*', extra = '') {
   return rest(`${table}?select=${select}${extra}`);
@@ -296,6 +333,9 @@ function leaveErrText(err) {
 // (PGRST204) and Postgres' undefined_column (42703 / "does not exist").
 function isMissingColumnErr(err) {
   const m = err && err.message || '';
+  // The code is on the error now; the text test stays for anything that
+  // did not come through rest(), and for a plain Postgres message.
+  if (err && err.code === 'PGRST204') return true;
   return /PGRST204|42703|schema cache|does not exist/i.test(m);
 }
 // Fetch EVERY row of a table in 1000-row chunks. PostgREST silently caps un-ranged
@@ -6309,7 +6349,7 @@ function App({
         } catch (err) {
           // The migration has not been run yet. The old path still works;
           // what it must not do any more is fail quietly.
-          if (!/PGRST202|Could not find the function/i.test(err.message || '')) throw err;
+          if (err?.code !== 'PGRST202' && !/PGRST202|Could not find the function/i.test(err.message || '')) throw err;
           await adminAmendVoucherUnlogged(data, id);
           await loadAdminAll();
           alert('Voucher saved — but the change was NOT recorded in the amendment ' + 'history, because supabase_voucher_amendments_writeonce.sql has not ' + 'been run yet.');
@@ -6850,7 +6890,7 @@ function App({
       return true;
     } catch (err) {
       // Idempotent: PK conflict on duplicate add is silently OK
-      if (err?.message && /duplicate|conflict|23505/i.test(err.message)) {
+      if (err?.code === '23505' || err?.message && /duplicate|conflict|23505/i.test(err.message)) {
         await loadGroupMemberships();
         return true;
       }
@@ -36391,12 +36431,8 @@ function AttendanceAlertsView({
       style: {
         marginTop: 4
       }
-    }, "Kept alongside their reason, never replacing it.")), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 8,
-        marginTop: 16
-      }
+    }, "Kept alongside their reason, never replacing it."))), /*#__PURE__*/React.createElement("div", {
+      className: "modal-foot"
     }, /*#__PURE__*/React.createElement("button", {
       className: "btn btn-primary",
       disabled: busy,
@@ -36412,7 +36448,7 @@ function AttendanceAlertsView({
     }, "Back") : /*#__PURE__*/React.createElement("button", {
       className: "btn btn-ghost",
       onClick: () => setModal(null)
-    }, "Cancel")))));
+    }, "Cancel"))));
   })());
 }
 

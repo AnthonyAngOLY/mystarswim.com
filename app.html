@@ -1842,7 +1842,11 @@
       .header-inner{padding:6px 0 5px}
       .header-status-label{display:none}
       .user-name{display:none}
-      body{padding-bottom:calc(62px + env(safe-area-inset-bottom))}
+      /* One number for the bar's height, because three rules depend on
+         it: the page's bottom padding, and the two that keep a dialog
+         clear of it. They were drifting apart. */
+      :root{--tabbar-h:calc(62px + env(safe-area-inset-bottom))}
+      body{padding-bottom:var(--tabbar-h)}
       .sub-bar{position:static;padding:6px 10px 4px}
       /* Two compact rows instead of a sideways drag: tabs on row 1, the
          week stepper wraps to a full-width row 2 */
@@ -1852,7 +1856,23 @@
       .sub-bar-search{min-width:130px}
       .wrap{padding:10px}
       input,select,textarea{font-size:16px !important}
-      .modal-card{width:calc(100vw - 16px) !important;max-width:none !important;max-height:calc(100dvh - 24px);overflow:auto}
+      /* ── A DIALOG STOPS ABOVE THE TAB BAR ──────────────────────
+         .mobile-tabbar is position:fixed at z-index 120; .modal-backdrop
+         is 60. So the bar is drawn ON TOP of any dialog, and a card
+         sized to the whole viewport put its last 60-odd pixels -- which
+         is exactly where the buttons are -- underneath it. Reserving the
+         height here rather than raising the dialog's z-index, because
+         the custom select popups sit at 71/72 and would end up behind a
+         dialog that climbed above the bar.
+
+         overflow:auto is right for a plain card, which has no head or
+         foot of its own and must scroll bodily. It is wrong for one
+         that has them: it makes the whole card scroll, so head and foot
+         scroll away too, which is the other half of how the buttons
+         went missing. */
+      .modal-backdrop{padding-bottom:calc(8px + var(--tabbar-h))}
+      .modal-card{width:calc(100vw - 16px) !important;max-width:none !important;max-height:calc(100dvh - 24px - var(--tabbar-h));overflow:auto}
+      .modal-card:has(> .modal-head){overflow:hidden}
       .pending-repl-grid{grid-template-columns:1fr;gap:6px}
       .pending-repl-chip{flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:8px 10px}
       .daily-sessions{grid-template-columns:1fr !important;gap:6px}

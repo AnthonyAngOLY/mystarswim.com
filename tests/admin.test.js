@@ -6392,6 +6392,116 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('an account number belonging to nobody still matched somebody');
   });
 
+  // ── THE BUTTON HAS TO BE REACHABLE ON A PHONE ────────────────────────
+  //
+  // Reported from the floor: the review dialog on a handset had no
+  // buttons. Two faults compounding, and NEITHER ONE ALONE was enough to
+  // cause it, which is why the measurement below checks the outcome
+  // rather than either cause:
+  //
+  //   The actions sat inside .modal-body, which scrolls. Every other
+  //   dialog in this app puts them in .modal-foot, which does not.
+  //
+  //   .mobile-tabbar is position:fixed at z-index 120 and the dialog is
+  //   at 60, so the bar is drawn ON TOP; a card sized to the whole
+  //   viewport put its last sixty pixels underneath it.
+  //
+  // The database refusing made it visible rather than causing it: the
+  // refusal is appended to the panel, so the content grew past the
+  // card and pushed the buttons off the end of the scroll.
+  const PHONE = await (async () => {
+    const ctx = await b.newContext({ viewport: { width: 412, height: 560 },
+      deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const ph = await ctx.newPage();
+    await offline(ph);
+    await ph.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+    await ph.waitForTimeout(1200);
+    const out = await ph.evaluate(async () => {
+      // The App shell draws the tab bar and this mount skips it, but the
+      // bar is the thing covering the dialog, so the check is worthless
+      // without it. Same class, so the same CSS applies.
+      const bar = document.createElement('nav');
+      bar.className = 'mobile-tabbar';
+      bar.innerHTML = ['Directory','Vouchers','Revenue','Crew','Leave','More']
+        .map(n => '<button class="mtab"><span class="mtab-ic">\u25A0</span>' + n + '</button>').join('');
+      document.body.appendChild(bar);
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const C = 'c1';
+      const sh = (id, d2, a, z, st) => ({ id, crew_id: C, shift_date: d2,
+        start_time: a, end_time: z, status: st, late_min: 0, early_min: 0,
+        is_void: false, location_id: 'loc1', category_id: 'cat1' });
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceAlertsView, {
+        employees: [{ id: C, full_name: 'Khor Yong Ein' }],
+        categories: [{ id: 'cat1', name: 'Regular' }],
+        locations: [{ id: 'loc1', name: 'SSGT' }],
+        leaveTypes: [{ id: 'lt-mc', code: 'MC', label: 'Medical leave', is_active: true }],
+        shifts: [ sh('s-am', '2026-12-22', '11:00:00', '13:00:00', 'absent'),
+                  sh('s-pm', '2026-12-22', '16:45:00', '20:45:00', 'absent') ],
+        alerts: [{ id: 'a1', shift_id: 's-am', crew_id: C, type: 'absent',
+          status: 'open', raised_at: '2026-12-22T03:00:00Z',
+          worker_reason: null, worker_reason_code: null }],
+        filter: 'open', setFilter(){}, onRefresh: async()=>{},
+        resolveAlert: async()=>{}, enterPunch: async()=>{}, correctTimes: async()=>{},
+        // Refuses exactly as the live database did.
+        markLeave: async () => { throw restError(JSON.stringify({
+          code: 'PGRST202',
+          message: 'Could not find the function public.mark_sessions_as_leave('
+                 + 'p_leave_type_id, p_note, p_pay_treatment, p_shift_ids) in the schema cache'
+        }), 404); }
+      }));
+      await new Promise(r => setTimeout(r, 400));
+      const byText = (re) => [...document.querySelectorAll('button')]
+        .find(x => re.test(x.textContent || ''));
+      byText(/Review/).click();  await new Promise(r => setTimeout(r, 300));
+      byText(/This was leave/).click(); await new Promise(r => setTimeout(r, 300));
+      const act = byText(/Mark as leave/); if (act) act.click();
+      await new Promise(r => setTimeout(r, 500));
+      const card = document.querySelector('.modal-card');
+      const btn = [...card.querySelectorAll('button')]
+        .find(x => /Mark as leave/.test(x.textContent || ''));
+      const rect = (el) => el ? el.getBoundingClientRect() : null;
+      const br = rect(bar), bt = rect(btn);
+      return {
+        hasFoot: !!card.querySelector('.modal-foot'),
+        footHoldsAction: !!(card.querySelector('.modal-foot')
+          && /Mark as leave/.test(card.querySelector('.modal-foot').textContent || '')),
+        btnBottom: bt ? bt.bottom : null, btnTop: bt ? bt.top : null,
+        barTop: br ? br.top : null,
+        text: card.textContent || ''
+      };
+    });
+    await ctx.close();
+    return out;
+  })();
+
+  await step('the review dialog keeps its buttons above the tab bar', async () => {
+    if (PHONE.btnBottom == null)
+      throw new Error('the action button is not rendered at all');
+    if (PHONE.btnBottom > PHONE.barTop)
+      throw new Error('the action button is ' + Math.round(PHONE.btnBottom - PHONE.barTop)
+        + 'px underneath the fixed tab bar, so on a phone this dialog has no '
+        + 'buttons at all');
+    if (PHONE.btnTop < 0)
+      throw new Error('the action button is above the top of the screen');
+  });
+
+  await step('and they sit in the footer, not in the scrolling body', async () => {
+    if (!PHONE.hasFoot || !PHONE.footHoldsAction)
+      throw new Error('the actions are back inside .modal-body, which scrolls: '
+        + 'they will disappear again the moment the panel is taller than the card');
+  });
+
+  // A dialog that prints PostgREST's JSON at somebody trying to mark a
+  // leave tells them nothing they can act on and reads as a crash.
+  await step('a database refusal is a sentence, not a JSON blob', async () => {
+    if (/PGRST202|schema cache|"hint"|"details"/.test(PHONE.text))
+      throw new Error('the raw PostgREST error is still being shown to the office');
+    if (!/database update that has not been run/i.test(PHONE.text))
+      throw new Error('a missing function is not explained as a migration that '
+        + 'has not been run: ' + PHONE.text.slice(-200));
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');
