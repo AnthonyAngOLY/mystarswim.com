@@ -253,6 +253,18 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     await setModules([]);
     await signInAs('owner');
     await navHas(['Swimmers', 'Certificates']);
+    // THE BAR FILLS IN STAGES. navHas waits for the two tabs it is given,
+    // and the rest arrive with the modules a moment later -- so reading
+    // the bar once, right here, sometimes caught it half built and failed
+    // with "only 4 tabs found" on a change that had nothing to do with
+    // the nav. Twice, on two unrelated commits. Waiting for it to settle
+    // costs nothing and weakens nothing: a bar that genuinely never
+    // reaches six still fails, on the line below.
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.main-nav .nav-btn')]
+        .map(b => b.textContent.trim())
+        .filter(t => !/System|Intake/.test(t)).length >= 6,
+      null, { timeout: 8000 }).catch(() => {});
     const labels = await page.evaluate(() =>
       [...document.querySelectorAll('.main-nav .nav-btn')]
         .map(b => b.textContent.trim())
@@ -6605,6 +6617,104 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the MC remark is still offered on unpaid leave');
     if (!CHIPS.unpaidChip)
       throw new Error('unpaid leave is offered no remark of its own');
+  });
+
+  // ── WHO STILL OWES A CERTIFICATE ─────────────────────────────────────
+  //
+  // Approved leave of a kind that requires a document, with none
+  // attached. requires_document is the database's own flag, the same one
+  // the crew's leave form checks before it will send -- so this is not a
+  // second opinion about which kinds need paperwork.
+  //
+  // THE BROWSER IS DELIBERATELY IN NEW YORK. Leave dates are built at
+  // Ipoh midnight; read back in a zone behind UTC+8 they used to render
+  // a day early. Right in the office and wrong on a laptop that had been
+  // abroad, which is the worst shape a date bug can take -- nobody sees
+  // it where it is checked. Run this in Kuala Lumpur and it proves
+  // nothing.
+  const CHASE = await (async () => {
+    const ctx = await b.newContext({ viewport: { width: 1100, height: 900 },
+      timezoneId: 'America/New_York' });
+    const cp = await ctx.newPage();
+    await offline(cp);
+    await cp.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+    await cp.waitForTimeout(1200);
+    const got = await cp.evaluate(async () => {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#fff;overflow:auto';
+      document.body.appendChild(host);
+      const root = ReactDOM.createRoot(host);
+      const types = [
+        { id:'t-med', code:'medical', label:'Medical leave', is_paid:true,
+          requires_document:true,  sort_order:2 },
+        { id:'t-ann', code:'annual',  label:'Annual leave',  is_paid:true,
+          requires_document:false, sort_order:1 }
+      ];
+      const emp = [{ id:'e1', full_name:'Khor Yong Ein' },
+                   { id:'e2', full_name:'Chuah Wei Tong' }];
+      const reqs = [
+        // Two medical with nothing attached, newest listed first on purpose.
+        { id:'r1', crew_id:'e1', leave_type_id:'t-med', start_date:'2026-12-23',
+          end_date:'2026-12-23', days:1.0, status:'approved', reason:'MC required', document_path:null },
+        { id:'r2', crew_id:'e2', leave_type_id:'t-med', start_date:'2026-12-04',
+          end_date:'2026-12-04', days:1.0, status:'approved', reason:'MC to follow', document_path:null },
+        // Has its document: must NOT be chased.
+        { id:'r3', crew_id:'e2', leave_type_id:'t-med', start_date:'2026-12-01',
+          end_date:'2026-12-01', days:1.0, status:'approved', reason:'done', document_path:'leave-docs/a.pdf' },
+        // Needs no document at all: must NOT be chased.
+        { id:'r4', crew_id:'e1', leave_type_id:'t-ann', start_date:'2026-11-01',
+          end_date:'2026-11-01', days:1.0, status:'approved', reason:'Holiday', document_path:null },
+        // Not approved yet: nothing to chase.
+        { id:'r5', crew_id:'e1', leave_type_id:'t-med', start_date:'2026-10-01',
+          end_date:'2026-10-01', days:1.0, status:'pending', reason:'x', document_path:null }
+      ];
+      let filter = 'needdoc';
+      const draw = () => root.render(React.createElement(AdminLeaveView, {
+        requests:reqs, types, employees:emp, filter, setFilter:(f)=>{ filter=f; draw(); },
+        decideLeave:async()=>{}, docUrl:async()=>'x', onRefresh:async()=>{},
+        canDecide:true, lieuRows:[], unusedRows:[], leaveYear:2026,
+        grantLieu:async()=>{}, revokeLieu:async()=>{}, carryForward:async()=>{}
+      }));
+      draw(); await new Promise(r => setTimeout(r, 500));
+      const trs = [...host.querySelectorAll('tbody tr')];
+      const chip = [...host.querySelectorAll('button')]
+        .find(x => /Awaiting document/.test(x.textContent || ''));
+      const out = {
+        chip: chip ? chip.textContent.trim() : null,
+        names: trs.map(t => t.innerText.split('\n')[0]),
+        text: host.innerText || ''
+      };
+      root.unmount(); host.remove();
+      return out;
+    }).catch(e => ({ error: String(e && e.message || e) }));
+    await ctx.close();
+    return got;
+  })();
+
+  await step('the chase list counts only leave that owes a document', async () => {
+    if (CHASE.error) throw new Error(CHASE.error);
+    if (!/\(2\)/.test(CHASE.chip || ''))
+      throw new Error('the count is wrong: ' + CHASE.chip + ' -- a leave that has '
+        + 'its document, one that needs none, and one not yet approved must all '
+        + 'stay off this list');
+    if (CHASE.names.length !== 2)
+      throw new Error('listed ' + CHASE.names.length + ' rows, expected 2: '
+        + JSON.stringify(CHASE.names));
+    if (/Holiday/.test(CHASE.text))
+      throw new Error('annual leave is being chased for a document it does not need');
+  });
+
+  await step('and lists the one owed longest first', async () => {
+    if (CHASE.names[0] !== 'Chuah Wei Tong')
+      throw new Error('newest first, so the oldest debt is at the bottom where '
+        + 'nobody looks: ' + JSON.stringify(CHASE.names));
+  });
+
+  await step('a leave date reads the same wherever the browser is', async () => {
+    if (!/4 Dec 2026/.test(CHASE.text))
+      throw new Error('a leave dated 4 December does not read as 4 December in a '
+        + 'browser set to New York, so the date on a leave record depends on the '
+        + 'device looking at it');
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

@@ -39127,11 +39127,19 @@ function LeavePill({
 }
 function fmtLeaveDate(d) {
   if (!d) return '—';
+  // BUILT AT IPOH MIDNIGHT AND READ BACK IN IPOH. It was built at Ipoh
+  // midnight and read back in whatever timezone the device was set to,
+  // so a leave dated 4 December rendered as 3 December on any machine
+  // behind UTC+8. Right in the office and wrong on a laptop that had
+  // been abroad, which is the worst shape a date bug can take: nobody
+  // sees it where it is checked. The rest of the app already names the
+  // zone when it formats a time; this did not.
   try {
     return new Date(d + 'T00:00:00+08:00').toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
-      year: 'numeric'
+      year: 'numeric',
+      timeZone: 'Asia/Kuala_Lumpur'
     });
   } catch (_) {
     return d;
@@ -39721,9 +39729,38 @@ function AdminLeaveView({
     (requests || []).forEach(r => {
       if (c[r.status] != null) c[r.status]++;
     });
+    c.needdoc = (requests || []).filter(r => {
+      const t = typeById[r.leave_type_id] || {};
+      return t.requires_document === true && r.status === 'approved' && !(r.document_path && String(r.document_path).trim());
+    }).length;
     return c;
-  }, [requests]);
-  const rows = useMemo(() => (requests || []).filter(r => filter === 'all' || r.status === filter), [requests, filter]);
+  }, [requests, typeById]);
+
+  // ── WHO STILL OWES A CERTIFICATE ───────────────────────────────
+  //
+  // An approved leave of a kind that requires a document, with no
+  // document attached. requires_document is the database's own flag --
+  // the crew's leave form already refuses to send without one -- so this
+  // is not a second opinion about which kinds need paperwork, it is the
+  // same one.
+  //
+  // It catches the leave the OFFICE marked after the fact, which is
+  // exactly the case that goes missing: a coach applying through the app
+  // cannot submit without the photo, but a session marked as leave from
+  // the review screen has no document and nothing asking for one.
+  const hasDoc = r => !!(r.document_path && String(r.document_path).trim());
+  const needsDoc = r => {
+    const t = typeById[r.leave_type_id] || {};
+    return t.requires_document === true && r.status === 'approved' && !hasDoc(r);
+  };
+  const rows = useMemo(() => {
+    const all = requests || [];
+    if (filter === 'needdoc') {
+      // Oldest first: the one owed longest is the one to chase.
+      return all.filter(needsDoc).slice().sort((a, b) => String(a.start_date || '').localeCompare(String(b.start_date || '')));
+    }
+    return all.filter(r => filter === 'all' || r.status === filter);
+  }, [requests, filter, typeById]);
   async function decide(status) {
     setBusy(true);
     setErr('');
@@ -39780,7 +39817,7 @@ function AdminLeaveView({
       gap: 8,
       flexWrap: 'wrap'
     }
-  }, [['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['cancelled', 'Withdrawn'], ['all', 'All']].map(([k, l]) => /*#__PURE__*/React.createElement("button", {
+  }, [['pending', 'Pending'], ['approved', 'Approved'], ['needdoc', '📎 Awaiting document'], ['rejected', 'Rejected'], ['cancelled', 'Withdrawn'], ['all', 'All']].map(([k, l]) => /*#__PURE__*/React.createElement("button", {
     key: k,
     className: `btn small ${filter === k ? 'btn-primary' : 'btn-ghost'}`,
     onClick: () => setFilter(k)
@@ -39804,12 +39841,17 @@ function AdminLeaveView({
     year: leaveYear,
     carry: carryForward,
     canDecide: canDecide
-  }), rows.length === 0 ? /*#__PURE__*/React.createElement("div", {
+  }), filter === 'needdoc' && /*#__PURE__*/React.createElement("div", {
+    className: "note small",
+    style: {
+      marginBottom: 12
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Leave that was approved and still has no document."), " Oldest first, because the one owed longest is the one to chase. A kind appears here only where it is set to require a document — the same switch the crew's own leave form checks, so changing it on a leave type changes this list with it."), rows.length === 0 ? /*#__PURE__*/React.createElement("div", {
     className: "empty",
     style: {
       padding: 30
     }
-  }, filter === 'pending' ? 'Nothing waiting on a decision.' : 'Nothing here.') : /*#__PURE__*/React.createElement("div", {
+  }, filter === 'pending' ? 'Nothing waiting on a decision.' : filter === 'needdoc' ? 'Nobody owes a document. Every leave that needs one has it.' : 'Nothing here.') : /*#__PURE__*/React.createElement("div", {
     className: "card",
     style: {
       padding: 0,

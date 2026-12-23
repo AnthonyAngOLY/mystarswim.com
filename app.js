@@ -23663,8 +23663,16 @@ function LeavePill({ status }){
 }
 function fmtLeaveDate(d){
   if(!d) return '—';
+  // BUILT AT IPOH MIDNIGHT AND READ BACK IN IPOH. It was built at Ipoh
+  // midnight and read back in whatever timezone the device was set to,
+  // so a leave dated 4 December rendered as 3 December on any machine
+  // behind UTC+8. Right in the office and wrong on a laptop that had
+  // been abroad, which is the worst shape a date bug can take: nobody
+  // sees it where it is checked. The rest of the app already names the
+  // zone when it formats a time; this did not.
   try{ return new Date(d+'T00:00:00+08:00').toLocaleDateString('en-GB',
-    {day:'numeric',month:'short',year:'numeric'}); }catch(_){ return d; }
+    {day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kuala_Lumpur'}); }
+  catch(_){ return d; }
 }
 function leaveRange(r){
   return r.start_date === r.end_date
@@ -23978,10 +23986,41 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
   const counts = useMemo(()=>{
     const c={pending:0,approved:0,rejected:0,cancelled:0};
     (requests||[]).forEach(r=>{ if(c[r.status]!=null) c[r.status]++; });
+    c.needdoc = (requests||[]).filter(r=>{
+      const t = typeById[r.leave_type_id] || {};
+      return t.requires_document === true && r.status === 'approved'
+          && !(r.document_path && String(r.document_path).trim());
+    }).length;
     return c;
-  }, [requests]);
+  }, [requests, typeById]);
 
-  const rows = useMemo(()=>(requests||[]).filter(r=>filter==='all' || r.status===filter), [requests, filter]);
+  // ── WHO STILL OWES A CERTIFICATE ───────────────────────────────
+  //
+  // An approved leave of a kind that requires a document, with no
+  // document attached. requires_document is the database's own flag --
+  // the crew's leave form already refuses to send without one -- so this
+  // is not a second opinion about which kinds need paperwork, it is the
+  // same one.
+  //
+  // It catches the leave the OFFICE marked after the fact, which is
+  // exactly the case that goes missing: a coach applying through the app
+  // cannot submit without the photo, but a session marked as leave from
+  // the review screen has no document and nothing asking for one.
+  const hasDoc = (r) => !!(r.document_path && String(r.document_path).trim());
+  const needsDoc = (r) => {
+    const t = typeById[r.leave_type_id] || {};
+    return t.requires_document === true && r.status === 'approved' && !hasDoc(r);
+  };
+
+  const rows = useMemo(()=>{
+    const all = requests || [];
+    if(filter === 'needdoc'){
+      // Oldest first: the one owed longest is the one to chase.
+      return all.filter(needsDoc).slice()
+        .sort((a,b) => String(a.start_date||'').localeCompare(String(b.start_date||'')));
+    }
+    return all.filter(r => filter==='all' || r.status===filter);
+  }, [requests, filter, typeById]);
 
   async function decide(status){
     setBusy(true); setErr('');
@@ -24004,7 +24043,8 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
         <button className="btn btn-ghost small" onClick={onRefresh} title="Reload">↻ Refresh</button>
       </div>
       <div style={{marginTop:10,display:'flex',gap:8,flexWrap:'wrap'}}>
-        {[['pending','Pending'],['approved','Approved'],['rejected','Rejected'],['cancelled','Withdrawn'],['all','All']].map(([k,l])=>
+        {[['pending','Pending'],['approved','Approved'],['needdoc','📎 Awaiting document'],
+          ['rejected','Rejected'],['cancelled','Withdrawn'],['all','All']].map(([k,l])=>
           <button key={k} className={`btn small ${filter===k?'btn-primary':'btn-ghost'}`} onClick={()=>setFilter(k)}>
             {l}{k!=='all' ? ` (${counts[k]||0})` : ` (${(requests||[]).length})`}
           </button>)}
@@ -24028,9 +24068,19 @@ function AdminLeaveView({ requests, types, employees, filter, setFilter, decideL
     <CarryPanel rows={unusedRows} employees={employees} year={leaveYear}
       carry={carryForward} canDecide={canDecide} />
 
+    {filter==='needdoc' && <div className="note small" style={{marginBottom:12}}>
+      <b>Leave that was approved and still has no document.</b> Oldest first,
+      because the one owed longest is the one to chase. A kind appears here
+      only where it is set to require a document — the same switch the crew's
+      own leave form checks, so changing it on a leave type changes this list
+      with it.
+    </div>}
+
     {rows.length===0
       ? <div className="empty" style={{padding:30}}>
-          {filter==='pending' ? 'Nothing waiting on a decision.' : 'Nothing here.'}
+          {filter==='pending' ? 'Nothing waiting on a decision.'
+           : filter==='needdoc' ? 'Nobody owes a document. Every leave that needs one has it.'
+           : 'Nothing here.'}
         </div>
       : <div className="card" style={{padding:0,overflow:'hidden'}}>
           <div className="table-wrap" style={{border:'none',borderRadius:0}}>

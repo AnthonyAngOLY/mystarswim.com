@@ -225,14 +225,56 @@ const FOUND = {
   const PUNCH = { fn: 'punch' };
   const USER  = { id: 'auth-1' };
   // A session that ran 10:00-11:00 today, at a pool the caller is standing in.
-  const today = new Date().toISOString().slice(0, 10);
+  // THE DATE IN IPOH, not in UTC. The times below are Ipoh times, and
+  // this was the UTC date -- which is a different day for the eight hours
+  // between 16:00 and midnight UTC. The two only agreed for two thirds of
+  // the day, and nothing said which third was being tested.
+  // ONE SOURCE OF NOW. The date and the times below came from two
+  // separate reads of the clock, which is how they drifted onto
+  // different days in the first place.
+  //
+  // THERE IS NO WAY TO REHEARSE ANOTHER HOUR HERE, and a knob that
+  // pretends otherwise was removed rather than left to mislead: the
+  // function under test reads the real clock itself, so moving the
+  // fixture only moves it away from the code it is testing. These steps
+  // run when the hour is right and say so when it is not.
+  const nowMs = () => Date.now();
+  const ipohNow = () => new Date(nowMs() + 8 * 3600000);
+  const today = ipohNow().toISOString().slice(0, 10);
+
+  // ── A SESSION CANNOT CROSS MIDNIGHT, so near midnight there is none ──
+  // Every shift here is placed relative to now, which is right: it stops
+  // the suite passing in the morning and failing after lunch. What it did
+  // not allow for is the end of the day. At 23:25 in Ipoh a session that
+  // starts five minutes ago and ends in fifty-five runs 23:20 to 00:20,
+  // and this system takes a session to live inside one day -- so the
+  // function reads it as having ended twenty-three hours ago and refuses
+  // every tap with "check-in closed".
+  //
+  // That is not a fault in the function and not a flake. It is an hour of
+  // the day in which the scenario cannot be built. The widest span used
+  // below reaches 135 minutes back and 55 forward, so the tests need the
+  // Ipoh clock between 03:00 and 23:00. Outside that they SAY they were
+  // not run, rather than failing and teaching everyone to ignore them.
+  const ipohMinutes = (() => { const t = ipohNow(); return t.getUTCHours() * 60 + t.getUTCMinutes(); })();
+  const clockOk = ipohMinutes >= 180 && ipohMinutes <= 23 * 60;
+  const clockWhy = 'the Ipoh clock is '
+    + String(Math.floor(ipohMinutes / 60)).padStart(2, '0') + ':'
+    + String(ipohMinutes % 60).padStart(2, '0')
+    + ', and a session placed around now would cross midnight';
+  // Used in place of step() for anything that needs an open session.
+  let skipped = 0;
+  const stepClock = async (n, f) => {
+    if (!clockOk) { skipped++; console.log('SKIP  ' + n + ' \u2014 ' + clockWhy); return; }
+    return step(n, f);
+  };
   const POOL  = { id: 'loc-1', name: 'Main Pool', lat: 4.6, lng: 101.1, radius_m: 300 };
 
   // Minutes from now, as a time-of-day string in the +08:00 zone the
   // function is configured for. The shift is placed RELATIVE TO NOW so the
   // suite does not pass in the morning and fail after lunch.
   const hhmm = (offsetMin) => {
-    const t = new Date(Date.now() + offsetMin * 60000 + 8 * 3600000);
+    const t = new Date(nowMs() + offsetMin * 60000 + 8 * 3600000);
     return t.toISOString().slice(11, 19);
   };
 
@@ -280,7 +322,7 @@ const FOUND = {
   // accepted and an alert is raised, so somebody has to come and settle
   // it. Without that alert this would be a way past the fence rather than
   // a way of putting the question to the office.
-  await step('a tap from far away is still refused when no reason is given', async () => {
+  await stepClock('a tap from far away is still refused when no reason is given', async () => {
     const r = await tapFar({ start_time: hhmm(-5), end_time: hhmm(55) }, [], 'in');
     if (r.status !== 403)
       throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
@@ -293,14 +335,14 @@ const FOUND = {
       throw new Error('the refusal does not name the ways through: ' + offered);
   });
 
-  await step('a made-up reason is not a reason', async () => {
+  await stepClock('a made-up reason is not a reason', async () => {
     const r = await tapFar({ start_time: hhmm(-5), end_time: hhmm(55) }, [], 'in', 'because');
     if (r.status !== 400)
       throw new Error('free text was accepted as a reason: ' + r.status
         + ' ' + JSON.stringify(r.body));
   });
 
-  await step('with a reason it goes through, and raises an alert to settle', async () => {
+  await stepClock('with a reason it goes through, and raises an alert to settle', async () => {
     const client = punchClient({ start_time: hhmm(-5), end_time: hhmm(55) }, [], null);
     const r = await post(load(client, ENV, PUNCH),
       { shift_id: 'sh-1', type: 'in', lat: 4.70, lng: 101.20, accuracy_m: 8,
@@ -326,13 +368,13 @@ const FOUND = {
         + 'office: ' + JSON.stringify(alerts));
   });
 
-  await step('a check-out 45 minutes after the end is accepted on a 60-minute window', async () => {
+  await stepClock('a check-out 45 minutes after the end is accepted on a 60-minute window', async () => {
     const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
                         [{ id: 'p1', type: 'in' }], 'out');
     if (r.status !== 200) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
   });
 
-  await step('and refused once the window has passed', async () => {
+  await stepClock('and refused once the window has passed', async () => {
     const r = await tap({ start_time: hhmm(-135), end_time: hhmm(-75) },
                         [{ id: 'p1', type: 'in' }], 'out');
     if (r.status !== 409) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
@@ -348,7 +390,7 @@ const FOUND = {
         + JSON.stringify(r.body));
   });
 
-  await step('a check-in after the window names it too', async () => {
+  await stepClock('a check-in after the window names it too', async () => {
     const r = await tap({ start_time: hhmm(-135), end_time: hhmm(-75) }, [], 'in');
     if (r.status !== 409) throw new Error('status ' + r.status + ': ' + JSON.stringify(r.body));
     if (!/\b60 minutes\b/.test(r.body.error || ''))
@@ -358,7 +400,7 @@ const FOUND = {
 
   // The split is the point: before it, one setting did both, so an hour on
   // the tap window was an hour on the alert as well.
-  await step('the tap window is read, not the alert threshold', async () => {
+  await stepClock('the tap window is read, not the alert threshold', async () => {
     const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
                         [{ id: 'p1', type: 'in' }], 'out',
                         { no_checkout_alert_min: 30, checkout_window_min: 60 });
@@ -367,7 +409,7 @@ const FOUND = {
         + 'threshold instead of the 60-minute tap window: ' + JSON.stringify(r.body));
   });
 
-  await step('a database without the new column still works, on the old number', async () => {
+  await stepClock('a database without the new column still works, on the old number', async () => {
     const r = await tap({ start_time: hhmm(-105), end_time: hhmm(-45) },
                         [{ id: 'p1', type: 'in' }], 'out',
                         { checkout_window_min: null });
@@ -377,7 +419,7 @@ const FOUND = {
         + JSON.stringify(r.body));
   });
 
-  await step('a session already recorded absent refuses a check-in', async () => {
+  await stepClock('a session already recorded absent refuses a check-in', async () => {
     const r = await tap({ start_time: hhmm(-70), end_time: hhmm(-10), status: 'absent' },
                         [], 'in');
     if (r.status !== 409)
@@ -386,7 +428,7 @@ const FOUND = {
     if (!/already recorded as missed/i.test(r.body.error || '')) throw new Error(r.body.error);
   });
 
-  await step('a scheduled session in the same minute still accepts one', async () => {
+  await stepClock('a scheduled session in the same minute still accepts one', async () => {
     const r = await tap({ start_time: hhmm(-70), end_time: hhmm(-10), status: 'scheduled' },
                         [], 'in');
     if (r.status !== 200)
@@ -394,7 +436,7 @@ const FOUND = {
         + JSON.stringify(r.body));
   });
 
-  await step('10 minutes of grace: a tap at 9 past is on time, 12 past is late', async () => {
+  await stepClock('10 minutes of grace: a tap at 9 past is on time, 12 past is late', async () => {
     const ok = await tap({ start_time: hhmm(-9), end_time: hhmm(51) }, [], 'in');
     if (ok.body.late_min !== 0)
       throw new Error('9 minutes in was called late by ' + ok.body.late_min);
@@ -404,6 +446,10 @@ const FOUND = {
         + JSON.stringify(late.body));
   });
 
-  console.log(fail ? fail + ' FAILED' : 'all green');
+  // A GREEN LINE MUST NOT HIDE A THIRD OF THE FILE. Eleven of these
+  // steps cannot run near midnight, and "all green" over the top of that
+  // reads as a full pass.
+  console.log(fail ? fail + ' FAILED'
+    : 'all green' + (skipped ? ' \u2014 but ' + skipped + ' step(s) SKIPPED: ' + clockWhy : ''));
   process.exit(fail ? 1 : 0);
 })();
