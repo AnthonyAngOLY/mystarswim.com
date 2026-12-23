@@ -21352,6 +21352,21 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
     sick:'Unwell', family:'Family emergency', transport:'Transport or traffic',
     venue:'Pool or venue problem', forgot:'Forgot to tap', other:'Something else'
   };
+  // What the office writes on a leave, by the leave type's own code.
+  // Keyed on the code rather than the label: a label is editable from the
+  // Leave screen, a code is what the database stores.
+  //
+  // These are the sentences that were being typed by hand and coming out
+  // differently every time. One tap, one spelling, and a remark that can
+  // be searched for when somebody asks which certificates are still owed.
+  const LEAVE_REMARKS = {
+    medical:         ['MC documentation required', 'MC received'],
+    hospitalization: ['Hospitalisation document required', 'Document received'],
+    maternity:       ['Maternity certificate required'],
+    death:           ['Supporting document required'],
+    annual:          ['Approved in advance', 'Short notice'],
+    unpaid:          ['Agreed with the office']
+  };
   // What resolving this alert actually involves. Missed punches need a time
   // entered; the rest need a pay decision.
   const NEEDS_TIME = { no_checkin:'in', no_checkout:'out' };
@@ -21887,6 +21902,34 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
 
             <div className="field"><label>Note <span className="subtle"
               style={{fontWeight:400}}>(optional)</span></label>
+              {/* ── ONE TAP FOR THE SENTENCE THAT GETS TYPED EVERY TIME ────
+                  "MC documentation required" is the whole reason the note
+                  field exists on a medical leave: the office is recording
+                  that the certificate is owed, so it can be chased. Typed
+                  by hand it comes out differently every time -- "require
+                  document", "need MC", "MC to follow" -- and a remark
+                  nobody can search for is a remark nobody can chase.
+
+                  The chips are per leave type, keyed on the CODE as the
+                  database spells it, not on the label, because a label
+                  can be renamed from the Leave screen and a code cannot.
+                  A kind with nothing worth suggesting shows no chips
+                  rather than a row of filler. */}
+              {(() => {
+                const picks = LEAVE_REMARKS[(lt.code || '').toLowerCase()] || [];
+                if(!picks.length) return null;
+                const put = (t) => {
+                  const had = String(modal.remark || '').trim();
+                  // Added to what is there rather than replacing it: the
+                  // reviewer may have typed the particulars first.
+                  setModal({...modal, remark: had ? had.replace(/[.\s]*$/, '') + '. ' + t : t});
+                };
+                return <div style={{display:'flex',flexWrap:'wrap',gap:6,margin:'0 0 7px'}}>
+                  {picks.map(t => <button key={t} type="button" className="btn btn-ghost"
+                    style={{padding:'4px 10px',fontSize:12,fontWeight:600,borderRadius:999}}
+                    onClick={()=>put(t)}>+ {t}</button>)}
+                </div>;
+              })()}
               <input className="input" value={modal.remark}
                 placeholder="Called in at noon, MC to follow"
                 onChange={e=>setModal({...modal,remark:e.target.value})} /></div>

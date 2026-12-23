@@ -6502,6 +6502,111 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'has not been run: ' + PHONE.text.slice(-200));
   });
 
+  // ── THE SENTENCE THAT GETS TYPED EVERY TIME ──────────────────────────
+  //
+  // "MC documentation required" is the whole reason a medical leave
+  // carries a note: the office is recording that the certificate is
+  // owed, so it can be chased. Typed by hand it came out differently
+  // every time -- "require document", "need MC", "MC to follow" -- and a
+  // remark nobody can search for is a remark nobody can chase.
+  //
+  // The chips are keyed on the leave type's CODE as the database spells
+  // it, not on its label, because a label is editable from the Leave
+  // screen and a code is not. The codes below are the live ones.
+  //
+  // In its own page, like the phone check above. Run on the shared one it
+  // crashed the whole suite rather than failing a step: by this point
+  // that page is on some other view, the Review button is not there, and
+  // the throw inside page.evaluate is uncaught. A check that can take the
+  // suite down with it is worse than no check.
+  const CHIPS = await (async () => {
+   const ctx = await b.newContext({ viewport: { width: 412, height: 900 },
+     deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+   const cp = await ctx.newPage();
+   await offline(cp);
+   await cp.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+   await cp.waitForTimeout(1200);
+   const got = await cp.evaluate(async () => {
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    const C = 'c1';
+    const sh = (id, d, a, z, st) => ({ id, crew_id: C, shift_date: d, start_time: a,
+      end_time: z, status: st, late_min: 0, early_min: 0, is_void: false,
+      location_id: 'loc1', category_id: 'cat1' });
+    root.render(React.createElement(AttendanceAlertsView, {
+      employees: [{ id: C, full_name: 'Khor Yong Ein' }],
+      categories: [{ id: 'cat1', name: 'Regular' }],
+      locations: [{ id: 'loc1', name: 'SSGT' }],
+      leaveTypes: [
+        { id: 'lt-mc', code: 'medical', label: 'Medical leave', is_active: true, is_paid: true },
+        { id: 'lt-ul', code: 'unpaid',  label: 'Unpaid leave',  is_active: true, is_paid: false }
+      ],
+      shifts: [ sh('s1', '2026-12-22', '11:00:00', '13:00:00', 'absent') ],
+      alerts: [{ id: 'a1', shift_id: 's1', crew_id: C, type: 'absent', status: 'open',
+        raised_at: '2026-12-22T03:00:00Z', worker_reason: null, worker_reason_code: null }],
+      filter: 'open', setFilter(){}, onRefresh: async()=>{}, resolveAlert: async()=>{},
+      enterPunch: async()=>{}, correctTimes: async()=>{}, markLeave: async()=>{}
+    }));
+    await new Promise(r => setTimeout(r, 400));
+    const byText = (re) => [...document.querySelectorAll('button')]
+      .find(x => re.test(x.textContent || ''));
+    const tap = (re) => { const el = byText(re); if(!el) throw new Error('no button: ' + re); el.click(); };
+    tap(/Review/); await new Promise(r => setTimeout(r, 300));
+    tap(/This was leave/); await new Promise(r => setTimeout(r, 350));
+    const card = () => document.querySelector('.modal-card');
+    const note = () => [...card().querySelectorAll('input')]
+      .find(i => i.placeholder && /Called in at noon/.test(i.placeholder));
+    const chip = (re) => [...card().querySelectorAll('button')]
+      .find(x => re.test(x.textContent || ''));
+
+    const mcChip = !!chip(/MC documentation required/);
+    chip(/MC documentation required/) && chip(/MC documentation required/).click();
+    await new Promise(r => setTimeout(r, 250));
+    const one = note() ? note().value : '';
+    // A second tap ADDS. The reviewer may have typed the particulars
+    // first, and replacing what they wrote would lose it.
+    chip(/MC received/) && chip(/MC received/).click();
+    await new Promise(r => setTimeout(r, 250));
+    const two = note() ? note().value : '';
+
+    // Switch the kind: the suggestions must follow it.
+    const sel = card().querySelector('select');
+    const d = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value');
+    d.set.call(sel, 'lt-ul'); sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 300));
+    const mcStillThere = !!chip(/MC documentation required/);
+    const unpaidChip = !!chip(/Agreed with the office/);
+
+    root.unmount(); host.remove();
+    return { mcChip, one, two, mcStillThere, unpaidChip };
+   }).catch(e => ({ error: String(e && e.message || e) }));
+   await ctx.close();
+   return got;
+  })();
+
+  await step('medical leave offers the MC remark in one tap', async () => {
+    if (CHIPS.error) throw new Error(CHIPS.error);
+    if (!CHIPS.mcChip)
+      throw new Error('there is no quick remark on a medical leave, so the one '
+        + 'sentence the office writes every time is typed by hand every time');
+    if (CHIPS.one !== 'MC documentation required')
+      throw new Error('tapping it did not put the remark in the note: '
+        + JSON.stringify(CHIPS.one));
+  });
+
+  await step('a second tap adds to the note rather than replacing it', async () => {
+    if (!/MC documentation required/.test(CHIPS.two) || !/MC received/.test(CHIPS.two))
+      throw new Error('the second remark replaced the first, which loses anything '
+        + 'the reviewer had already written: ' + JSON.stringify(CHIPS.two));
+  });
+
+  await step('the suggestions follow the kind of leave', async () => {
+    if (CHIPS.mcStillThere)
+      throw new Error('the MC remark is still offered on unpaid leave');
+    if (!CHIPS.unpaidChip)
+      throw new Error('unpaid leave is offered no remark of its own');
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

@@ -35546,6 +35546,21 @@ function AttendanceAlertsView({
     forgot: 'Forgot to tap',
     other: 'Something else'
   };
+  // What the office writes on a leave, by the leave type's own code.
+  // Keyed on the code rather than the label: a label is editable from the
+  // Leave screen, a code is what the database stores.
+  //
+  // These are the sentences that were being typed by hand and coming out
+  // differently every time. One tap, one spelling, and a remark that can
+  // be searched for when somebody asks which certificates are still owed.
+  const LEAVE_REMARKS = {
+    medical: ['MC documentation required', 'MC received'],
+    hospitalization: ['Hospitalisation document required', 'Document received'],
+    maternity: ['Maternity certificate required'],
+    death: ['Supporting document required'],
+    annual: ['Approved in advance', 'Short notice'],
+    unpaid: ['Agreed with the office']
+  };
   // What resolving this alert actually involves. Missed punches need a time
   // entered; the rest need a pay decision.
   const NEEDS_TIME = {
@@ -36224,7 +36239,38 @@ function AttendanceAlertsView({
         style: {
           fontWeight: 400
         }
-      }, "(optional)")), /*#__PURE__*/React.createElement("input", {
+      }, "(optional)")), (() => {
+        const picks = LEAVE_REMARKS[(lt.code || '').toLowerCase()] || [];
+        if (!picks.length) return null;
+        const put = t => {
+          const had = String(modal.remark || '').trim();
+          // Added to what is there rather than replacing it: the
+          // reviewer may have typed the particulars first.
+          setModal({
+            ...modal,
+            remark: had ? had.replace(/[.\s]*$/, '') + '. ' + t : t
+          });
+        };
+        return /*#__PURE__*/React.createElement("div", {
+          style: {
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 6,
+            margin: '0 0 7px'
+          }
+        }, picks.map(t => /*#__PURE__*/React.createElement("button", {
+          key: t,
+          type: "button",
+          className: "btn btn-ghost",
+          style: {
+            padding: '4px 10px',
+            fontSize: 12,
+            fontWeight: 600,
+            borderRadius: 999
+          },
+          onClick: () => put(t)
+        }, "+ ", t)));
+      })(), /*#__PURE__*/React.createElement("input", {
         className: "input",
         value: modal.remark,
         placeholder: "Called in at noon, MC to follow",
