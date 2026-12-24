@@ -207,12 +207,36 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     const { ctx, p } = await open(1280, 900);
     const txt = await p.evaluate(() => document.body.innerText);
     await ctx.close();
-    const missing = ['Ikan Kick!', 'Ikan Swim!', 'Ikan Race!']
+    const missing = ['Ikan Kick!', 'Ikan Swim!', 'Ikan Do It!']
       .filter(n => !txt.includes(n));
+    // "Ikan Race!" was the third medal's name until Anthony changed it:
+    // Ikan Do It reads aloud as "I can do it", which is the point, and
+    // Ikan Race does not. The badge artwork still carries the old name
+    // in pixels and cannot be edited, so the picture and the words
+    // disagree until the emblem is redrawn -- but nothing WRITTEN may
+    // say the old name, or they would disagree twice over.
+    if (/Ikan Race/i.test(txt))
+      throw new Error('the page text still says "Ikan Race!". The third medal is '
+        + '"Ikan Do It!" -- the badge image keeps the old lettering until the '
+        + 'artwork is redrawn, and that is the only place it may appear');
     // They appear in the artwork too, but artwork is pixels: a page that
     // never writes the names cannot be searched, read aloud, or quoted.
     if (missing.length)
       throw new Error(missing.join(', ') + ' appear nowhere in the page text');
+  });
+
+  await step('the tagline still rolls', async () => {
+    const { ctx, p } = await open(1280, 900);
+    const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+    await ctx.close();
+    // Renaming the third medal to Ikan Do It! invites somebody to "fix"
+    // this line to match it. It is not a list of the medals. It is the
+    // three words a child says, in the order they say them, and it was
+    // left alone on purpose.
+    if (!/I can kick\. I can swim\. I can race\./i.test(txt))
+      throw new Error('the tagline has been changed. It reads "I can kick. I can '
+        + 'swim. I can race." and it stays that way -- it rolls, which is its '
+        + 'only job, and it does not have to match the medals');
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
