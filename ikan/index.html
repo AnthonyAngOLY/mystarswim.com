@@ -66,7 +66,7 @@
 
   /* ── 1. HERO ────────────────────────────────────────────────────── */
   .hero{background:linear-gradient(165deg,#06456B 0%,#0C7BB3 45%,#22B8E6 78%,#67E8F9 100%);
-        color:#fff;padding:34px 0 58px;position:relative;overflow:hidden;text-align:center}
+        color:#fff;padding:18px 0 54px;position:relative;overflow:hidden;text-align:center}
   .hero:after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:40px;background:var(--surface);
         -webkit-mask:radial-gradient(24px at 50% 0,#0000 98%,#000) repeat-x 0 0/48px 40px;
         mask:radial-gradient(24px at 50% 0,#0000 98%,#000) repeat-x 0 0/48px 40px}
@@ -84,10 +84,23 @@
   .hero .wrap{position:relative;z-index:1}
   @media(max-width:620px){ .confetti i:nth-child(4),.confetti i:nth-child(5){display:none} }
 
+  /* THE MASCOT. Lifted out of the Ikan Race! emblem -- the background
+     was flooded inwards from the border and stopped at the fish's own
+     navy outline, so every pixel here is the artwork's and none of it
+     has been redrawn. It is deliberately oversized and tucked up under
+     the header so it reads as bursting into the page rather than as a
+     logo placed on it. */
+  .mascot{width:clamp(180px,32vw,330px);height:auto;margin:-14px auto 2px;
+          filter:drop-shadow(0 16px 22px rgba(3,38,61,.45));
+          animation:swim 6s ease-in-out infinite}
+  @keyframes swim{0%,100%{transform:translateY(0) rotate(-3deg)}
+                  50%{transform:translateY(-12px) rotate(1deg)}}
+  @media(prefers-reduced-motion:reduce){ .mascot{animation:none;transform:rotate(-3deg)} }
+
   .eyebrow{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.17);
            border:1px solid rgba(255,255,255,.4);font-size:11px;font-weight:900;letter-spacing:1.4px;
-           text-transform:uppercase;padding:6px 15px;border-radius:999px;margin-bottom:14px}
-  .hero h1{font-size:clamp(46px,12.5vw,96px);line-height:.92;font-weight:900;letter-spacing:-3px;
+           text-transform:uppercase;padding:6px 15px;border-radius:999px;margin-bottom:10px}
+  .hero h1{font-size:clamp(42px,11vw,84px);line-height:.92;font-weight:900;letter-spacing:-2.6px;
            text-shadow:0 5px 0 rgba(4,45,71,.28);margin-bottom:8px}
   .hero h1 b{color:var(--gold)}
   .claim{font-size:clamp(17px,4.4vw,27px);font-weight:900;letter-spacing:-.5px;margin-bottom:16px}
@@ -189,6 +202,9 @@
     <i style="left:93%;top:56%;background:#A7F3D0;animation-delay:-0.6s"></i>
   </div>
   <div class="wrap">
+    <picture><source srcset="./mascot.webp" type="image/webp">
+      <img class="mascot" src="./mascot.png" width="430" height="368"
+           alt="The Ikan! mascot — a grinning fish in a swim cap and goggles" /></picture>
     <span class="eyebrow">Perak Novice Swim Series</span>
     <h1>Ikan<b>!</b> Swim</h1>
     <p class="claim">I can kick. I can swim. <b>I can race.</b></p>
