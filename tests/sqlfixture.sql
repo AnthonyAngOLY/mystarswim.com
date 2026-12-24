@@ -29,6 +29,30 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
 end $$;
 
+-- SUPABASE'S DEFAULT PRIVILEGES, which are not Postgres's.
+--
+-- A plain Postgres grants EXECUTE on a new function to PUBLIC and
+-- nothing else. Supabase additionally sets ALTER DEFAULT PRIVILEGES so
+-- that every function created in public is granted to anon,
+-- authenticated and service_role BY NAME, the moment it is created.
+--
+-- The difference is not academic. supabase_ikan_schema.sql revoked
+-- execute from PUBLIC on each of its functions and granted back only the
+-- two meant for a stranger. Against this fixture, as it was, that passed
+-- and the probe reported anon could call exactly two. Against the real
+-- Supabase it left anon able to call all thirteen -- including the one
+-- that returns a family's balance and the one that returns the bank
+-- account -- because revoking PUBLIC does not touch an explicit grant to
+-- anon. The test was not wrong about what it checked; it was checking a
+-- database that does not exist.
+--
+-- So the fixture now grants the way Supabase does. A file that wants a
+-- function kept from anon has to say so about anon.
+alter default privileges in schema public
+  grant execute on functions to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to anon, authenticated, service_role;
+
 create table parent_accounts (
   id              uuid primary key default gen_random_uuid(),
   display_name    text,

@@ -856,6 +856,19 @@ select part, action, state, name, detail
     --     supabase_restore_void_invoice.sql      puts a deleted number back
     --     supabase_signin_test_account.sql       a number the sign-in will answer
     --
+    --   ANOTHER DATABASE ENTIRELY -- not a tool, and not missing:
+    --     supabase_ikan_schema.sql       the Ikan! Swim meet. It belongs to
+    --                                    the separate Supabase project for the
+    --                                    Perak Novice Swim Series, which is the
+    --                                    whole point of that project: a sign-in
+    --                                    code issued there cannot open
+    --                                    mystarswim.com, because there is no
+    --                                    shared auth for it to open. Listed
+    --                                    here it would read NOT IN for ever
+    --                                    against a database it was never meant
+    --                                    to be in. It is run, not read -- see
+    --                                    tests/sql.test.js.
+    --
     --   a repair whose fix now lives in the file it repaired:
     --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql
     --                                            (entry 54) grants correctly now

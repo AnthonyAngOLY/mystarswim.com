@@ -5626,6 +5626,239 @@ const FILES = [
         throw new Error(missing.length + ' migration file(s) are in the repo and '
           + 'nowhere in the check -- neither listed nor named as a tool: '
           + missing.join(', '));
+    } },
+
+  // ══ ANOTHER DATABASE ENTIRELY ════════════════════════════════════════
+  // supabase_ikan_schema.sql belongs to the SEPARATE Supabase project for
+  // the Ikan! Swim meet. It is installed here, at the end, beside eighty
+  // academy migrations, because every name in it is prefixed ikan_ and so
+  // nothing collides -- and because the alternative is checking it by
+  // reading, which is how min(uuid) and a revoke that stripped
+  // service_role both reached the live database.
+  //
+  // It is deliberately NOT in supabase_migration_check.sql. That file asks
+  // the ACADEMY's database what it holds; listing this one there would
+  // print NOT IN for ever against a database it was never meant to be in.
+  { file: 'supabase_ikan_schema.sql',
+    probe: () => {
+      const one = (sql) => q(sql);
+
+      // ── 1. Every table locked, and every locked table reachable ──
+      const open = one(`select coalesce(string_agg(c.relname, ', '), '')
+                          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                         where n.nspname='public' and c.relkind='r'
+                           and c.relname like 'ikan\\_%' and not c.relrowsecurity`);
+      if (open) throw new Error('row security is OFF on ' + open
+        + ' -- the anon key is printed in every page we serve');
+      const mute = one(`select coalesce(string_agg(c.relname, ', '), '')
+                          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                         where n.nspname='public' and c.relkind='r'
+                           and c.relname like 'ikan\\_%' and c.relrowsecurity
+                           and not exists (select 1 from pg_policy p where p.polrelid = c.oid)`);
+      if (mute) throw new Error('locked with no policy at all, so nobody can read it: ' + mute);
+
+      // ── 2. WHAT anon MAY CALL. This is the one that was wrong ────
+      // The first version of the file revoked from anon and granted to
+      // service_role, and every single function still came back "anon
+      // MAY call": Postgres grants execute to PUBLIC on every new
+      // function and anon inherits PUBLIC, so revoking from anon alone
+      // changes nothing. It has to be revoked from PUBLIC and granted
+      // back by name.
+      const anonCan = one(`select coalesce(string_agg(p.proname, ', ' order by p.proname), '')
+                             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                            where n.nspname='public' and p.proname like 'ikan\\_%'
+                              and p.prorettype <> 'trigger'::regtype
+                              and has_function_privilege('anon', p.oid, 'execute')`);
+      const allowed = ['ikan_places_left', 'ikan_public_info'];
+      const extra = anonCan ? anonCan.split(', ').filter(f => !allowed.includes(f)) : [];
+      if (extra.length)
+        throw new Error('anon can call ' + extra.join(', ') + '. Only '
+          + allowed.join(' and ') + ' are meant for a stranger; everything else '
+          + 'reaches a child\'s name, a family\'s money or the bank account');
+      for (const f of allowed)
+        if (!anonCan.includes(f))
+          throw new Error(f + ' cannot be called by anon, so the public page '
+            + 'cannot show the meet at all');
+
+      // ── 3. And the Edge Functions did not lose it ────────────────
+      for (const sig of ['ikan_public_info()', 'ikan_places_left()',
+                         'ikan_is_admin()', 'ikan_my_account_id()',
+                         'ikan_payment_details()', 'ikan_account_locked(uuid)'])
+        mayCall(sig);
+
+      // ── 4. Age is by YEAR, as of 1 January 2027 ──────────────────
+      // Two children born six months apart, one either side of a
+      // birthday that has not happened yet. By year they are the same
+      // age; by date of birth they are not, and the whole field would be
+      // sorted into the wrong heats.
+      const dec = one(`select ikan_age(date '2017-12-31')`);
+      const jan = one(`select ikan_age(date '2017-01-01')`);
+      if (dec !== '10' || jan !== '10')
+        throw new Error('a child born in December 2017 is age ' + dec + ' and one '
+          + 'born in January 2017 is age ' + jan + '. Both are 10 as of 1 January '
+          + '2027 -- age here is by year of birth, not by birthday');
+      const band = one(`select label from ikan_age_groups
+                         where id = ikan_age_group_for(date '2018-06-01')`);
+      if (band !== '9–10')
+        throw new Error('a nine-year-old lands in ' + JSON.stringify(band)
+          + ' rather than 9–10');
+      const over = one(`select label from ikan_age_groups
+                         where id = ikan_age_group_for(date '2005-06-01')`);
+      if (over !== '13 & over')
+        throw new Error('a twenty-one-year-old falls out of the bands entirely: '
+          + JSON.stringify(over) + ' -- the oldest band has no upper end for a reason');
+
+      // ── 5. The reference number a marshal reads off a sheet ──────
+      const ref = one(`select ikan_ref(42, 1)`);
+      if (ref !== 'IK2701-0042-1')
+        throw new Error('the reference reads ' + JSON.stringify(ref)
+          + ', not IK2701-0042-1');
+
+      // ── 6. The cap is the database's, not the screen's ───────────
+      // A counter in JavaScript is a counter two people pass at the same
+      // moment, and the first anybody hears of it is 301 swimmers at a
+      // 300-swimmer pool.
+      // WHOSE SESSION THIS IS, and put back afterwards. auth.uid() comes
+      // from the fixture's _test_state, which later steps in this file
+      // also read -- leaving it pointed at a swim-meet account would
+      // make an unrelated probe fail somewhere below with no clue why.
+      const prevUser = one(`select coalesce(app_user::text, '') from _test_state limit 1`);
+
+      const A = 'aaaa0000-0000-0000-0000-00000000000a';
+      const B = 'bbbb0000-0000-0000-0000-00000000000b';
+      const UA = '11110000-0000-0000-0000-000000000011';
+      const UB = '22220000-0000-0000-0000-000000000022';
+      q(`insert into auth.users (id, phone) values ('${UA}','60123000001'),('${UB}','60123000002')
+           on conflict (id) do nothing;
+         insert into ikan_accounts (id, auth_user_id, full_name, phone)
+           values ('${A}','${UA}','Family A','+60123000001'),
+                  ('${B}','${UB}','Family B','+60123000002')
+           on conflict (id) do nothing;
+         update ikan_settings set capacity = 2 where id;
+         update _test_state set app_user = '${UA}';`);
+      q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+           values ('${A}','Child One', date '2018-03-01','girl'),
+                  ('${A}','Child Two', date '2016-03-01','boy')`);
+      let stopped = false;
+      try { q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+                 values ('${B}','One Too Many', date '2017-03-01','boy')`); }
+      catch (e) { stopped = /full|limit/i.test(e.message); }
+      if (!stopped)
+        throw new Error('the 3rd swimmer went in against a cap of 2. The cap has to '
+          + 'be the database\'s: a count checked in the browser is a count two '
+          + 'people pass at the same moment');
+      q(`update ikan_settings set capacity = 300 where id`);
+
+      // swimmer_no is handed out by the database, so two tabs adding a
+      // child at once cannot both decide they are number 2.
+      const nos = one(`select string_agg(swimmer_no::text, ',' order by swimmer_no)
+                         from ikan_swimmers where account_id = '${A}'`);
+      if (nos !== '1,2')
+        throw new Error('swimmer numbers came out ' + nos + ', not 1,2');
+
+      // ── 7. Money owed, and the lock that follows it ──────────────
+      // ASKED AS FAMILY A, because the function refuses to answer about
+      // an account you are not. The first version of this probe asked as
+      // the superuser and got back an empty string -- which read as "the
+      // arithmetic is broken" and was in fact the guard working. The
+      // account id is on their own reference number, so it is not a
+      // secret, and the check has to be in the body rather than in who
+      // knows the id.
+      const nosy = one(`select coalesce(ikan_account_due_cents('${B}')::text, '(refused)')`);
+      if (nosy !== '(refused)')
+        throw new Error('Family A was told what Family B owes: ' + nosy);
+      const due = one(`select ikan_account_due_cents('${A}')`);
+      if (due !== '24000')
+        throw new Error('two swimmers at RM120 came to ' + due
+          + ' cents, not 24000. The fee is per swimmer, flat, whatever they swim');
+      if (one(`select ikan_account_locked('${A}')`) !== 'f')
+        throw new Error('the account is locked before anybody has paid anything');
+      q(`insert into ikan_payments (account_id, declared_amount_cents, status,
+                                    confirmed_amount_cents)
+           values ('${A}', 24000, 'confirmed', 24000)`);
+      if (one(`select ikan_account_locked('${A}')`) !== 't')
+        throw new Error('a confirmed payment did not lock the account, so a family '
+          + 'can still change their entries after the start list is built');
+      if (one(`select ikan_account_paid_cents('${A}')`) !== '24000')
+        throw new Error('the confirmed payment is not counted');
+
+      // ── 8. ONE FAMILY CANNOT SEE ANOTHER'S CHILDREN ──────────────
+      // Driven as the role itself, not inferred from reading the policy.
+      // auth.uid() comes from the fixture's _test_state, so being a
+      // particular person is a matter of writing a row.
+      q(`grant select on _test_state to authenticated;
+         grant select, insert, update on ikan_accounts, ikan_swimmers,
+               ikan_entries, ikan_payments, ikan_messages to authenticated;
+         grant select on ikan_events, ikan_age_groups, ikan_program_items,
+               ikan_announcements to authenticated;
+         update _test_state set app_user = '${UA}'`);
+      // AS A REAL TRANSACTION. "set local role" outside one is silently
+      // nothing -- psql wraps each statement in its own transaction, so
+      // the role was back to the superuser by the next line and every
+      // read ran with BYPASSRLS. The first version of this check passed
+      // the half that says Family A sees its own children (a superuser
+      // sees everyone's) and failed the half that says it cannot see
+      // Family B's, which is the only reason the fault was visible at
+      // all. Half a test is worse than none: it reports the wrong half.
+      const asRole = (role, sql) =>
+        one(`begin; set local role ${role}; ${sql}; rollback;`);
+
+      const seen = asRole('authenticated',
+        `select coalesce(string_agg(full_name, ', ' order by full_name), '(none)')
+           from ikan_swimmers`);
+      if (!/Child One/.test(seen) || !/Child Two/.test(seen))
+        throw new Error('Family A cannot see their own children: ' + seen);
+      q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+           values ('${B}','Somebody Else', date '2017-03-01','boy')`);
+      const peek = asRole('authenticated',
+        `select coalesce(string_agg(full_name, ', '), '(none)')
+           from ikan_swimmers where account_id = '${B}'`);
+      if (peek !== '(none)')
+        throw new Error('Family A can read Family B\'s children: ' + peek
+          + '. Every swimmer here is a named child with a date of birth');
+
+      // And a stranger holding the anon key sees nothing at all.
+      for (const t of ['ikan_swimmers', 'ikan_accounts', 'ikan_payments', 'ikan_settings']) {
+        let refused = false;
+        try { asRole('anon', `select count(*) from ${t}`); }
+        catch (e) { refused = /permission denied/i.test(e.message); }
+        if (!refused)
+          throw new Error('anon can read ' + t + ' -- the anon key is printed in '
+            + 'every page we serve');
+      }
+
+      // ── 9. The public page is told what a flyer says, and no more ─
+      q(`update ikan_settings set bank_account_no = '512345678901',
+                                  bank_name = 'Maybank' where id`);
+      const pub = one(`select ikan_public_info()::text`);
+      if (/512345678901|bank/i.test(pub))
+        throw new Error('ikan_public_info() carries the bank account to anyone '
+          + 'holding the anon key: ' + pub.slice(0, 200));
+      for (const k of ['places_left', 'registration_open', 'events', 'age_groups'])
+        if (!pub.includes(k))
+          throw new Error('ikan_public_info() does not report ' + k);
+
+      // ── 10. Running it again changes nothing ─────────────────────
+      const before = one(`select (select count(*) from ikan_events) || '/' ||
+                                 (select count(*) from ikan_age_groups) || '/' ||
+                                 (select count(*) from ikan_settings) || '/' ||
+                                 (select count(*) from pg_policy p
+                                    join pg_class c on c.oid = p.polrelid
+                                   where c.relname like 'ikan\\_%')`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+           + path.join(WORK, 'supabase_ikan_schema.sql'));
+      const after = one(`select (select count(*) from ikan_events) || '/' ||
+                                (select count(*) from ikan_age_groups) || '/' ||
+                                (select count(*) from ikan_settings) || '/' ||
+                                (select count(*) from pg_policy p
+                                   join pg_class c on c.oid = p.polrelid
+                                  where c.relname like 'ikan\\_%')`);
+      if (before !== after)
+        throw new Error('running the file twice changed it: ' + before + ' -> ' + after
+          + ' (events/bands/settings/policies). Anthony re-runs these.');
+
+      q(prevUser ? `update _test_state set app_user = '${prevUser}'`
+                 : `update _test_state set app_user = null`);
     } }
 ];
 
