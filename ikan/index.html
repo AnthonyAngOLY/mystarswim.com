@@ -3,21 +3,28 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Ikan! Swim — every finisher gets a medal | Perak Novice Swim Series</title>
-<meta name="description" content="Ikan! Swim is a fun swim meet with no winners and no podium. Ikan Kick! 25m, Ikan Swim! 25m, Ikan Race! 50m — finish and the medal is yours. RM120 per swimmer, any or all three." />
+<title>Ikan! Swim · 31 Jan 2027 — every finisher gets a medal | Perak Novice Swim Series</title>
+<meta name="description" content="Ikan! Swim — Sunday 31 January 2027 at Pusat Akuatik Tuanku Zara. A fun swim meet with no winners and no podium: Ikan Kick! 25m, Ikan Swim! 25m, Ikan Race! 50m. Finish and the medal is yours." />
 <link rel="icon" href="./logo.png" />
 <!--
   ════════════════════════════════════════════════════════════════════════
-   STILL TO BE CONFIRMED  —  search this file for TBC
+   THE MEET
   ════════════════════════════════════════════════════════════════════════
-   Marked "to be confirmed" on the page rather than filled with something
-   plausible. A flyer is screenshotted and forwarded within minutes of
-   reaching a school; a placeholder date put there to be tidied up later
-   is a wrong date on forty WhatsApp groups, and no correction catches up.
+     Sunday 31 January 2027 · warm-up and group stretching from 8:30am
+     Pusat Akuatik Tuanku Zara, indoor pool, Stadium
+     Entries close Saturday 23 January 2027 · 300 swimmers, and no more
+     Enquiries +6012 366 6488
 
-     · the date and report time   · the venue, pool length, lanes
-     · the closing date            · the cap on swimmers
-     · the contact number for this meet
+   31 January 2027 really is a Sunday and 23 January really is a Saturday;
+   both were checked against a calendar rather than trusted. A weekday
+   printed beside a date is the detail nobody re-reads and everybody
+   believes, and the whole point of putting one there is that a parent can
+   tell at a glance whether they are free.
+
+   THE CAP IS 300 AND THE PAGE SAYS SO. It is honest, it is useful, and it
+   is the number the portal will have to stop at -- so it belongs in one
+   place that both read. For now the page states it; when the portal is
+   built the counter comes from the database and this line goes with it.
   ════════════════════════════════════════════════════════════════════════
 -->
 <style>
@@ -88,7 +95,6 @@
   .pill-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:20px}
   .pill{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.34);border-radius:11px;
         padding:7px 13px;font-size:13.5px;font-weight:700;white-space:nowrap}
-  .pill.tbc{background:rgba(251,191,36,.22);border-color:rgba(253,230,138,.6);color:#FEF3C7}
   .pill.win{background:rgba(255,255,255,.95);border-color:#fff;color:var(--navy);font-weight:900}
   .hero .btn{font-size:19px;padding:17px 38px}
   .hero-note{font-size:13.5px;opacity:.9;margin-top:13px}
@@ -106,7 +112,7 @@
          text-align:center;display:flex;flex-direction:column;
          transition:transform .16s ease,box-shadow .16s ease}
   .medal:hover{transform:translateY(-4px);box-shadow:0 18px 34px -20px rgba(12,74,110,.6)}
-  .medal img{width:min(190px,62%);margin:0 auto 12px;animation:bob 5s ease-in-out infinite}
+  .medal img{width:min(190px,62%);height:auto;margin:0 auto 12px;animation:bob 5s ease-in-out infinite}
   .medal:nth-child(2) img{animation-delay:-1.6s}
   .medal:nth-child(3) img{animation-delay:-3.2s}
   @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
@@ -129,8 +135,9 @@
   .ticket:before,.ticket:after{content:'';position:absolute;width:26px;height:26px;border-radius:50%;
           background:var(--bg);top:50%;transform:translateY(-50%)}
   .ticket:before{left:-13px} .ticket:after{right:-13px}
-  .ticket .amt{font-size:64px;font-weight:900;letter-spacing:-3px;line-height:1;color:#FDE68A}
-  .ticket .per{font-size:14.5px;font-weight:700;opacity:.9;margin-bottom:16px}
+  .ticket .tk-title{font-size:19px;font-weight:900;letter-spacing:-.5px;color:#FDE68A;margin-bottom:14px}
+  .ticket .tk-fee{margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.22);
+                  font-size:13.5px;opacity:.82;line-height:1.5}
   .ticket ul{list-style:none;text-align:left;max-width:300px;margin:0 auto}
   .ticket li{display:flex;gap:9px;font-size:14.5px;padding:4px 0;opacity:.95}
   .ticket li span{color:#FDE68A;font-weight:900;flex:0 0 auto}
@@ -187,11 +194,12 @@
     <p class="claim">I can kick. I can swim. <b>I can race.</b></p>
     <div class="pill-row">
       <span class="pill win">🏅 Every finisher gets a medal</span>
-      <span class="pill tbc">📅 Date TBC</span>
-      <span class="pill tbc">📍 Venue TBC</span>
+      <span class="pill">📅 Sun 31 Jan 2027 · 8:30am</span>
+      <span class="pill">📍 Pusat Akuatik Tuanku Zara</span>
     </div>
     <a class="btn lg" href="#register">Register now →</a>
-    <p class="hero-note">RM120 per swimmer · 1, 2 or all 3 events · ages 6 &amp; under to 13 &amp; over</p>
+    <p class="hero-note">1, 2 or all 3 events · ages 6 &amp; under to 13 &amp; over · no club needed<br>
+      <b>Entries close Sat 23 Jan 2027 · limited to 300 swimmers</b></p>
   </div>
 </div>
 
@@ -215,7 +223,7 @@
         <p class="how">One length, kicking, holding the kickboard we hand you at the start.
            Any kick at all. No fins.</p>
         <div class="win-sp"></div>
-        <div class="win">🥇 Reach the end — medal earned</div>
+        <div class="win">🥇 Reach the end — <b>Ikan Kick!</b> is yours</div>
       </div>
       <div class="medal m2">
         <picture><source srcset="./badge-swim.webp" type="image/webp">
@@ -224,7 +232,7 @@
         <p class="how">One length on their own. Front crawl, breaststroke, backstroke,
            sidestroke — any stroke counts. No board, no equipment.</p>
         <div class="win-sp"></div>
-        <div class="win">🥇 Get there unassisted — medal earned</div>
+        <div class="win">🥇 Unassisted — <b>Ikan Swim!</b> is yours</div>
       </div>
       <div class="medal m3">
         <picture><source srcset="./badge-race.webp" type="image/webp">
@@ -233,7 +241,7 @@
         <p class="how">Two lengths from the block or the deck, one recognisable stroke, no
            stopping. The one that feels like the real thing.</p>
         <div class="win-sp"></div>
-        <div class="win">🥇 Finish without stopping — medal earned</div>
+        <div class="win">🥇 No stopping — <b>Ikan Race!</b> is yours</div>
       </div>
     </div>
   </div>
@@ -244,13 +252,12 @@
   <div class="wrap">
     <div style="text-align:center">
       <p class="kick-line">Entry</p>
-      <h2>One fee. <em>However many events.</em></h2>
+      <h2>Everything they need, <em>included</em>.</h2>
     </div>
 
     <div class="deal-grid">
       <div class="ticket">
-        <div class="amt">RM120</div>
-        <div class="per">per swimmer — one event or all three</div>
+        <div class="tk-title">Every swimmer gets</div>
         <ul>
           <li><span>✓</span>Entry to any or all three events</li>
           <li><span>✓</span>An Ikan! swim cap for every swimmer</li>
@@ -258,6 +265,8 @@
           <li><span>✓</span>A Water Buddy in the water with them</li>
           <li><span>✓</span>Heat and lane in the Ikan! portal before the day</li>
         </ul>
+        <div class="tk-fee">Entry is RM120 per swimmer, whether they swim one event or
+           all three. Payment details are in the portal once you have registered.</div>
       </div>
 
       <div class="info">
@@ -274,6 +283,12 @@
              Age is by <b>year of birth, as of 1 January 2027</b> — groups exist only to build
              sensible heats, not to win.</p>
           <div class="bands"><b>6 &amp; under</b><b>7–8</b><b>9–10</b><b>11–12</b><b>13 &amp; over</b></div>
+        </div>
+        <div class="box">
+          <h3>📅 The day itself</h3>
+          <p><b>Sunday 31 January 2027</b> at <b>Pusat Akuatik Tuanku Zara</b>, the indoor
+             pool at the Stadium. Group stretching and warm-up start at <b>8:30am</b> —
+             your swimmer's reporting time and lane are in the portal before the day.</p>
         </div>
         <div class="box">
           <h3>⏱ Five minutes to enter</h3>
@@ -293,7 +308,7 @@
       <h2>Give them a <em>first race</em> worth remembering.</h2>
       <p>Registration takes about five minutes. Everything after it happens in the portal.</p>
       <a class="btn lg" href="#register">Register now →</a>
-      <p class="closing">Entries close — date to be confirmed</p>
+      <p class="closing">Entries close Saturday 23 January 2027 · 300 swimmers only</p>
     </div>
   </div>
 </section>
@@ -305,7 +320,7 @@
       <div class="ft-legal">Organised by STAR SWIM SDN. BHD. · 202501001260 (1602674-U)</div>
     </div>
     <div style="text-align:right">
-      <div>Enquiries · <a href="tel:+60122539655">012 253 9655</a></div>
+      <div>Enquiries · <a href="tel:+60123666488">+6012 366 6488</a></div>
       <div><a href="https://www.mystarswim.com">mystarswim.com</a></div>
     </div>
   </div>
