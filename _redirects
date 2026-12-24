@@ -54,8 +54,37 @@ http://app.mystarswim.com/*           /parent/:splat       200!
 #  through this very rule as /ikan/logo.png, and 404. So ikan/ carries its
 #  own copy of every asset it names, exactly as parent/ and attendance/
 #  already do.
+#  THE PORTAL, HOWEVER SOMEBODY TYPES IT.
+#  The subdomain already MEANS /ikan/, so a person who types the folder
+#  as well lands on /ikan/ikan/app -- and "app" with no .html matches no
+#  file either. Both are easy to do: the folder is what the address bar
+#  showed them on the main site, and nobody types an extension any more.
+#
+#  These are not politeness. This is the address on a flyer going to
+#  schools, read off a screen, retyped into a phone, and forwarded by
+#  people who will shorten it. A 404 there is an entry we never get.
+#
+#  Netlify takes the FIRST rule that matches, so the specific spellings
+#  have to come above the catch-all that follows them.
+https://ikan.mystarswim.com/app            /ikan/app.html   200!
+http://ikan.mystarswim.com/app             /ikan/app.html   200!
+https://ikan.mystarswim.com/app/           /ikan/app.html   200!
+http://ikan.mystarswim.com/app/            /ikan/app.html   200!
+https://ikan.mystarswim.com/register       /ikan/app.html   200!
+http://ikan.mystarswim.com/register        /ikan/app.html   200!
+https://ikan.mystarswim.com/ikan/app       /ikan/app.html   200!
+http://ikan.mystarswim.com/ikan/app        /ikan/app.html   200!
+https://ikan.mystarswim.com/ikan/*         /ikan/:splat     200!
+http://ikan.mystarswim.com/ikan/*          /ikan/:splat     200!
+
 https://ikan.mystarswim.com/*         /ikan/:splat         200!
 http://ikan.mystarswim.com/*          /ikan/:splat         200!
+
+#  And the same short spellings on the main site, for anyone who reaches
+#  the meet through mystarswim.com rather than the subdomain.
+/ikan/app        /ikan/app.html   200
+/ikan/register   /ikan/app.html   200
+/ikan            /ikan/index.html 200
 
 
 #  mystarswim.com/get is the page a parent lands on from the printed QR
