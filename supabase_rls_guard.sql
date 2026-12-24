@@ -86,11 +86,25 @@ end $$;
 
 
 -- ─── 1b. The one table that is meant to have no policy ──────────────────
-comment on table app_users is
-  'Logins and password hashes. Row security is on with no policy and '
-  'that is closed by design: only an Edge Function holding the service '
-  'role may read this. Adding a policy would put password hashes within '
-  'reach of the key printed in every page we serve.';
+--
+-- GUARDED, BECAUSE THIS FILE IS NOT THE ACADEMY'S ALONE. The rule is to
+-- run it after ANY file that creates a table, and the Ikan! Swim meet
+-- lives in a different Supabase project in a different organisation,
+-- where app_users does not exist. Run there, this bare comment stopped
+-- the whole file with "relation app_users does not exist" -- so the
+-- guard, which is the thing that proves row security is on, never
+-- reached its check. A tool that only works on one of the two databases
+-- it is handed to is a tool somebody stops running.
+do $$
+begin
+  if to_regclass('public.app_users') is not null then
+    comment on table app_users is
+      'Logins and password hashes. Row security is on with no policy and '
+      'that is closed by design: only an Edge Function holding the service '
+      'role may read this. Adding a policy would put password hashes within '
+      'reach of the key printed in every page we serve.';
+  end if;
+end $$;
 
 
 -- ─── 2. The standing check ──────────────────────────────────────────────
