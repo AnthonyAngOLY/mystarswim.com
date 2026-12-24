@@ -60,6 +60,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       const r = i.getBoundingClientRect();
       return { src: (i.currentSrc || i.src).split('/').pop(),
                nw: i.naturalWidth, nh: i.naturalHeight,
+               aw: i.getAttribute('width'), ah: i.getAttribute('height'),
                w: r.width, h: r.height };
     }));
     await ctx.close();
@@ -80,6 +81,22 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       + (i.w / i.h).toFixed(2) + ') but is really ' + i.nw + 'x' + i.nh
       + ' (ratio ' + (i.nw / i.nh).toFixed(2) + ')').join('; ')
       + ' -- a width in CSS with no height:auto leaves the height="" attribute standing');
+  });
+
+  // THE EXACT CHECK, because the ratio check above is a tolerance and a
+  // tolerance can be got through by luck. Swapping the mascot for a file
+  // of a different size left width="637" height="543" on an image that
+  // was really 788x680 -- and the two ratios differ by 1.2%, under the
+  // 2% the ratio check allows, so it passed. The attributes have one
+  // correct value each and nothing to round, so assert them exactly.
+  await step("every image's width and height attributes match the file", async () => {
+    const wrong = shape.filter(i => i.aw !== null
+      && (Number(i.aw) !== i.nw || Number(i.ah) !== i.nh));
+    if (wrong.length)
+      throw new Error(wrong.map(i => i.src + ' says width=' + i.aw + ' height=' + i.ah
+        + ' but the file is ' + i.nw + 'x' + i.nh).join('; ')
+        + ' -- the attributes are what give the browser the aspect ratio before the '
+        + 'file arrives, so a stale pair reserves the wrong space and shifts the page');
   });
 
   await step('the three medals are there to be drawn', async () => {

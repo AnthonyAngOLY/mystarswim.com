@@ -81,7 +81,7 @@
 
   /* ── 1. HERO ────────────────────────────────────────────────────── */
   .hero{background:linear-gradient(165deg,#06456B 0%,#0C7BB3 45%,#22B8E6 78%,#67E8F9 100%);
-        color:#fff;padding:18px 0 54px;position:relative;overflow:hidden;text-align:center}
+        color:#fff;padding:0 0 54px;position:relative;overflow:hidden;text-align:center}
   .hero:after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:40px;background:var(--surface);
         -webkit-mask:radial-gradient(24px at 50% 0,#0000 98%,#000) repeat-x 0 0/48px 40px;
         mask:radial-gradient(24px at 50% 0,#0000 98%,#000) repeat-x 0 0/48px 40px}
@@ -99,14 +99,21 @@
   .hero .wrap{position:relative;z-index:1}
   @media(max-width:620px){ .confetti i:nth-child(4),.confetti i:nth-child(5){display:none} }
 
-  /* THE MASCOT. Lifted out of the third medal's emblem (badge-race.*,
-     named before the rename) -- the background
-     was flooded inwards from the border and stopped at the fish's own
-     navy outline, so every pixel here is the artwork's and none of it
-     has been redrawn. It is deliberately oversized and tucked up under
-     the header so it reads as bursting into the page rather than as a
-     logo placed on it. */
-  .mascot{width:clamp(180px,32vw,330px);height:auto;margin:-14px auto 2px;
+  /* THE MASCOT. Anthony's own high-resolution drawing. It replaces the
+     one I cut out of the Ikan Do It! emblem, which was 215px across,
+     upscaled to fit, and looked it. This one is 788px and needs no
+     enlarging at all.
+
+     THE WHITE WAS FLOOD-FILLED FROM THE FOUR CORNERS, not keyed. The
+     fish's belly, both goggle lenses and the lightning bolt on the cap
+     are white too, and a global white-to-transparent would have punched
+     a hole through every one of them. Flooding inward stops at the navy
+     outline, so only the background goes -- and the splash droplets and
+     the speed lines survive, because each is enclosed by its own stroke.
+
+     Oversized, and 30px clear of the header, so it reads as bursting
+     into the page rather than as a logo placed on it. */
+  .mascot{width:clamp(180px,32vw,330px);height:auto;margin:30px auto 2px;
           filter:drop-shadow(0 16px 22px rgba(3,38,61,.45));
           animation:swim 6s ease-in-out infinite}
   @keyframes swim{0%,100%{transform:translateY(0) rotate(-3deg)}
@@ -219,7 +226,7 @@
   </div>
   <div class="wrap">
     <picture><source srcset="./mascot.webp" type="image/webp">
-      <img class="mascot" src="./mascot.png" width="430" height="368"
+      <img class="mascot" src="./mascot.png" width="788" height="680"
            alt="The Ikan! mascot — a grinning fish in a swim cap and goggles" /></picture>
     <span class="eyebrow">Perak Novice Swim Series</span>
     <h1>Ikan<b>!</b> Swim</h1>
