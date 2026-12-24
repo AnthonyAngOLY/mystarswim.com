@@ -54,15 +54,26 @@ http://app.mystarswim.com/*           /parent/:splat       200!
 #  through this very rule as /ikan/logo.png, and 404. So ikan/ carries its
 #  own copy of every asset it names, exactly as parent/ and attendance/
 #  already do.
-#  THE PORTAL, HOWEVER SOMEBODY TYPES IT.
-#  The subdomain already MEANS /ikan/, so a person who types the folder
-#  as well lands on /ikan/ikan/app -- and "app" with no .html matches no
-#  file either. Both are easy to do: the folder is what the address bar
-#  showed them on the main site, and nobody types an extension any more.
+#  THE PORTAL, HOWEVER IT IS ASKED FOR -- AND NETLIFY ASKS FOR IT ODDLY.
 #
-#  These are not politeness. This is the address on a flyer going to
-#  schools, read off a screen, retyped into a phone, and forwarded by
-#  people who will shorten it. A 404 there is an entry we never get.
+#  ikan/index.html links the portal as href="./app.html". That is not
+#  what gets served. This site has Netlify's asset optimization on, and
+#  its Pretty URLs step rewrites the markup on the way out: the link is
+#  served as href='/ikan/app' -- extension stripped, path made absolute
+#  from the publish root, quotes changed.
+#
+#  Absolute from the publish root is right for www.mystarswim.com. On
+#  ikan.mystarswim.com it is wrong twice over, because the host rule
+#  below prepends /ikan/ AGAIN -- so Register now asked for
+#  /ikan/ikan/app and got a 404. The button looked broken and the HTML
+#  was innocent.
+#
+#  SO DO NOT "FIX" THE LINKS BACK TO .html. They already are .html in
+#  the source; Netlify will rewrite them again on the next deploy. The
+#  rules below are what makes it work, and they also cover the spellings
+#  a person types: this address goes on a flyer to schools, gets read off
+#  a screen, retyped into a phone and forwarded by people who shorten
+#  things. A 404 there is an entry we never get and never hear about.
 #
 #  Netlify takes the FIRST rule that matches, so the specific spellings
 #  have to come above the catch-all that follows them.
