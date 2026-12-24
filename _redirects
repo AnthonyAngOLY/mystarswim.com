@@ -44,6 +44,19 @@ http://attendance.mystarswim.com/*    /attendance/:splat   200!
 https://app.mystarswim.com/*          /parent/:splat       200!
 http://app.mystarswim.com/*           /parent/:splat       200!
 
+#  ikan.mystarswim.com is the Ikan! Swim meet -- the Perak Novice Series
+#  fun meet -- and it is a world of its own: its own database, its own
+#  sign-in, its own accounts. Nothing about it touches the academy.
+#
+#  The same forced rewrite for the same reasons. Note that under a host
+#  rewrite there is no "above the root" to reach: a relative ../logo.png
+#  on this page would resolve to ikan.mystarswim.com/logo.png, come back
+#  through this very rule as /ikan/logo.png, and 404. So ikan/ carries its
+#  own copy of every asset it names, exactly as parent/ and attendance/
+#  already do.
+https://ikan.mystarswim.com/*         /ikan/:splat         200!
+http://ikan.mystarswim.com/*          /ikan/:splat         200!
+
 
 #  mystarswim.com/get is the page a parent lands on from the printed QR
 #  code and from anything the centre sends them. A rewrite rather than a

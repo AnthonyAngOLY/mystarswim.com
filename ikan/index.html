@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ikan! Swim — a fun swim meet for first-time racers | Perak Novice Swimming Series</title>
+<meta name="description" content="Ikan! Swim is a fun swim meet with no winners and no podium — every swimmer who finishes gets the medal. 25m kick, 25m swim, 50m race. Part of the Perak Novice Swimming Series." />
+<link rel="icon" href="./logo.png" />
+<!--
+  ════════════════════════════════════════════════════════════════════════
+   STILL TO BE CONFIRMED ON THIS PAGE
+  ════════════════════════════════════════════════════════════════════════
+   Every one of these is marked "to be confirmed" on the page itself
+   rather than filled with a plausible guess. A flyer is screenshotted and
+   forwarded within minutes of being sent to a school; a wrong date put
+   there to be tidied up later is a wrong date on forty WhatsApp groups.
+
+     · the date, and the report time
+     · the venue, the pool length and the number of lanes
+     · the closing date for online entry
+     · the cap on swimmers
+     · the contact number for this meet
+
+   Search this file for TBC to find all of them.
+  ════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    /* Star Swim's own palette, from BRAND.md, so this sits beside the
+       rest of the site rather than looking like somebody else's event. */
+    --bg:#EEF7FD; --surface:#FFFFFF; --primary:#0EA5E9; --primary-dk:#0284C7;
+    --navy:#0C4A6E; --deep:#075985; --text:#0F172A; --text-2:#475569;
+    --border:#DBEAFE; --foam:#E0F2FE;
+    /* One colour per medal, so a parent can tell the three events apart
+       at a glance and a child can point at the one they want. */
+    --kick:#F59E0B; --kick-soft:#FEF3C7; --kick-ink:#92400E;
+    --swim:#0EA5E9; --swim-soft:#E0F2FE; --swim-ink:#075985;
+    --race:#8B5CF6; --race-soft:#EDE9FE; --race-ink:#5B21B6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+       color:var(--text);background:var(--surface);line-height:1.6;overflow-x:hidden}
+  a{color:inherit;text-decoration:none}
+  img,svg{max-width:100%;display:block}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 22px}
+
+  /* ── Header ─────────────────────────────────────────────────────── */
+  header{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.94);
+         backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+  .hd{display:flex;align-items:center;justify-content:space-between;height:62px;gap:14px}
+  .hd-brand{display:flex;align-items:center;gap:10px;min-width:0}
+  .hd-brand img{height:32px;border-radius:50%}
+  .hd-name{font-weight:900;font-size:19px;letter-spacing:-.5px;color:var(--navy)}
+  .hd-name span{color:var(--primary)}
+  .hd-nav{display:flex;align-items:center;gap:20px;font-size:14px;font-weight:600;color:var(--text-2)}
+  .hd-nav a:hover{color:var(--primary)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+       background:var(--primary);color:#fff;font-weight:800;font-size:15px;
+       padding:11px 20px;border-radius:999px;border:none;cursor:pointer;
+       box-shadow:0 8px 20px -8px rgba(14,165,233,.8);transition:transform .12s ease,background .12s ease}
+  .btn:hover{background:var(--primary-dk);transform:translateY(-1px)}
+  .btn.ghost{background:#fff;color:var(--primary-dk);border:1.5px solid var(--border);box-shadow:none}
+  .btn.ghost:hover{background:var(--foam)}
+  .btn.lg{font-size:17px;padding:15px 30px}
+  @media(max-width:760px){ .hd-nav{display:none} }
+
+  /* ── Hero ───────────────────────────────────────────────────────── */
+  .hero{background:linear-gradient(160deg,#075985 0%,#0EA5E9 55%,#67E8F9 100%);
+        color:#fff;padding:58px 0 66px;position:relative;overflow:hidden}
+  .hero:after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:48px;
+              background:var(--surface);
+              -webkit-mask:radial-gradient(28px at 50% 0,#0000 98%,#000) repeat-x 0 0/56px 48px;
+              mask:radial-gradient(28px at 50% 0,#0000 98%,#000) repeat-x 0 0/56px 48px}
+  .eyebrow{display:inline-block;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);
+           font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;
+           padding:6px 14px;border-radius:999px;margin-bottom:18px}
+  .hero h1{font-size:clamp(42px,8vw,76px);line-height:.98;font-weight:900;letter-spacing:-2.5px;margin-bottom:6px}
+  .hero h1 em{font-style:normal;color:#FDE68A}
+  .claim{font-size:clamp(17px,3.2vw,25px);font-weight:700;opacity:.96;margin-bottom:20px;letter-spacing:-.3px}
+  .claim b{font-weight:900;color:#FDE68A}
+  .hero p.lede{font-size:17px;max-width:560px;opacity:.94;margin-bottom:26px}
+  .facts{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:28px}
+  .fact{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);
+        border-radius:12px;padding:9px 14px;font-size:14px;font-weight:600;display:flex;gap:8px;align-items:center}
+  .fact b{font-weight:800}
+  .tbc{background:rgba(253,230,138,.22);border-color:rgba(253,230,138,.55);color:#FEF3C7}
+  .hero-cta{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .hero .btn{background:#fff;color:var(--deep);box-shadow:0 10px 26px -10px rgba(0,0,0,.5)}
+  .hero .btn:hover{background:#FDE68A;color:#78350F}
+  .hero .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.55)}
+  .hero .btn.ghost:hover{background:rgba(255,255,255,.14)}
+
+  /* ── Sections ───────────────────────────────────────────────────── */
+  section{padding:62px 0}
+  section.tint{background:var(--bg)}
+  .kicker{font-size:12px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;
+          color:var(--primary-dk);margin-bottom:10px}
+  h2{font-size:clamp(28px,4.6vw,40px);line-height:1.1;font-weight:900;letter-spacing:-1.2px;
+     color:var(--navy);margin-bottom:14px}
+  h2 em{font-style:normal;color:var(--primary)}
+  .sub{font-size:17px;color:var(--text-2);max-width:640px}
+  .center{text-align:center}
+  .center .sub{margin-left:auto;margin-right:auto}
+
+  /* The premise, stated plainly and early. */
+  .premise{background:var(--navy);color:#fff;border-radius:22px;padding:40px 34px;text-align:center}
+  .premise h2{color:#fff;margin-bottom:12px}
+  .premise h2 em{color:#FDE68A}
+  .premise p{font-size:17px;opacity:.9;max-width:620px;margin:0 auto 10px}
+  .premise p:last-child{margin-bottom:0}
+
+  /* ── The three medals ───────────────────────────────────────────── */
+  .medals{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+  @media(max-width:860px){ .medals{grid-template-columns:1fr} }
+  .medal{background:var(--surface);border:1px solid var(--border);border-radius:20px;
+         padding:0;overflow:hidden;display:flex;flex-direction:column;
+         box-shadow:0 2px 10px rgba(12,74,110,.05)}
+  .medal-top{padding:24px 24px 20px;color:#fff}
+  .medal-no{font-size:12px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;opacity:.85}
+  .medal-name{font-size:30px;font-weight:900;letter-spacing:-1px;margin:4px 0 2px}
+  .medal-dist{font-size:15px;font-weight:700;opacity:.92}
+  .medal-body{padding:22px 24px 24px;flex:1}
+  .medal-body p{font-size:15px;color:var(--text-2);margin-bottom:14px}
+  .medal-body p:last-child{margin-bottom:0}
+  .rules{list-style:none;font-size:14px}
+  .rules li{display:flex;gap:9px;align-items:flex-start;padding:5px 0;color:var(--text-2)}
+  .rules li:before{content:'';flex:0 0 auto;width:7px;height:7px;border-radius:50%;margin-top:8px}
+  .m-kick .medal-top{background:linear-gradient(135deg,#B45309,#F59E0B)}
+  .m-kick .rules li:before{background:var(--kick)}
+  .m-swim .medal-top{background:linear-gradient(135deg,#075985,#0EA5E9)}
+  .m-swim .rules li:before{background:var(--swim)}
+  .m-race .medal-top{background:linear-gradient(135deg,#5B21B6,#8B5CF6)}
+  .m-race .rules li:before{background:var(--race)}
+  .earn{margin-top:16px;padding:11px 14px;border-radius:12px;font-size:14px;font-weight:700;
+        display:flex;gap:9px;align-items:center}
+  .m-kick .earn{background:var(--kick-soft);color:var(--kick-ink)}
+  .m-swim .earn{background:var(--swim-soft);color:var(--swim-ink)}
+  .m-race .earn{background:var(--race-soft);color:var(--race-ink)}
+
+  /* ── Water Buddies ──────────────────────────────────────────────── */
+  .split{display:grid;grid-template-columns:1.05fr .95fr;gap:38px;align-items:center}
+  @media(max-width:860px){ .split{grid-template-columns:1fr;gap:26px} }
+  .buddy-card{background:linear-gradient(140deg,#0EA5E9,#67E8F9);border-radius:22px;
+              padding:34px 30px;color:#fff;box-shadow:0 18px 40px -22px rgba(14,165,233,.9)}
+  .buddy-card .big{font-size:clamp(26px,4.4vw,34px);font-weight:900;letter-spacing:-1px;line-height:1.1;margin-bottom:12px}
+  .buddy-card p{font-size:16px;opacity:.95}
+
+  /* ── Who can join ───────────────────────────────────────────────── */
+  .bands{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+  .band{background:var(--surface);border:1.5px solid var(--border);border-radius:14px;
+        padding:14px 20px;text-align:center;min-width:104px;flex:1}
+  .band b{display:block;font-size:22px;font-weight:900;color:var(--navy);letter-spacing:-.6px}
+  .band span{font-size:12px;color:var(--text-2);font-weight:600}
+  .note{margin-top:18px;background:var(--foam);border-left:4px solid var(--primary);
+        border-radius:0 12px 12px 0;padding:14px 18px;font-size:15px;color:var(--deep)}
+
+  /* ── Fee ────────────────────────────────────────────────────────── */
+  .fee{background:var(--surface);border:2px solid var(--primary);border-radius:22px;
+       padding:34px 30px;text-align:center;max-width:620px;margin:0 auto;
+       box-shadow:0 18px 44px -26px rgba(14,165,233,.9)}
+  .fee .amount{font-size:62px;font-weight:900;color:var(--navy);letter-spacing:-3px;line-height:1}
+  .fee .per{font-size:15px;font-weight:700;color:var(--text-2);margin-bottom:18px}
+  .incl{list-style:none;text-align:left;max-width:420px;margin:0 auto 22px}
+  .incl li{display:flex;gap:11px;align-items:flex-start;padding:7px 0;font-size:15px;color:var(--text-2)}
+  .incl li b{color:var(--text)}
+  .tick{flex:0 0 auto;width:20px;height:20px;border-radius:50%;background:var(--primary);
+        color:#fff;font-size:12px;font-weight:900;display:flex;align-items:center;
+        justify-content:center;margin-top:2px}
+
+  /* ── How it works ───────────────────────────────────────────────── */
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:32px;counter-reset:s}
+  @media(max-width:860px){ .steps{grid-template-columns:repeat(2,1fr)} }
+  @media(max-width:480px){ .steps{grid-template-columns:1fr} }
+  .step{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:22px 20px}
+  .step .n{width:34px;height:34px;border-radius:10px;background:var(--navy);color:#fff;
+           font-weight:900;font-size:16px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+  .step h3{font-size:16px;font-weight:800;color:var(--navy);margin-bottom:5px}
+  .step p{font-size:14px;color:var(--text-2)}
+
+  /* ── The ladder ─────────────────────────────────────────────────── */
+  .ladder{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:30px}
+  @media(max-width:760px){ .ladder{grid-template-columns:1fr} }
+  .rung{border-radius:18px;padding:22px 22px;border:1px solid var(--border);background:var(--surface)}
+  .rung .lvl{font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-2)}
+  .rung h3{font-size:20px;font-weight:900;color:var(--navy);letter-spacing:-.6px;margin:4px 0 7px}
+  .rung p{font-size:14px;color:var(--text-2)}
+  .rung.here{background:var(--navy);border-color:var(--navy);color:#fff}
+  .rung.here .lvl{color:#7DD3FC}
+  .rung.here h3{color:#fff}
+  .rung.here p{color:rgba(255,255,255,.88)}
+
+  /* ── FAQ ────────────────────────────────────────────────────────── */
+  .faq{max-width:760px;margin:30px auto 0}
+  details{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+          padding:16px 20px;margin-bottom:10px}
+  details[open]{border-color:var(--primary)}
+  summary{font-weight:800;font-size:16px;color:var(--navy);cursor:pointer;list-style:none;
+          display:flex;justify-content:space-between;gap:14px;align-items:center}
+  summary::-webkit-details-marker{display:none}
+  summary:after{content:'+';font-size:22px;font-weight:700;color:var(--primary);flex:0 0 auto;line-height:1}
+  details[open] summary:after{content:'\2212'}
+  details p{font-size:15px;color:var(--text-2);margin-top:11px}
+
+  /* ── Close ──────────────────────────────────────────────────────── */
+  .close{background:linear-gradient(150deg,#075985,#0EA5E9);color:#fff;border-radius:24px;
+         padding:50px 34px;text-align:center}
+  .close h2{color:#fff}
+  .close h2 em{color:#FDE68A}
+  .close p{font-size:17px;opacity:.94;max-width:520px;margin:0 auto 26px}
+  .close .btn{background:#fff;color:var(--deep)}
+  .close .btn:hover{background:#FDE68A;color:#78350F}
+
+  footer{background:var(--navy);color:rgba(255,255,255,.75);padding:36px 0;font-size:14px}
+  .ft{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;align-items:center}
+  .ft a{color:#7DD3FC}
+  .ft-legal{font-size:12.5px;opacity:.8}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap hd">
+    <a class="hd-brand" href="#top">
+      <img src="./logo.png" alt="Star Swim" />
+      <span class="hd-name">Ikan<span>!</span> Swim</span>
+    </a>
+    <nav class="hd-nav">
+      <a href="#medals">The three medals</a>
+      <a href="#who">Who can join</a>
+      <a href="#fee">Entry</a>
+      <a href="#series">The series</a>
+    </nav>
+    <a class="btn" href="#register">Register</a>
+  </div>
+</header>
+
+<div class="hero" id="top">
+  <div class="wrap">
+    <span class="eyebrow">Perak Novice Swimming Series</span>
+    <h1>Ikan<em>!</em> Swim</h1>
+    <p class="claim">I can kick. I can swim. <b>I can race.</b></p>
+    <p class="lede">A swim meet built for the child who has never been to one. No placings,
+      no podium, no times read out. Finish your length and the medal is yours.</p>
+    <div class="facts">
+      <span class="fact tbc">📅 <b>Date to be confirmed</b></span>
+      <span class="fact tbc">📍 <b>Venue to be confirmed</b></span>
+      <span class="fact">🏊 <b>25 m pool</b></span>
+      <span class="fact">🎖 <b>3 events, 3 medals</b></span>
+    </div>
+    <div class="hero-cta">
+      <a class="btn lg" href="#register">Register a swimmer</a>
+      <a class="btn lg ghost" href="#medals">What are the events?</a>
+    </div>
+  </div>
+</div>
+
+<section>
+  <div class="wrap">
+    <div class="premise">
+      <h2>No winners. <em>Only finishers.</em></h2>
+      <p>There is no first, second or third at Ikan! Swim. Nobody is knocked out, nobody
+         is ranked, and no result goes up on a wall.</p>
+      <p>Every swimmer who completes an event is given that event's finisher medal — and
+         every swimmer who does not is welcome to try again the same day.</p>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="medals">
+  <div class="wrap">
+    <div class="center">
+      <p class="kicker">The three events</p>
+      <h2>Three medals. <em>Take one, two or all three.</em></h2>
+      <p class="sub">Pick the ones your swimmer is ready for. There is no requirement to
+        enter all three, and no advantage in doing so.</p>
+    </div>
+
+    <div class="medals">
+      <div class="medal m-kick">
+        <div class="medal-top">
+          <div class="medal-no">Event 1</div>
+          <div class="medal-name">Ikan Kick!</div>
+          <div class="medal-dist">25 metres · kick</div>
+        </div>
+        <div class="medal-body">
+          <p>One length of the pool, kicking, holding a kickboard. The first race most
+             children are ready for.</p>
+          <ul class="rules">
+            <li>A kickboard is provided at the start</li>
+            <li>Any kick — flutter, breaststroke, however they kick</li>
+            <li>No fins, no floats, no other equipment</li>
+            <li>Start in the water</li>
+          </ul>
+          <div class="earn">🥇 Reach the other end — medal earned</div>
+        </div>
+      </div>
+
+      <div class="medal m-swim">
+        <div class="medal-top">
+          <div class="medal-no">Event 2</div>
+          <div class="medal-name">Ikan Swim!</div>
+          <div class="medal-dist">25 metres · any stroke</div>
+        </div>
+        <div class="medal-body">
+          <p>One length, swimming unassisted. It does not have to be pretty and it does
+             not have to be fast.</p>
+          <ul class="rules">
+            <li>Any stroke at all — front crawl, breaststroke, backstroke, sidestroke</li>
+            <li>No board, no float, no equipment of any kind</li>
+            <li>Start in the water</li>
+            <li>Stop and start again as often as needed</li>
+          </ul>
+          <div class="earn">🥇 Reach the other end on your own — medal earned</div>
+        </div>
+      </div>
+
+      <div class="medal m-race">
+        <div class="medal-top">
+          <div class="medal-no">Event 3</div>
+          <div class="medal-name">Ikan Race!</div>
+          <div class="medal-dist">50 metres · any stroke</div>
+        </div>
+        <div class="medal-body">
+          <p>Two lengths, started from the block or the deck, swum without stopping. This
+             is the one that feels like the real thing.</p>
+          <ul class="rules">
+            <li>Dive or push off from the block, or enter from the deck</li>
+            <li>One recognisable stroke, held for the whole 50 m</li>
+            <li>No stopping and no standing</li>
+            <li>No equipment</li>
+          </ul>
+          <div class="earn">🥇 Finish without stopping — medal earned</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <div>
+      <p class="kicker">In the water with them</p>
+      <h2>Nobody swims <em>alone</em>.</h2>
+      <p class="sub">A <b>Water Buddy</b> is in the water for every heat of Events 1 and 2 —
+        an adult swimmer moving down the lane alongside the field, there before anything
+        goes wrong rather than after.</p>
+      <p class="sub" style="margin-top:14px">They are not there to push anyone along. A swimmer
+        who stops is given a moment, and goes on if they want to. A swimmer who has had
+        enough is brought to the side, and that is a perfectly good morning's work.</p>
+    </div>
+    <div class="buddy-card">
+      <div class="big">“I was never on my own in there.”</div>
+      <p>For many of these children it is the first time they have swum a length in front of
+         anybody. The Water Buddies are why that is something to look forward to rather than
+         something to be nervous about.</p>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="who">
+  <div class="wrap">
+    <p class="kicker">Who can join</p>
+    <h2>Any novice swimmer, <em>boys and girls</em>.</h2>
+    <p class="sub">You do not need a club, a coach or a timing history. If a child can get
+      themselves down 25 metres with a board, they have an event here.</p>
+
+    <div class="bands">
+      <div class="band"><b>6 &amp; under</b><span>Age group</span></div>
+      <div class="band"><b>7 – 8</b><span>Age group</span></div>
+      <div class="band"><b>9 – 10</b><span>Age group</span></div>
+      <div class="band"><b>11 – 12</b><span>Age group</span></div>
+      <div class="band"><b>13 &amp; over</b><span>Age group</span></div>
+    </div>
+
+    <div class="note">
+      <b>Age is taken by year, as of 1 January 2027</b> — not by birthday. A child who turns
+      9 at any point in 2027 swims in the 9–10 group. Age groups and boys/girls categories
+      exist only to organise the field into sensible heats. They are not divisions anyone
+      is competing to win.
+    </div>
+  </div>
+</section>
+
+<section id="fee">
+  <div class="wrap">
+    <div class="center" style="margin-bottom:30px">
+      <p class="kicker">Entry</p>
+      <h2>One fee. <em>However many events.</em></h2>
+    </div>
+    <div class="fee">
+      <div class="amount">RM120</div>
+      <div class="per">per swimmer — whether they swim one event or all three</div>
+      <ul class="incl">
+        <li><span class="tick">✓</span><span>Entry to <b>any or all</b> of the three events</span></li>
+        <li><span class="tick">✓</span><span>An <b>Ikan! swim cap</b> for every swimmer</span></li>
+        <li><span class="tick">✓</span><span>A <b>finisher medal</b> for every event completed</span></li>
+        <li><span class="tick">✓</span><span>A <b>Water Buddy</b> in the water for Events 1 and 2</span></li>
+        <li><span class="tick">✓</span><span>Your heat and lane in the <b>Ikan! portal</b>, before the day</span></li>
+      </ul>
+      <a class="btn lg" href="#register">Register a swimmer</a>
+      <p style="font-size:13px;color:var(--text-2);margin-top:14px">
+        Registering more than one child? Add them all to one account —
+        RM120 each, one payment. <span style="color:var(--kick-ink)">Closing date to be confirmed.</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="register">
+  <div class="wrap">
+    <div class="center">
+      <p class="kicker">How it works</p>
+      <h2>Four steps, <em>about five minutes</em>.</h2>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="n">1</div>
+        <h3>Register</h3>
+        <p>Your name and mobile number. A code arrives by SMS and that is your account —
+           no password to invent.</p>
+      </div>
+      <div class="step">
+        <div class="n">2</div>
+        <h3>Add your swimmers</h3>
+        <p>Name, date of birth, boy or girl, club if they have one, and which events
+           each of them wants.</p>
+      </div>
+      <div class="step">
+        <div class="n">3</div>
+        <h3>Pay</h3>
+        <p>Transfer to the account shown, upload the slip. We confirm it in the portal.</p>
+      </div>
+      <div class="step">
+        <div class="n">4</div>
+        <h3>Swim</h3>
+        <p>Your heat, lane and reporting time appear in the portal before the day.
+           Turn up, and have a good morning.</p>
+      </div>
+    </div>
+    <p class="sub center" style="margin-top:26px">
+      The portal stays open after you register — it is where the start list, any change of
+      time, and any message between you and us will be.</p>
+    <div class="center" style="margin-top:22px">
+      <a class="btn lg" href="#register">Register a swimmer</a>
+    </div>
+  </div>
+</section>
+
+<section id="series">
+  <div class="wrap">
+    <p class="kicker">Where this leads</p>
+    <h2>The first rung of a <em>real ladder</em>.</h2>
+    <p class="sub">Ikan! Swim is not a one-off. It is the entry point of a pathway that runs
+      all the way to the state's age-group competition.</p>
+
+    <div class="ladder">
+      <div class="rung here">
+        <div class="lvl">You are here</div>
+        <h3>Ikan! Swim</h3>
+        <p>Fun meets hosted by clubs across Perak. No placings, finisher medals only.
+           The first time a child races anything.</p>
+      </div>
+      <div class="rung">
+        <div class="lvl">Next</div>
+        <h3>Perak Novice Swimming</h3>
+        <p>The novice series proper — still for developing swimmers, with real heats and
+           real times.</p>
+      </div>
+      <div class="rung">
+        <div class="lvl">Then</div>
+        <h3>Perak Age Group</h3>
+        <p>The state's age-group competition. Not part of the novice series — this is what
+           the novice series prepares a swimmer for.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="tint">
+  <div class="wrap">
+    <div class="center">
+      <p class="kicker">Questions</p>
+      <h2>The ones we are <em>always asked</em>.</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>My child has never been in a competition. Is this too much for them?</summary>
+        <p>This meet exists for that child. There are no placings to come last in, a Water
+           Buddy is in the water beside them, and a swimmer who does not finish may try
+           again later in the day.</p>
+      </details>
+      <details>
+        <summary>What if they cannot finish?</summary>
+        <p>Nothing happens. They are helped to the side, and there is a second chance later
+           the same day if they want one. No medal is withheld as a punishment — the medal
+           is simply for finishing, whenever that happens.</p>
+      </details>
+      <details>
+        <summary>Does my child need to belong to a club?</summary>
+        <p>No. The club field on the entry form is optional, and plenty of swimmers will have
+           nothing in it. If they learn with a teacher or an academy you may put that name in.</p>
+      </details>
+      <details>
+        <summary>Can they enter just one event?</summary>
+        <p>Yes. One, two or all three — the fee is the same RM120 either way, so enter only
+           what they are ready for.</p>
+      </details>
+      <details>
+        <summary>Can a coach enter a whole squad?</summary>
+        <p>Yes. One account can hold as many swimmers as you like, and the portal totals
+           the fee and keeps them together on the start list.</p>
+      </details>
+      <details>
+        <summary>Are there times and results?</summary>
+        <p>There is no results board and no ranking. Swimmers are grouped into heats by age
+           and category purely so the morning runs in an orderly way.</p>
+      </details>
+      <details>
+        <summary>What should we bring?</summary>
+        <p>Swimwear, goggles, a towel and water. The swim cap is provided. Full details go
+           out in the portal the week before.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="close">
+      <h2>Give them a <em>first race</em> worth remembering.</h2>
+      <p>Registration takes about five minutes and everything after it happens in the portal.</p>
+      <a class="btn lg" href="#register">Register a swimmer</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap ft">
+    <div>
+      <div style="font-weight:800;color:#fff;margin-bottom:4px">Ikan! Swim · Perak Novice Swimming Series</div>
+      <div class="ft-legal">Organised by STAR SWIM SDN. BHD. · 202501001260 (1602674-U)</div>
+    </div>
+    <div style="text-align:right">
+      <div>Enquiries · <a href="tel:+60122539655">012 253 9655</a></div>
+      <div><a href="https://www.mystarswim.com">mystarswim.com</a></div>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
