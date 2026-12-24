@@ -5817,6 +5817,29 @@ const FILES = [
         throw new Error('Family A can read Family B\'s children: ' + peek
           + '. Every swimmer here is a named child with a date of birth');
 
+      // ── FUNCTIONS A PARENT CALLS, CALLED AS A PARENT ────────────
+      // Everything above this line asked the database as the superuser,
+      // which sees every row and bypasses every policy. ikan_ref() was
+      // perfectly happy that way and returned NULL to every real parent:
+      // its body reads the series code out of ikan_settings, and
+      // ikan_settings is readable by the office alone because it holds
+      // the bank account. Not an error -- a null, which reads on screen
+      // as a missing reference number rather than as a permissions
+      // fault. SECURITY DEFINER fixes it, and only a call made AS the
+      // role that will really call it can tell.
+      const asMe = (sql) => one(
+        `begin; set local role authenticated; ${sql}; rollback;`);
+      const myRef = asMe(`select coalesce(ikan_ref(1, 1), '(null)')`);
+      if (myRef === '(null)')
+        throw new Error('ikan_ref() returns null to a signed-in parent. It reads '
+          + 'ikan_settings, which only the office may read, so without SECURITY '
+          + 'DEFINER every reference number on every screen is blank');
+      if (!/^IK\d{4}-0001-1$/.test(myRef))
+        throw new Error('the reference reads ' + JSON.stringify(myRef));
+      const myDue = asMe(`select coalesce(ikan_account_due_cents('${A}')::text, '(null)')`);
+      if (myDue === '(null)')
+        throw new Error('ikan_account_due_cents() refuses the account holder themselves');
+
       // And a stranger holding the anon key sees nothing at all.
       for (const t of ['ikan_swimmers', 'ikan_accounts', 'ikan_payments', 'ikan_settings']) {
         let refused = false;

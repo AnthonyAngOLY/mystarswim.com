@@ -358,8 +358,16 @@ $$;
 -- IK2701-0042-1. The last two parts are what a marshal reads off a start
 -- list; the series code is there so that series 2 and 3 reuse this
 -- database rather than a copy of it.
+-- SECURITY DEFINER, and that is not decoration. The body reads the
+-- series code out of ikan_settings, and ikan_settings is readable by the
+-- office alone because it holds the bank account. Without definer this
+-- function returns NULL to every parent who calls it -- not an error, a
+-- null, which reads on screen as a missing reference number rather than
+-- as a permissions fault. It was caught only by driving it as a real
+-- signed-in parent; called as service_role it answered perfectly.
 create or replace function ikan_ref(p_account_no integer, p_swimmer_no integer)
-returns text language sql stable as $$
+returns text language sql stable security definer
+set search_path = public, pg_temp as $$
   select s.series_code || '-' || lpad(p_account_no::text, 4, '0')
          || '-' || p_swimmer_no::text
     from ikan_settings s where s.id;
@@ -439,6 +447,7 @@ $$;
 create or replace function ikan_public_info() returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object(
+    'series_code',       s.series_code,
     'meet_name',         s.meet_name,
     'meet_date',         s.meet_date,
     'report_time',       s.report_time,
@@ -453,6 +462,12 @@ language sql stable security definer set search_path = public, pg_temp as $$
                          and (s.entries_close is null or current_date <= s.entries_close),
     'contact_phone',     s.contact_phone,
     'events', (select jsonb_agg(jsonb_build_object(
+                        -- The id, because the portal writes ikan_entries
+                        -- rows against it. The code is what a person
+                        -- reads; the id is what the table joins on, and
+                        -- without it the sign-up can add a swimmer and
+                        -- then fail to give them any events.
+                        'id', e.id,
                         'code', e.code, 'label', e.label,
                         'distance_m', e.distance_m, 'blurb', e.blurb)
                       order by e.sort_order)
