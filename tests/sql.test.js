@@ -5882,6 +5882,129 @@ const FILES = [
 
       q(prevUser ? `update _test_state set app_user = '${prevUser}'`
                  : `update _test_state set app_user = null`);
+    } },
+
+  { file: 'supabase_ikan_payment.sql',
+    probe: () => {
+      const one = (sql) => q(sql);
+
+      // ── The slip bucket, and who may put one in it ───────────────
+      const bucket = one(`select coalesce(
+          (select case when public then 'PUBLIC' else 'private/'
+                       || (file_size_limit/1024/1024)::text end
+             from storage.buckets where id = 'ikan-slips'), 'MISSING')`);
+      if (bucket === 'MISSING') throw new Error('the ikan-slips bucket was not created');
+      if (bucket.startsWith('PUBLIC'))
+        throw new Error('ikan-slips is PUBLIC. A transfer slip carries a name, a bank '
+          + 'and an amount, and there is no version of this where it is world-readable');
+      if (bucket !== 'private/5') throw new Error('size limit is ' + bucket + ', wanted private/5');
+
+      const pols = one(`select coalesce(string_agg(p.polname, ',' order by p.polname), '')
+                          from pg_policy p join pg_class c on c.oid = p.polrelid
+                          join pg_namespace n on n.oid = c.relnamespace
+                         where n.nspname='storage' and c.relname='objects'
+                           and p.polname like 'ikan\_slips%'`);
+      ['ikan_slips_own_insert', 'ikan_slips_own_read',
+       'ikan_slips_admin_write', 'ikan_slips_admin_delete'].forEach(n => {
+        if (!pols.split(',').includes(n)) throw new Error('missing policy ' + n + ': ' + pols);
+      });
+      // Every one confined to this bucket. A storage policy that forgets
+      // its bucket_id applies to EVERY bucket in the project.
+      const loose = one(`select coalesce(string_agg(p.polname, ', '), '')
+                           from pg_policy p join pg_class c on c.oid = p.polrelid
+                           join pg_namespace n on n.oid = c.relnamespace
+                          where n.nspname='storage' and c.relname='objects'
+                            and p.polname like 'ikan\_slips%'
+                            and coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+                             || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+                                not like '%ikan-slips%'`);
+      if (loose) throw new Error(loose + ' is not confined to the ikan-slips bucket, '
+        + 'so it applies to every bucket in the project');
+      // And the parent's own policies key on the folder, which is the
+      // only thing storage can police.
+      const ownIns = one(`select coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+                            from pg_policy p join pg_class c on c.oid = p.polrelid
+                            join pg_namespace n on n.oid = c.relnamespace
+                           where n.nspname='storage' and c.relname='objects'
+                             and p.polname = 'ikan_slips_own_insert'`);
+      if (!/foldername/.test(ownIns) || !/ikan_my_account_id/.test(ownIns))
+        throw new Error('ikan_slips_own_insert does not tie the folder to the account: '
+          + ownIns);
+
+      // ── submitted_at, and what it is not ─────────────────────────
+      if (one(`select count(*) from information_schema.columns
+                where table_name='ikan_accounts' and column_name='submitted_at'`) !== '1')
+        throw new Error('ikan_accounts.submitted_at was not added');
+
+      // ── ikan_my_status(): the one call the portal draws from ─────
+      mayCall('ikan_my_status()');
+      if (one(`select has_function_privilege('anon', 'public.ikan_my_status()', 'execute')`) === 't')
+        throw new Error('anon can call ikan_my_status(), which returns a family name, '
+          + 'a phone number and the bank account');
+
+      // ASKED AS THE PARENT. It takes no argument -- the account comes
+      // from the token -- so called as anybody else it answers null, and
+      // a probe run as the superuser would read that null as breakage.
+      const A2 = 'aaaa0000-0000-0000-0000-00000000000a';
+      const UA2 = '11110000-0000-0000-0000-000000000011';
+      // BE THAT ACCOUNT HOLDER AGAIN. The previous probe put the
+      // fixture's signed-in user back when it finished -- rightly, so it
+      // could not break a later step -- which means this one starts as
+      // somebody else and ikan_my_status() answers null about nobody.
+      // That reads as the function being broken, and it is not.
+      const prevUser2 = one(`select coalesce(app_user::text, '') from _test_state limit 1`);
+      q(`update _test_state set app_user = '${UA2}'`);
+      q(`update ikan_settings set bank_account_no = '512345678901',
+                                  bank_name = 'Maybank' where id`);
+      const mine = one(`begin; set local role authenticated;
+                        select coalesce(ikan_my_status()::text, '(null)'); rollback;`);
+      if (mine === '(null)')
+        throw new Error('ikan_my_status() answers null to the signed-in account holder');
+      const st = JSON.parse(mine);
+      if (st.account_id !== A2)
+        throw new Error('it answered about ' + st.account_id + ', not the caller');
+      if (!/^IK\d{4}-0001$/.test(st.reference || ''))
+        throw new Error('the reference reads ' + JSON.stringify(st.reference));
+      if (st.due_cents !== 24000)
+        throw new Error('two swimmers came to ' + st.due_cents + ' cents, not 24000');
+      if (st.locked !== true)
+        throw new Error('the account has a confirmed payment and is not reported locked');
+      if (!st.pay_to || st.pay_to.account_no !== '512345678901')
+        throw new Error('the bank details are not handed to the signed-in parent, so the '
+          + 'pay panel has nothing to show');
+      // THE SCAN IS THE OFFICE'S. A machine's reading of a slip must not
+      // reach the family: being told their transfer looks short, and
+      // being wrong, costs more than the minute it saved.
+      if (/scan_amount|scan_reference|scan_raw/.test(mine))
+        throw new Error('ikan_my_status() hands the slip scan to the parent');
+
+      // Nobody gets nothing, rather than an error.
+      const nobody = one(`begin; set local role authenticated;
+                          select coalesce(ikan_my_status()::text, '(null)');
+                          rollback;`);
+      if (nobody !== mine && nobody !== '(null)')
+        throw new Error('unexpected answer for a caller with no account: ' + nobody);
+
+      // ── Run it again ────────────────────────────────────────────
+      const before = one(`select (select count(*) from storage.buckets where id='ikan-slips')
+                                 || '/' || (select count(*) from pg_policy p
+                                   join pg_class c on c.oid=p.polrelid
+                                   join pg_namespace n on n.oid=c.relnamespace
+                                  where n.nspname='storage' and c.relname='objects'
+                                    and p.polname like 'ikan\_slips%')`);
+      psql(`-d ${DB} -v ON_ERROR_STOP=1 -q -f `
+           + path.join(WORK, 'supabase_ikan_payment.sql'));
+      const after = one(`select (select count(*) from storage.buckets where id='ikan-slips')
+                                || '/' || (select count(*) from pg_policy p
+                                  join pg_class c on c.oid=p.polrelid
+                                  join pg_namespace n on n.oid=c.relnamespace
+                                 where n.nspname='storage' and c.relname='objects'
+                                   and p.polname like 'ikan\_slips%')`);
+      if (before !== after)
+        throw new Error('running it twice changed it: ' + before + ' -> ' + after);
+
+      q(prevUser2 ? `update _test_state set app_user = '${prevUser2}'`
+                  : `update _test_state set app_user = null`);
     } }
 ];
 

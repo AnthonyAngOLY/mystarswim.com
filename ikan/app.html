@@ -83,6 +83,49 @@
          border-top:2px solid var(--border);margin-top:14px;padding-top:12px}
   .total .l{font-size:14px;color:var(--text-2);font-weight:700}
   .total .v{font-size:27px;font-weight:900;color:var(--navy);letter-spacing:-1px}
+  textarea{width:100%;font:inherit;padding:11px 13px;border:1.5px solid var(--border);
+           border-radius:11px;background:#fff;color:inherit;resize:vertical}
+  textarea:focus{outline:none;border-color:var(--primary)}
+
+  .step-card{border:2px solid var(--primary);background:linear-gradient(180deg,#F7FCFF,#fff)}
+  .step-card.done{border-color:var(--good-bd);background:var(--good-bg)}
+  .step-k{font-size:11px;font-weight:900;letter-spacing:1.2px;text-transform:uppercase;
+          color:var(--primary-dk);margin-bottom:4px}
+  .step-card.done .step-k{color:var(--good-tx)}
+  .step-t{font-size:19px;font-weight:900;color:var(--navy);letter-spacing:-.4px}
+  .step-d{font-size:14.5px;color:var(--text-2);margin-top:5px}
+
+  .payline{display:flex;justify-content:space-between;gap:12px;align-items:baseline;
+           border-bottom:1px solid var(--border);padding:9px 0}
+  .payline span{font-size:13.5px;color:var(--text-2)}
+  .payline b{font-size:17px;font-weight:900;color:var(--navy);
+             font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .bank{background:var(--foam);border-radius:12px;padding:13px 15px;margin-top:12px}
+  .bank div{font-size:14px;margin:3px 0}
+  .bank b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px}
+  .bank img{width:150px;margin:10px auto 0;border-radius:8px;background:#fff;padding:6px}
+  .paid{display:flex;justify-content:space-between;gap:10px;align-items:center;
+        border:1px solid var(--border);border-radius:11px;padding:10px 12px;margin-top:9px;font-size:13.5px}
+  .tag{font-size:11px;font-weight:900;border-radius:999px;padding:3px 9px;text-transform:uppercase;letter-spacing:.5px}
+  .tag.ok{background:var(--good-bg);color:var(--good-tx)}
+  .tag.wait{background:var(--warn-bg);color:var(--warn-tx)}
+  .tag.no{background:var(--stop-bg);color:var(--stop-tx)}
+
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--stop-tx);
+       vertical-align:middle;margin-left:4px}
+  .bubble{border-radius:12px;padding:10px 13px;margin-bottom:8px;font-size:14px;max-width:88%}
+  .bubble .who{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;
+               opacity:.7;margin-bottom:3px}
+  .bubble.them{background:var(--foam);color:var(--deep)}
+  .bubble.me{background:var(--navy);color:#fff;margin-left:auto}
+  .sum{border:1px solid var(--border);border-radius:11px;padding:11px 13px;margin-top:9px;font-size:14px}
+  .sum .r{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
+
+  @media print{
+    header,#nextCard,#addCard,#payCard,#msgCard,.foot,#outBtn,#printBtn{display:none !important}
+    body{background:#fff;padding:0}
+  }
+
   .foot{text-align:center;font-size:12.5px;color:var(--text-2);margin-top:18px}
   .foot a{font-weight:700}
 </style>
@@ -143,16 +186,26 @@
 
   <!-- ── 4. The portal ──────────────────────────────────────────── -->
   <section class="scr" id="s-portal">
+
     <div class="card">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
         <div>
           <h2 id="hello">Your entry</h2>
-          <div class="meta" id="acctLine" style="font-size:13px;color:var(--text-2)"></div>
+          <div id="acctLine" style="font-size:13px;color:var(--text-2)"></div>
         </div>
         <button class="btn ghost sm" id="outBtn">Sign out</button>
       </div>
-      <div class="msg warn" id="lockMsg">Your payment is confirmed, so the entry is now
-        fixed. If something needs changing, message us and the office will do it.</div>
+    </div>
+
+    <!-- WHAT TO DO NEXT, always, in one place. A portal that shows a
+         parent their data and not their next move is a portal they
+         leave. -->
+    <div class="card step-card" id="nextCard">
+      <div class="step-k" id="nextKicker">Next step</div>
+      <div class="step-t" id="nextTitle"></div>
+      <div class="step-d" id="nextText"></div>
+      <button class="btn" id="nextBtn" style="display:none"></button>
+      <div class="msg" id="nextMsg"></div>
     </div>
 
     <div class="card">
@@ -182,6 +235,54 @@
       <div class="evs" id="evs"></div>
       <button class="btn" id="addBtn">Add this swimmer</button>
       <div class="msg" id="addMsg"></div>
+    </div>
+
+    <!-- ── Paying ────────────────────────────────────────────────── -->
+    <div class="card" id="payCard" style="display:none">
+      <h2>Pay</h2>
+      <p class="lede">Transfer the amount below, then upload the slip. We confirm
+        it here — you do not need to message anybody.</p>
+
+      <div class="payline"><span>Amount to transfer</span><b id="payAmount">—</b></div>
+      <div class="payline"><span>Quote this reference</span><b id="payRef">—</b></div>
+
+      <div id="payTo"></div>
+
+      <label for="slipAmt">How much did you transfer?</label>
+      <input id="slipAmt" type="text" inputmode="decimal" placeholder="120.00" />
+      <p class="hint">If it is different from the amount above, say so in a message
+        and we will sort it out.</p>
+
+      <label for="slip">Your transfer slip</label>
+      <input id="slip" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" />
+      <p class="hint">A screenshot or the PDF from your bank. Up to 5 MB.</p>
+      <button class="btn" id="slipBtn">Send the slip</button>
+      <div class="msg" id="slipMsg"></div>
+
+      <div id="payList"></div>
+    </div>
+
+    <!-- ── Your entry, on one sheet ──────────────────────────────── -->
+    <div class="card" id="sumCard" style="display:none">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+        <h2>Your entry summary</h2>
+        <button class="btn ghost sm" id="printBtn">Print / save</button>
+      </div>
+      <p class="lede">Not a receipt — a record of what you have entered. We issue a
+        receipt once the payment is confirmed.</p>
+      <div id="sumBody"></div>
+    </div>
+
+    <!-- ── Talking to us ────────────────────────────────────────── -->
+    <div class="card" id="msgCard">
+      <h2>Messages <span id="unreadDot" class="dot" style="display:none"></span></h2>
+      <p class="lede">Anything at all — a change of events, a name spelt wrong, a
+        question about the day. This reaches the organisers, not a robot.</p>
+      <div id="msgList"></div>
+      <label for="msgBody">Your message</label>
+      <textarea id="msgBody" rows="3" placeholder="Hello — my daughter&#39;s name is spelt…"></textarea>
+      <button class="btn ghost" id="msgBtn">Send</button>
+      <div class="msg" id="msgMsg"></div>
     </div>
 
     <p class="foot">Questions? <a href="tel:+60123666488">+6012 366 6488</a> ·

@@ -868,6 +868,9 @@ select part, action, state, name, detail
     --                                    against a database it was never meant
     --                                    to be in. It is run, not read -- see
     --                                    tests/sql.test.js.
+    --     supabase_ikan_payment.sql      the same database: confirming an entry,
+    --                                    the slips bucket, and the one call the
+    --                                    portal draws itself from.
     --
     --   a repair whose fix now lives in the file it repaired:
     --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql

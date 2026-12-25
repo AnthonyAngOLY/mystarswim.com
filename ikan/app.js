@@ -22,6 +22,8 @@
   var account = null;     // our ikan_accounts row
   var info = null;        // ikan_public_info()
   var swimmers = [];
+  var status = null;      // ikan_my_status()
+  var messages = [];
   var picked = {};        // event code -> true, on the add form
 
   // ── Tiny helpers ──────────────────────────────────────────────────
@@ -256,7 +258,7 @@
       if (!r.ok) { clearSession(); show('s-phone'); return; }
       account = (r.body && r.body[0]) || null;
       if (!account) { show('s-you'); $('yourName').focus(); return; }
-      return loadSwimmers().then(drawPortal);
+      return refresh();
     });
   }
 
@@ -285,7 +287,7 @@
       if (!r.ok) return say($('youMsg'), reason(r, 'Could not save that just now.'));
       account = r.body[0];
       swimmers = [];
-      drawPortal();
+      refresh();
     }).catch(function (e) { busy(btn, false); say($('youMsg'), e.message); });
   }
 
@@ -294,6 +296,24 @@
     return api('/rest/v1/ikan_swimmers?select=*,ikan_entries(id,event_id,withdrawn_at)'
              + '&withdrawn_at=is.null&order=swimmer_no.asc')
       .then(function (r) { swimmers = (r.ok && r.body) || []; });
+  }
+
+  // One call for everything the screen decides from. Six separate
+  // questions over a slow connection is six things appearing at six
+  // different moments, and a parent reading a half-drawn page.
+  function loadStatus() {
+    return api('/rest/v1/rpc/ikan_my_status', { method: 'POST', body: '{}' })
+      .then(function (r) { status = (r.ok && r.body) || null; });
+  }
+
+  function loadMessages() {
+    return api('/rest/v1/ikan_messages?select=*&order=created_at.asc')
+      .then(function (r) { messages = (r.ok && r.body) || []; });
+  }
+
+  function refresh() {
+    return Promise.all([loadSwimmers(), loadStatus(), loadMessages()])
+      .then(drawPortal);
   }
 
   function refOf(sw) {
@@ -339,9 +359,243 @@
       : 'Nobody added yet. Add your first swimmer below.';
 
     var fee = (info && info.entry_fee_cents) || 0;
-    $('total').textContent = money(swimmers.length * fee);
+    var due = status ? status.due_cents : swimmers.length * fee;
+    $('total').textContent = money(due);
     $('feeHint').textContent = money(fee) + ' per swimmer, whether they swim one event or '
-      + 'all three. Payment details appear here once you have added everybody.';
+      + 'all three.';
+
+    drawNextStep();
+    drawPay();
+    drawSummary();
+    drawMessages();
+  }
+
+  // ── What to do next ───────────────────────────────────────────────
+  //
+  // The portal used to end at "Added. You can add another, or stop
+  // here." -- which tells a parent what they MAY do and nothing about
+  // what they SHOULD. Every state below ends in one instruction.
+  function drawNextStep() {
+    var card = $('nextCard'), btn = $('nextBtn');
+    var st = status || {};
+    var n = swimmers.length, paid = st.paid_cents || 0, due = st.due_cents || 0;
+    card.className = 'card step-card';
+    btn.style.display = 'none';
+    btn.onclick = null;
+    say($('nextMsg'), '');
+
+    if (!n) {
+      $('nextKicker').textContent = 'Next step';
+      $('nextTitle').textContent = 'Add your first swimmer';
+      $('nextText').textContent = 'Name, date of birth and which events. '
+        + 'You can add as many as you like to this one account.';
+      return;
+    }
+    if (st.locked && paid >= due) {
+      card.className = 'card step-card done';
+      $('nextKicker').textContent = 'All done';
+      $('nextTitle').textContent = 'You are entered. Nothing more to do.';
+      $('nextText').textContent = 'Your heat, lane and reporting time will appear here '
+        + 'before the day. If anything needs changing, send us a message below — '
+        + 'the office can still edit a confirmed entry.';
+      return;
+    }
+    if (!st.submitted_at) {
+      $('nextKicker').textContent = 'Next step';
+      $('nextTitle').textContent = 'Finished adding swimmers?';
+      $('nextText').textContent = 'Check the names and events above. When they are right, '
+        + 'confirm and we will show you how to pay. You can still add another afterwards.';
+      btn.textContent = 'That is everybody — show me how to pay';
+      btn.style.display = 'block';
+      btn.onclick = submitEntry;
+      return;
+    }
+    var sent = (st.payments || []).filter(function (p) { return p.status === 'submitted'; });
+    var no = (st.payments || []).filter(function (p) { return p.status === 'rejected'; });
+    if (no.length && !sent.length) {
+      $('nextKicker').textContent = 'Needs your attention';
+      $('nextTitle').textContent = 'We could not match your last slip';
+      $('nextText').textContent = no[0].admin_note
+        || 'Have a look at the note below, then send the slip again.';
+      return;
+    }
+    if (sent.length) {
+      $('nextKicker').textContent = 'With us';
+      $('nextTitle').textContent = 'We are checking your payment';
+      $('nextText').textContent = 'Nothing for you to do. This usually takes a day or so, '
+        + 'and this page will say so when it is confirmed.';
+      return;
+    }
+    $('nextKicker').textContent = 'Next step';
+    $('nextTitle').textContent = 'Pay ' + money(due) + ' and send us the slip';
+    $('nextText').textContent = 'The details are just below. Quote ' + (st.reference || '')
+      + ' on the transfer so we can match it.';
+  }
+
+  function submitEntry() {
+    var btn = $('nextBtn');
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_accounts?id=eq.' + account.id, {
+      method: 'PATCH',
+      body: JSON.stringify({ submitted_at: new Date().toISOString() })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) return say($('nextMsg'), reason(r, 'Could not save that just now.'));
+      return refresh();
+    }).catch(function (e) { busy(btn, false); say($('nextMsg'), e.message); });
+  }
+
+  // ── Paying ────────────────────────────────────────────────────────
+  function drawPay() {
+    var st = status || {};
+    var on = !!st.submitted_at && swimmers.length > 0;
+    $('payCard').style.display = on ? '' : 'none';
+    if (!on) return;
+
+    var owing = Math.max(0, (st.due_cents || 0) - (st.paid_cents || 0));
+    $('payAmount').textContent = money(owing);
+    $('payRef').textContent = st.reference || '';
+    if (!$('slipAmt').value) $('slipAmt').value = (owing / 100).toFixed(2);
+
+    var to = st.pay_to || {};
+    // THE BANK BLOCK IS NOT IN THE REPOSITORY. It lives in one settings
+    // row, so the account can change without anybody deploying -- which
+    // also means it can be EMPTY, and an empty bank panel that looks
+    // like a bank panel is how a parent transfers to nothing.
+    $('payTo').innerHTML = (to.account_no)
+      ? '<div class="bank">'
+        + '<div>Bank · <b>' + esc(to.bank_name || '—') + '</b></div>'
+        + '<div>Account name · <b>' + esc(to.account_name || '—') + '</b></div>'
+        + '<div>Account number · <b>' + esc(to.account_no) + '</b></div>'
+        + (to.qr_path ? '<img src="' + esc(to.qr_path) + '" alt="DuitNow QR" />' : '')
+        + '</div>'
+      : '<div class="msg show warn">The bank details are not set yet. '
+        + 'Message us below and we will send them to you, or try again shortly.</div>';
+
+    var list = $('payList');
+    list.innerHTML = '';
+    (st.payments || []).forEach(function (p) {
+      var tag = p.status === 'confirmed' ? '<span class="tag ok">Confirmed</span>'
+              : p.status === 'rejected' ? '<span class="tag no">Not matched</span>'
+              : p.status === 'voided' ? '<span class="tag no">Cancelled</span>'
+              : '<span class="tag wait">With us</span>';
+      var amt = p.confirmed_cents != null ? p.confirmed_cents : p.declared_cents;
+      var el = document.createElement('div');
+      el.className = 'paid';
+      el.innerHTML = '<span>' + money(amt || 0) + ' · sent '
+        + shortDate(String(p.created_at).slice(0, 10)) + '</span>' + tag;
+      list.appendChild(el);
+      if (p.admin_note) {
+        var n = document.createElement('p');
+        n.className = 'hint';
+        n.textContent = 'Note from us: ' + p.admin_note;
+        list.appendChild(n);
+      }
+    });
+  }
+
+  function sendSlip() {
+    var btn = $('slipBtn'), f = $('slip').files && $('slip').files[0];
+    var amt = Math.round(parseFloat(String($('slipAmt').value || '0').replace(/[^\d.]/g, '')) * 100);
+    say($('slipMsg'), '');
+    if (!f) return say($('slipMsg'), 'Choose the slip from your bank first.');
+    if (f.size > 5 * 1024 * 1024) return say($('slipMsg'), 'That file is over 5 MB.');
+    if (!amt || amt < 0) return say($('slipMsg'), 'How much did you transfer?');
+
+    busy(btn, true, 'Sending…');
+    // Under the ACCOUNT's own id, which is the only folder this account
+    // may read or write. Anywhere else and the office sees a slip the
+    // family cannot.
+    var safe = (f.name || 'slip').replace(/[^\w.\- ]+/g, '_').slice(0, 80);
+    var pathName = account.id + '/' + Date.now() + '-' + safe;
+    fetch(URL + '/storage/v1/object/ikan-slips/' + encodeURI(pathName), {
+      method: 'POST',
+      headers: { apikey: KEY, Authorization: 'Bearer ' + session.access_token,
+                 'Content-Type': f.type || 'application/octet-stream' },
+      body: f
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) {
+        throw new Error(/row-level security|not authorized|403/i.test(t)
+          ? 'We could not file that slip. Send us a message and we will take it that way.'
+          : /mime|content type/i.test(t)
+          ? 'That kind of file is not accepted — a PDF, JPG, PNG or WebP.'
+          : 'Could not upload that file.');
+      });
+      return api('/rest/v1/ikan_payments', {
+        method: 'POST',
+        body: JSON.stringify({ account_id: account.id, declared_amount_cents: amt,
+                               slip_path: pathName, status: 'submitted',
+                               reference: (status && status.reference) || null })
+      });
+    }).then(function (r) {
+      if (r && !r.ok) throw new Error(reason(r, 'The slip went up but we could not record it.'));
+      $('slip').value = '';
+      return refresh();
+    }).then(function () {
+      busy(btn, false);
+      say($('slipMsg'), 'Got it. We will check it and confirm here.', 'ok');
+    }).catch(function (e) { busy(btn, false); say($('slipMsg'), e.message); });
+  }
+
+  // ── The entry on one sheet ────────────────────────────────────────
+  function drawSummary() {
+    var st = status || {};
+    var on = swimmers.length > 0;
+    $('sumCard').style.display = on ? '' : 'none';
+    if (!on) return;
+    var rows = swimmers.map(function (sw) {
+      var live = (sw.ikan_entries || []).filter(function (e) { return !e.withdrawn_at; });
+      return '<div class="sum"><div class="r"><b>' + esc(sw.full_name) + '</b>'
+        + '<span>' + esc(refOf(sw)) + '</span></div>'
+        + '<div class="r"><span>' + esc(sw.sex === 'girl' ? 'Girl' : 'Boy')
+        + ' · age ' + ageAsOf(sw.dob) + ' · ' + esc(bandFor(ageAsOf(sw.dob)) || '')
+        + (sw.club ? ' · ' + esc(sw.club) : '') + '</span></div>'
+        + '<div class="r"><span>' + (live.length
+            ? live.map(function (e) { return esc(eventsById[e.event_id] || ''); }).join(', ')
+            : 'No events chosen') + '</span><span>' + money(info.entry_fee_cents) + '</span></div>'
+        + '</div>';
+    }).join('');
+    $('sumBody').innerHTML = rows
+      + '<div class="sum"><div class="r"><b>Total</b><b>' + money(st.due_cents || 0) + '</b></div>'
+      + '<div class="r"><span>Paid and confirmed</span><span>' + money(st.paid_cents || 0) + '</span></div>'
+      + '<div class="r"><b>Outstanding</b><b>'
+      + money(Math.max(0, (st.due_cents || 0) - (st.paid_cents || 0))) + '</b></div></div>';
+  }
+
+  // ── Messages ──────────────────────────────────────────────────────
+  function drawMessages() {
+    var box = $('msgList');
+    box.innerHTML = '';
+    messages.forEach(function (m) {
+      var el = document.createElement('div');
+      el.className = 'bubble ' + (m.from_admin ? 'them' : 'me');
+      el.innerHTML = '<div class="who">' + (m.from_admin ? esc(m.author || 'Ikan! Swim') : 'You')
+        + ' · ' + shortDate(String(m.created_at).slice(0, 10)) + '</div>' + esc(m.body);
+      box.appendChild(el);
+    });
+    if (!messages.length) {
+      box.innerHTML = '<p class="hint">No messages yet.</p>';
+    }
+    var unread = (status && status.unread) || 0;
+    $('unreadDot').style.display = unread ? 'inline-block' : 'none';
+  }
+
+  function sendMessage() {
+    var btn = $('msgBtn'), body = String($('msgBody').value || '').trim();
+    say($('msgMsg'), '');
+    if (body.length < 2) return say($('msgMsg'), 'Type your message first.');
+    busy(btn, true, 'Sending…');
+    api('/rest/v1/ikan_messages', {
+      method: 'POST',
+      body: JSON.stringify({ account_id: account.id, from_admin: false, body: body })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) return say($('msgMsg'), reason(r, 'Could not send that just now.'));
+      $('msgBody').value = '';
+      return loadMessages().then(drawMessages).then(function () {
+        say($('msgMsg'), 'Sent. We will reply here.', 'ok');
+      });
+    }).catch(function (e) { busy(btn, false); say($('msgMsg'), e.message); });
   }
 
   var eventsById = {};
@@ -382,7 +636,7 @@
           if (!e.ok) throw new Error(reason(e, 'The swimmer was added but their events were not.'));
         });
     }).then(function () {
-      return loadSwimmers();
+      return Promise.all([loadSwimmers(), loadStatus()]);
     }).then(function () {
       busy(btn, false);
       $('swName').value = ''; $('swDob').value = ''; $('swSex').value = ''; $('swClub').value = '';
@@ -406,6 +660,9 @@
   $('swDob').addEventListener('change', drawAge);
   $('swDob').addEventListener('input', drawAge);
   $('outBtn').addEventListener('click', function () { clearSession(); show('s-phone'); });
+  $('slipBtn').addEventListener('click', sendSlip);
+  $('msgBtn').addEventListener('click', sendMessage);
+  $('printBtn').addEventListener('click', function () { window.print(); });
   $('phone').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendCode(); });
   $('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') verifyCode(); });
 
