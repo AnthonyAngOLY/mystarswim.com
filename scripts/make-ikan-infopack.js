@@ -25,7 +25,12 @@ const fs = require('fs');
   const OUT = path.resolve(__dirname, '..', 'print', 'Ikan-Swim-Infopack.pdf');
 
   const b = await chromium.launch();
-  const p = await b.newPage();
+  // A4 AT 96dpi, AND PRINT MEDIA. Measuring a print layout in a
+  // 1280x720 screen viewport measures a different layout: @page rules do
+  // not apply, @media print is off, and anything positioned against the
+  // viewport lands somewhere it will not land on paper.
+  const p = await b.newPage({ viewport: { width: 794, height: 1123 } });
+  await p.emulateMedia({ media: 'print' });
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   await p.goto(SRC, { waitUntil: 'networkidle' });
@@ -37,6 +42,30 @@ const fs = require('fs');
     .map(i => i.getAttribute('src')));
   if (missing.length) {
     console.error('These images did not load: ' + missing.join(', ') + '. Nothing written.');
+    process.exit(1);
+  }
+
+  // NOTHING MAY HIDE BEHIND THE FOOTER. The footer is positioned over
+  // the page and the body clips what overflows, so a layout that spills
+  // does not make a second page -- it silently loses the bottom of the
+  // last thing on it. The page count said 1 and the four steps were cut
+  // in half. An invisible fault in a file that goes to schools.
+  const clipped = await p.evaluate(() => {
+    const foot = document.querySelector('.foot').getBoundingClientRect();
+    const out = [];
+    document.querySelectorAll('.body > *, .steps .st, .notes p, .qr').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > foot.top + 0.5)
+        out.push((el.className || el.tagName) + ' overruns by '
+                 + Math.round(r.bottom - foot.top) + 'px');
+    });
+    if (document.body.scrollHeight > document.body.clientHeight + 1)
+      out.push('the page scrolls by '
+               + (document.body.scrollHeight - document.body.clientHeight) + 'px');
+    return out;
+  });
+  if (clipped.length) {
+    console.error('Content is cut off: ' + clipped.join('; ') + '. Nothing written.');
     process.exit(1);
   }
 

@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Ikan! Swim · 31 Jan 2027 — every finisher gets a medal | Perak Novice Swim Series</title>
-<meta name="description" content="Ikan! Swim — Sunday 31 January 2027 at Pusat Akuatik Tuanku Zara. Three events for first-time racers: Ikan Kick! 25m, Ikan Swim! 25m, Ikan Do It! 50m. Finish your lap and take home a medal." />
+<title>Ikan! Swim · 31 Jan 2027 — from “I can’t” to Ikan! | Perak Novice Swim Series</title>
+<meta name="description" content="From “I can’t” to Ikan! A swim meet built for the child who has never raced. Sunday 31 January 2027 at Pusat Akuatik Tuanku Zara — three events, 25m and 50m, pick what they are ready for." />
 <link rel="icon" href="./logo.png" />
 <!--
   ════════════════════════════════════════════════════════════════════════
@@ -126,8 +126,17 @@
   .hero h1{font-size:clamp(42px,11vw,84px);line-height:.92;font-weight:900;letter-spacing:-2.6px;
            text-shadow:0 5px 0 rgba(4,45,71,.28);margin-bottom:8px}
   .hero h1 b{color:var(--gold)}
-  .claim{font-size:clamp(17px,4.4vw,27px);font-weight:900;letter-spacing:-.5px;margin-bottom:16px}
+  /* THE CLAIM IS THE IDEA, NOT THE PRIZE. "Take home a medal" named what
+     a swimmer leaves with; this names what changes in them, which is
+     what the meet is for and what the name has been saying all along.
+     The medals, the cap and the Water Buddies are features: they are on
+     the page, lower down, as information. */
+  .claim{font-size:clamp(19px,5vw,30px);font-weight:900;letter-spacing:-.6px;margin-bottom:4px}
   .claim b{color:#FDE68A}
+  /* And the line that rolls stays, underneath, smaller. It is not a
+     summary of the medals and never was -- it is the three things a
+     child says, in the order they say them. */
+  .roll{font-size:clamp(14px,3.4vw,19px);font-weight:700;opacity:.92;margin-bottom:16px}
   .pill-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:20px}
   .pill{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.34);border-radius:11px;
         padding:7px 13px;font-size:13.5px;font-weight:700;white-space:nowrap}
@@ -230,9 +239,10 @@
            alt="The Ikan! mascot — a grinning fish in a swim cap and goggles" /></picture>
     <span class="eyebrow">Perak Novice Swim Series</span>
     <h1>Ikan<b>!</b> Swim</h1>
-    <p class="claim">I can kick. I can swim. <b>I can race.</b></p>
+    <p class="claim">From <b>&ldquo;I can&rsquo;t&rdquo;</b> to <b>Ikan!</b></p>
+    <p class="roll">I can kick. I can swim. I can race.</p>
     <div class="pill-row">
-      <span class="pill win">🏅 Every finisher gets a medal</span>
+      <span class="pill win">🏊 3 events · 25 m &amp; 50 m</span>
       <span class="pill">📅 Sun 31 Jan 2027 · 8:30am</span>
       <span class="pill">📍 Pusat Akuatik Tuanku Zara</span>
     </div>
@@ -247,11 +257,11 @@
   <div class="wrap">
     <div class="bunting" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div style="text-align:center">
-      <p class="kick-line">🏅 Three medals to take home</p>
-      <h2>Finish your lap. <em>Take home a medal.</em></h2>
+      <p class="kick-line">The three events</p>
+      <h2>Pick what they are <em>ready for</em>.</h2>
       <p style="font-size:16px;color:var(--text-2);max-width:580px;margin:10px auto 0">
-        Three events to pick from — take one, take two, or take all three.
-        Whichever your swimmer is ready for, finishing it earns that medal.</p>
+        Take one, take two, or take all three. A swimmer who has never raced
+        anything has an event here, and so does one who is nearly ready for a club.</p>
     </div>
 
     <div class="medals">
@@ -259,7 +269,7 @@
         <picture><source srcset="./badge-kick.webp" type="image/webp">
           <img src="./badge-kick.png" alt="Ikan Kick! medal" width="377" height="405" /></picture>
         <div class="dist">25 m kick</div>
-        <p class="how">One length, kicking, holding the kickboard we hand you at the start.
+        <p class="how">One lap, kicking, holding the kickboard we hand you at the start.
            Any kick at all. No fins.</p>
         <div class="win-sp"></div>
         <div class="win">🥇 Reach the end — <b>Ikan Kick!</b> is yours</div>
@@ -268,7 +278,7 @@
         <picture><source srcset="./badge-swim.webp" type="image/webp">
           <img src="./badge-swim.png" alt="Ikan Swim! medal" width="378" height="391" /></picture>
         <div class="dist">25 m swim</div>
-        <p class="how">One length on their own. Front crawl, breaststroke, backstroke,
+        <p class="how">One lap on their own. Front crawl, breaststroke, backstroke,
            sidestroke — any stroke counts. No board, no equipment.</p>
         <div class="win-sp"></div>
         <div class="win">🥇 Unassisted — <b>Ikan Swim!</b> is yours</div>
@@ -277,7 +287,7 @@
         <picture><source srcset="./badge-race.webp" type="image/webp">
           <img src="./badge-race.png" alt="Ikan Do It! medal" width="377" height="403" /></picture>
         <div class="dist">50 m race</div>
-        <p class="how">Two lengths from the block or the deck, one recognisable stroke, no
+        <p class="how">Two laps from the block or the deck, one recognisable stroke, no
            stopping. The one that feels like the real thing.</p>
         <div class="win-sp"></div>
         <div class="win">🥇 No stopping — <b>Ikan Do It!</b> is yours</div>
@@ -314,7 +324,7 @@
           <p>A <b>Water Buddy</b> — an adult swimmer — moves down the lane alongside every heat of
              <b>Ikan Kick!</b> and <b>Ikan Swim!</b> There before anything goes wrong, not after.
              For most of these
-             children it is the first length they have swum in front of anybody.</p>
+             children it is the first lap they have swum in front of anybody.</p>
         </div>
         <div class="box">
           <h3>👟 Who can join</h3>
