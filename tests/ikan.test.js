@@ -256,6 +256,112 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
         + 'only job, and it does not have to match the medals');
   });
 
+  // ══ THE PORTAL ══════════════════════════════════════════════════════
+  //
+  // app.html is driven with the one call it makes on load stubbed, so
+  // these run with no network, no Supabase and no cost -- and so they
+  // keep working when the meet is over and the project is archived.
+  const PUBLIC_INFO = {
+    series_code: 'IK2701', meet_name: 'Ikan! Swim',
+    meet_date: '2027-01-31', report_time: '08:30:00',
+    venue_name: 'Pusat Akuatik Tuanku Zara', venue_note: 'Indoor pool, Stadium',
+    entries_close: '2027-01-23', entry_fee_cents: 12000,
+    age_as_of: '2027-01-01', capacity: 300, places_left: 300,
+    registration_open: true, contact_phone: '+60123666488',
+    events: [
+      { id: 'e1', code: 'kick', label: 'Ikan Kick!', distance_m: 25, blurb: 'One length, kicking.' },
+      { id: 'e2', code: 'swim', label: 'Ikan Swim!', distance_m: 25, blurb: 'One length unassisted.' },
+      { id: 'e3', code: 'doit', label: 'Ikan Do It!', distance_m: 50, blurb: 'Two lengths, no stopping.' }
+    ],
+    age_groups: [{ label: '6 & under', min_age: 0, max_age: 6 },
+                 { label: '7–8', min_age: 7, max_age: 8 },
+                 { label: '9–10', min_age: 9, max_age: 10 },
+                 { label: '11–12', min_age: 11, max_age: 12 },
+                 { label: '13 & over', min_age: 13, max_age: null }]
+  };
+
+  const openApp = async (tz) => {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, timezoneId: tz });
+    const p = await ctx.newPage();
+    await offline(p);
+    p.on('pageerror', e => errs.push('PAGEERROR(app): ' + e.message));
+    await p.route('**/rpc/ikan_public_info', r =>
+      r.fulfill({ status: 200, contentType: 'application/json',
+                  body: JSON.stringify(PUBLIC_INFO) }));
+    await p.route('**/supabase.co/**', r => r.fulfill({ status: 200,
+      contentType: 'application/json', body: '{}' }));
+    await p.goto('file://' + path.resolve(__dirname, '..', 'ikan', 'app.html'),
+                 { waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(600);
+    return { ctx, p };
+  };
+
+  // THE MEET IS ON A SUNDAY. It went live saying Saturday.
+  //
+  // new Date('2027-01-31T00:00:00') is parsed in the BROWSER'S zone, so
+  // in Ipoh it is 2027-01-30T16:00Z, and formatting that back in UTC
+  // gives the day before. Anthony saw "Saturday, 30 January 2027" on the
+  // header of the live page. A date is the one thing nobody re-reads.
+  //
+  // Both zones below, on purpose: one ahead of UTC and one behind. A
+  // parse that is wrong in only one direction passes a single-zone test.
+  for (const [tz, where] of [['Asia/Kuala_Lumpur', 'Ipoh'],
+                             ['America/New_York', 'a laptop abroad']]) {
+    await step('the portal says the right day in ' + where, async () => {
+      const { ctx, p } = await openApp(tz);
+      const line = (await p.locator('#meetline').textContent()).trim();
+      await ctx.close();
+      if (!/Sunday, 31 January 2027/.test(line))
+        throw new Error('the header reads ' + JSON.stringify(line)
+          + ' — the meet is Sunday 31 January 2027. A date parsed in the '
+          + "browser's zone and printed in UTC lands on the day before");
+      if (!/Pusat Akuatik Tuanku Zara/.test(line))
+        throw new Error('the venue is missing from the header: ' + line);
+    });
+  }
+
+  await step('the age box counts by year of birth, and says so', async () => {
+    const { ctx, p } = await openApp('Asia/Kuala_Lumpur');
+    // Straight to the add form, without signing in: the age box is drawn
+    // from the date field alone and needs no account.
+    const got = await p.evaluate(() => {
+      document.getElementById('s-portal').classList.add('on');
+      const f = document.getElementById('swDob');
+      f.value = '2018-06-01';
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+      return document.getElementById('ageOut').textContent;
+    });
+    await ctx.close();
+    if (!/Age 9\b/.test(got))
+      throw new Error('a child born in June 2018 is shown as ' + JSON.stringify(got)
+        + ' — by year of birth they are 9 on 1 January 2027');
+    if (!/9–10/.test(got)) throw new Error('the age group is not shown: ' + got);
+    if (!/1 January 2027/.test(got) || !/not by birthday/i.test(got))
+      throw new Error('the box does not say what the age is reckoned from, which is '
+        + 'the whole reason it is there: ' + got);
+  });
+
+  // Anthony pasted the whole Supabase test pair, "60125243477=123456",
+  // into the number box -- and got back Supabase's own words: "Invalid
+  // phone number format (E.164 required)". True, and no use at all to a
+  // parent holding a phone.
+  await step('a number that is not a number is refused in English', async () => {
+    const { ctx, p } = await openApp('Asia/Kuala_Lumpur');
+    const said = [];
+    for (const typed of ['60125243477=123456', 'call me', '']) {
+      await p.fill('#phone', typed);
+      await p.click('#sendBtn');
+      await p.waitForTimeout(250);
+      said.push((await p.locator('#phoneMsg').textContent()).trim());
+    }
+    await ctx.close();
+    said.forEach((m, i) => {
+      if (!m) throw new Error('input ' + i + ' was accepted silently');
+      if (/E\.?164|null|undefined|\{/.test(m))
+        throw new Error('the refusal shows machine wording: ' + JSON.stringify(m));
+    });
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

@@ -64,6 +64,30 @@
     return '+60' + d;
   }
 
+  // A PLAIN DATE, READ THE SAME EVERYWHERE ON EARTH.
+  //
+  // new Date('2027-01-31T00:00:00') is parsed in the BROWSER'S zone. In
+  // Ipoh that is 2027-01-30T16:00Z, and formatting it back in UTC gives
+  // Saturday 30 January for a meet held on Sunday 31 January. It went
+  // live reading the wrong day, and a date is the one thing on a page
+  // like this that nobody re-checks.
+  //
+  // The Z is what fixes it: parse as UTC, format as UTC, and a date with
+  // no time attached means the same day in Ipoh, in Perth and in London.
+  function ymd(value) {
+    return value ? new Date(String(value) + 'T00:00:00Z') : null;
+  }
+  function longDate(value) {
+    var d = ymd(value);
+    return d ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric',
+      month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+  }
+  function shortDate(value) {
+    var d = ymd(value);
+    return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long',
+      year: 'numeric', timeZone: 'UTC' }) : '';
+  }
+
   var OFFLINE = 'Cannot reach Ikan! Swim. Check your connection and try again.';
 
   function api(path, opts) {
@@ -110,11 +134,8 @@
       .then(function (r) {
         info = (r.ok && r.body) || null;
         if (!info) return;
-        var d = info.meet_date ? new Date(info.meet_date + 'T00:00:00') : null;
-        $('meetline').textContent = d
-          ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric',
-              month: 'long', year: 'numeric', timeZone: 'UTC' })
-            + ' · ' + (info.venue_name || '')
+        $('meetline').textContent = info.meet_date
+          ? longDate(info.meet_date) + ' · ' + (info.venue_name || '')
           : 'Perak Novice Swim Series';
         drawEventPicker();
         if (info.registration_open === false) {
@@ -168,8 +189,7 @@
     var out = $('ageOut'), a = ageAsOf($('swDob').value);
     if (a == null || a < 0 || a > 120) { out.className = 'age'; return; }
     var band = bandFor(a);
-    var asOf = new Date(info.age_as_of + 'T00:00:00')
-      .toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    var asOf = shortDate(info.age_as_of);
     out.className = 'age show';
     out.innerHTML = 'Age ' + a + (band ? ' · ' + esc(band) : '')
       + '<span> — as of ' + asOf + '. Age here is by year of birth, not by birthday.</span>';
@@ -177,16 +197,31 @@
 
   // ── Sign in ───────────────────────────────────────────────────────
   function sendCode() {
-    var btn = $('sendBtn'), phone = e164($('phone').value);
+    var btn = $('sendBtn'), raw = String($('phone').value || '').trim();
+    var phone = e164(raw), digits = phone.replace(/\D/g, '');
     say($('phoneMsg'), '');
-    if (phone.replace(/\D/g, '').length < 10) {
-      return say($('phoneMsg'), 'That does not look like a mobile number.');
-    }
+    // ANYTHING THAT IS NOT A NUMBER IS REFUSED HERE, in words, rather
+    // than passed on for Supabase to answer with "Invalid phone number
+    // format (E.164 required)" -- which is a true sentence and a useless
+    // one to a parent holding a phone.
+    if (!raw) return say($('phoneMsg'), 'Please type your mobile number.');
+    if (/[^0-9+\-()\s]/.test(raw))
+      return say($('phoneMsg'), 'That has letters or symbols in it. '
+        + 'A mobile number is digits, and a + if it is not Malaysian.');
+    if (digits.length < 10 || digits.length > 15)
+      return say($('phoneMsg'), 'That is ' + digits.length + ' digits. '
+        + 'A Malaysian mobile number is 10 or 11, like 012 345 6789.');
     busy(btn, true, 'Sending…');
     api('/auth/v1/otp', { method: 'POST', body: JSON.stringify({ phone: phone }) })
       .then(function (r) {
         busy(btn, false);
-        if (!r.ok) return say($('phoneMsg'), reason(r, 'Could not send a code just now.'));
+        if (!r.ok) {
+          var m = reason(r, '');
+          if (/E\.?164|invalid phone/i.test(m))
+            m = 'That number was not accepted. Type it as 012 345 6789, '
+              + 'or with + and the country code if it is not Malaysian.';
+          return say($('phoneMsg'), m || 'Could not send a code just now.');
+        }
         window.__ikanPhone = phone;
         $('codeLede').textContent = 'We sent six digits to ' + phone
           + '. It is good for five minutes.';
@@ -285,7 +320,6 @@
     swimmers.forEach(function (sw) {
       var live = (sw.ikan_entries || []).filter(function (e) { return !e.withdrawn_at; });
       var names = live.map(function (e) { return eventsById[e.event_id] || 'Event'; });
-      var d = new Date(sw.dob + 'T00:00:00');
       var el = document.createElement('div');
       el.className = 'sw';
       el.innerHTML = '<div class="top"><div>'

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Ikan! Swim — info pack</title>
+<!--
+  ════════════════════════════════════════════════════════════════════════
+   ONE A4 PAGE, and that is a decision rather than a constraint.
+  ════════════════════════════════════════════════════════════════════════
+   This is forwarded through WhatsApp groups. It is read on a phone, as a
+   thumbnail first, by somebody who is also reading forty other messages.
+   A second page is a page nobody swipes to, so anything that will not fit
+   on the first is not in the pack at all -- it is on the website, and the
+   QR is how they get there.
+
+   Rendered by scripts/make-ikan-infopack.js, which prints this file to
+   print/Ikan-Swim-Infopack.pdf. Edit this, not the PDF.
+  ════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  @page { size: A4; margin: 0; }
+  :root{
+    --navy:#0C4A6E; --deep:#075985; --primary:#0EA5E9; --foam:#E0F2FE;
+    --text:#0F172A; --text-2:#475569; --border:#CFE8F8; --gold:#FBBF24;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{width:210mm;height:297mm;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+       color:var(--text);background:#fff;overflow:hidden}
+  img{display:block;max-width:100%}
+
+  .top{background:linear-gradient(160deg,#06456B 0%,#0C7BB3 55%,#22B8E6 100%);
+       color:#fff;padding:9mm 12mm 7mm;text-align:center;position:relative}
+  .top .mascot{width:42mm;margin:0 auto 2mm}
+  .eyebrow{display:inline-block;background:rgba(255,255,255,.18);border:0.4mm solid rgba(255,255,255,.4);
+           font-size:8pt;font-weight:900;letter-spacing:1.4pt;text-transform:uppercase;
+           padding:1.2mm 4mm;border-radius:20mm;margin-bottom:2mm}
+  h1{font-size:40pt;font-weight:900;letter-spacing:-1.6pt;line-height:.95}
+  h1 b{color:var(--gold)}
+  .claim{font-size:14pt;font-weight:900;margin-top:1mm}
+  .claim b{color:#FDE68A}
+  .wave{height:5mm;background:#fff;
+        -webkit-mask:radial-gradient(3mm at 50% 0,#0000 98%,#000) repeat-x 0 0/6mm 5mm;
+        mask:radial-gradient(3mm at 50% 0,#0000 98%,#000) repeat-x 0 0/6mm 5mm}
+
+  .body{padding:5mm 12mm 0}
+  .banner{background:var(--navy);color:#fff;border-radius:3mm;padding:4mm 5mm;text-align:center;margin-bottom:4mm}
+  .banner .big{font-size:15pt;font-weight:900;letter-spacing:-.4pt}
+  .banner .big em{font-style:normal;color:#FDE68A}
+  .banner .sm{font-size:9pt;opacity:.92;margin-top:1mm}
+
+  .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:2.5mm;margin-bottom:4mm}
+  .fact{border:0.4mm solid var(--border);border-radius:2.5mm;padding:2.5mm;text-align:center}
+  .fact .k{font-size:6.8pt;font-weight:900;letter-spacing:.8pt;text-transform:uppercase;color:var(--text-2)}
+  .fact .v{font-size:10.5pt;font-weight:900;color:var(--navy);margin-top:.6mm;line-height:1.2}
+
+  .medals{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm;margin-bottom:4mm}
+  .medal{border:0.4mm solid var(--border);border-radius:3mm;padding:3mm 2.5mm;text-align:center;background:#F7FCFF}
+  .medal img{width:28mm;margin:0 auto 1.5mm}
+  .medal .d{font-size:11pt;font-weight:900;color:var(--navy)}
+  .medal .w{font-size:7.6pt;color:var(--text-2);margin-top:1mm;line-height:1.35}
+
+  .two{display:grid;grid-template-columns:1fr 46mm;gap:5mm;align-items:start}
+  .notes p{font-size:8.6pt;color:var(--text-2);line-height:1.5;margin-bottom:2mm}
+  .notes b{color:var(--text)}
+  .bands{display:flex;flex-wrap:wrap;gap:1.5mm;margin:1.5mm 0 2.5mm}
+  .bands span{background:var(--foam);color:var(--deep);border-radius:1.5mm;
+              padding:1mm 2.2mm;font-size:7.6pt;font-weight:800}
+  .qr{border:0.5mm solid var(--navy);border-radius:3mm;padding:3mm;text-align:center}
+  .qr img{width:36mm;margin:0 auto 1.5mm}
+  .qr .t{font-size:8.4pt;font-weight:900;color:var(--navy);line-height:1.3}
+  .qr .u{font-size:8pt;font-weight:900;color:var(--primary);margin-top:1mm;word-break:break-all}
+
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:2.5mm;margin-top:4mm}
+  .st{border-top:0.8mm solid var(--primary);padding-top:2mm;font-size:7.4pt;
+      color:var(--text-2);line-height:1.4}
+  .st span{display:inline-flex;align-items:center;justify-content:center;
+           width:5mm;height:5mm;border-radius:1.5mm;background:var(--navy);color:#fff;
+           font-size:8pt;font-weight:900;margin-bottom:1mm}
+  .st b{display:block;font-size:8.6pt;color:var(--navy);margin-bottom:.8mm}
+
+  .foot{position:absolute;bottom:0;left:0;right:0;background:var(--navy);color:rgba(255,255,255,.85);
+        padding:3.5mm 12mm;font-size:7.8pt;display:flex;justify-content:space-between;gap:4mm}
+  .foot b{color:#fff}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <img class="mascot" src="../ikan/mascot.png" alt="" />
+  <div class="eyebrow">Perak Novice Swim Series</div>
+  <h1>Ikan<b>!</b> Swim</h1>
+  <div class="claim">I can kick. I can swim. <b>I can race.</b></div>
+</div>
+<div class="wave"></div>
+
+<div class="body">
+
+  <div class="banner">
+    <div class="big">No winners. <em>Only finishers.</em></div>
+    <div class="sm">No placings, no podium, nothing read out. Finish your length and the medal is yours.</div>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><div class="k">When</div><div class="v">Sun 31 Jan 2027<br>8:30am warm-up</div></div>
+    <div class="fact"><div class="k">Where</div><div class="v">Pusat Akuatik<br>Tuanku Zara</div></div>
+    <div class="fact"><div class="k">Entry</div><div class="v">RM120<br>per swimmer</div></div>
+    <div class="fact"><div class="k">Closes</div><div class="v">Sat 23 Jan 2027<br>300 swimmers only</div></div>
+  </div>
+
+  <div class="medals">
+    <div class="medal">
+      <img src="../ikan/badge-kick.png" alt="Ikan Kick!" />
+      <div class="d">25 m kick</div>
+      <div class="w">One length, kicking, holding the kickboard we hand you. Any kick. No fins.</div>
+    </div>
+    <div class="medal">
+      <img src="../ikan/badge-swim.png" alt="Ikan Swim!" />
+      <div class="d">25 m swim</div>
+      <div class="w">One length on their own. Any stroke at all. No board, no equipment.</div>
+    </div>
+    <div class="medal">
+      <img src="../ikan/badge-race.png" alt="Ikan Do It!" />
+      <div class="d">50 m race</div>
+      <div class="w">Two lengths from the block or deck, one stroke, without stopping.</div>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="notes">
+      <p><b>Who can join.</b> Any novice swimmer, boys and girls. No club, no coach and no
+        timing history needed. Take one event, two, or all three — the fee is the same.
+        Age is by <b>year of birth, as of 1 January 2027</b>, and the groups exist only to
+        build sensible heats.</p>
+      <div class="bands"><span>6 &amp; under</span><span>7–8</span><span>9–10</span><span>11–12</span><span>13 &amp; over</span></div>
+      <p><b>Nobody swims alone.</b> A Water Buddy — an adult swimmer — moves down the lane
+        alongside every heat of Ikan Kick! and Ikan Swim! There before anything goes wrong,
+        not after. For most of these children it is the first length they have swum in
+        front of anybody.</p>
+      <p><b>Every swimmer gets</b> an Ikan! swim cap, a finisher medal for each event they
+        complete, and their heat and lane in the portal before the day.</p>
+    </div>
+
+    <div class="qr">
+      <img src="../ikan/qr-register.png" alt="" />
+      <div class="t">Scan to enter,<br>or to sign back in</div>
+      <div class="u">ikan.mystarswim.com<br>/register</div>
+    </div>
+  </div>
+
+  <!-- The space between the notes and the footer was empty, and empty
+       space on a one-page pack is a question the pack is not answering.
+       This is the one a parent asks next: what actually happens if I
+       scan that. -->
+  <div class="steps">
+    <div class="st"><span>1</span><b>Scan or type the address</b>Name and mobile number. A six-digit
+      code arrives by SMS — there is no password to invent.</div>
+    <div class="st"><span>2</span><b>Add your swimmers</b>Name, date of birth, boy or girl, club if
+      they have one, and which events. One account holds a whole squad.</div>
+    <div class="st"><span>3</span><b>Pay</b>Transfer to the account shown and upload the slip.
+      We confirm it in the portal.</div>
+    <div class="st"><span>4</span><b>Swim</b>Heat, lane and reporting time appear in the portal
+      before the day. Turn up, and have a good morning.</div>
+  </div>
+
+</div>
+
+<div class="foot">
+  <div><b>Enquiries</b> +6012 366 6488 · starswimsb@gmail.com</div>
+  <div>Organised by <b>STAR SWIM SDN. BHD.</b> · 202501001260 (1602674-U)</div>
+</div>
+
+</body>
+</html>
