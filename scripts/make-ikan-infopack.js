@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-// print/ikan-infopack.html -> print/Ikan-Swim-Infopack.pdf
+// print/ikan-infopack.html -> print/Ikan-Do-It-Infopack.pdf
 //
 //   node scripts/make-ikan-infopack.js
 //
@@ -22,7 +22,7 @@ const fs = require('fs');
 (async () => {
   const { chromium } = require('playwright');
   const SRC = 'file://' + path.resolve(__dirname, '..', 'print', 'ikan-infopack.html');
-  const OUT = path.resolve(__dirname, '..', 'print', 'Ikan-Swim-Infopack.pdf');
+  const OUT = path.resolve(__dirname, '..', 'print', 'Ikan-Do-It-Infopack.pdf');
 
   const b = await chromium.launch();
   // A4 AT 96dpi, AND PRINT MEDIA. Measuring a print layout in a
@@ -85,6 +85,6 @@ const fs = require('fs');
   }
 
   fs.writeFileSync(OUT, buf);
-  console.log('print/Ikan-Swim-Infopack.pdf written — 1 page, '
+  console.log('print/Ikan-Do-It-Infopack.pdf written — 1 page, '
     + Math.round(buf.length / 1024) + ' KB.');
 })().catch(e => { console.error(e); process.exit(1); });

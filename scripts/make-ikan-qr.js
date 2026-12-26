@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-// The QR code that gets a parent to the Ikan! Swim entry form.
+// The QR code that gets a parent to the Ikan Do It! entry form.
 //
 //   node scripts/make-ikan-qr.js
 //

@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-//  Ikan! Swim — the registration portal
+//  Ikan Do It! — the registration portal
 // ─────────────────────────────────────────────────────────────────────────
 //  Plain JavaScript against Supabase's own REST endpoints, the same way
 //  parent/app.js works. No library, no build step: one file a browser
@@ -90,7 +90,7 @@
       year: 'numeric', timeZone: 'UTC' }) : '';
   }
 
-  var OFFLINE = 'Cannot reach Ikan! Swim. Check your connection and try again.';
+  var OFFLINE = 'Cannot reach Ikan Do It!. Check your connection and try again.';
 
   function api(path, opts) {
     opts = opts || {};
@@ -505,7 +505,12 @@
         + '<div>Account name · <b>' + esc(to.account_name || '—') + '</b></div>'
         + '<div class="row"><span>Account number · </span><b>' + esc(to.account_no)
           + '</b>' + copyBtn(to.account_no) + '</div>'
-        + (to.qr_path ? '<img src="' + esc(to.qr_path) + '" alt="DuitNow QR" />' : '')
+        + (to.qr_path
+            ? '<div class="qrwrap"><img src="' + esc(to.qr_path)
+              + '" alt="DuitNow QR for STAR SWIM SDN. BHD." />'
+              + '<div class="qrcap">DuitNow QR. On a phone, save this picture '
+              + 'and scan it from your gallery in your banking app.</div></div>'
+            : '')
         + '</div>'
       : '<div class="msg show warn">The bank details are not set yet. '
         + 'Message us below and we will send them to you, or try again shortly.</div>';
@@ -607,7 +612,7 @@
     messages.forEach(function (m) {
       var el = document.createElement('div');
       el.className = 'bubble ' + (m.from_admin ? 'them' : 'me');
-      el.innerHTML = '<div class="who">' + (m.from_admin ? esc(m.author || 'Ikan! Swim') : 'You')
+      el.innerHTML = '<div class="who">' + (m.from_admin ? esc(m.author || 'Ikan Do It!') : 'You')
         + ' · ' + shortDate(String(m.created_at).slice(0, 10)) + '</div>' + esc(m.body);
       box.appendChild(el);
     });

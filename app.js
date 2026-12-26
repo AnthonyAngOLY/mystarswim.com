@@ -21412,6 +21412,44 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
   // entered; the rest need a pay decision.
   const NEEDS_TIME = { no_checkin:'in', no_checkout:'out' };
 
+  // ── What kind of thing is this? ──────────────────────────────────────
+  //
+  // The pill is the only part of a row anybody reads at a glance, and it
+  // is NOT simply a.type. A session the office turned into medical leave
+  // reads "Medical leave"; one whose roster was wrong reads "Roster
+  // fixed". So the filter has to agree with the pill, and the only way to
+  // be sure of that is for both to come from one function. Worked out
+  // separately, picking "Absent" lists rows whose badge says otherwise,
+  // and the office stops trusting the filter -- which is worse than not
+  // having one.
+  //
+  // `key` is what the filter matches on and `label` is what a person
+  // reads. The minutes are deliberately not in the key: "Late check-in
+  // 10m" and "Late check-in 7m" are one thing to somebody filtering.
+  function pillOf(a){
+    const sh = shiftById[a.shift_id] || {};
+    const mins = sh.late_min>0 && sh.early_min>0 ? ` ${sh.late_min}m/${sh.early_min}m`
+               : sh.late_min>0  ? ` ${sh.late_min}m`
+               : sh.early_min>0 ? ` ${sh.early_min}m` : '';
+    const lv = a.resolution_action==='marked_as_leave'
+            && ((a.leave_types && a.leave_types.label) || '');
+    if(lv) return { key:'leave:'+lv, label:lv, plain:lv, lv:true, fixed:false };
+    if(a.resolution_action==='roster_corrected')
+      return { key:'roster_corrected', label:'Roster fixed', plain:'Roster fixed',
+               lv:false, fixed:true };
+    const base = LABEL[a.type] || a.type;
+    return { key:a.type, label:base+mins, plain:base, lv:false, fixed:false };
+  }
+
+  // The location as the row SHOWS it: the alert's own snapshot first, then
+  // the live session. Filtering on shift.location_id instead would quietly
+  // drop every alert whose session has since been removed, which is the
+  // half of them most likely to still need somebody.
+  function locNameOf(a){
+    const sh = shiftById[a.shift_id] || {};
+    return (a.shift_snapshot||{}).location_name || (locById[sh.location_id]||{}).name || '';
+  }
+
   // Function declarations, not consts: these are read from JSX above their
   // own position in the file, and a const read before its line throws at
   // render -- which is how this app went down on sign-in twice.
@@ -21600,6 +21638,49 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
     finally{ setBusy(false); }
   }
 
+  // ── Finding one alert among a hundred ───────────────────────────────
+  //
+  // Open/Resolved alone leaves the office reading every row to find the
+  // one coach, or every row to find which certificates are still owed.
+  const [q,setQ]       = useState('');
+  const [kind,setKind] = useState('all');
+  const [loc,setLoc]   = useState('all');
+
+  // Only the kinds actually present, so the list never offers a choice
+  // that returns nothing. Built from pillOf, so it offers exactly the
+  // words on the badges.
+  const kindOptions = useMemo(()=>{
+    const m = new Map();
+    (alerts||[]).forEach(a=>{ const p = pillOf(a); if(!m.has(p.key)) m.set(p.key, p.plain); });
+    return [...m.entries()].sort((x,y)=>String(x[1]).localeCompare(String(y[1])));
+  }, [alerts, shiftById]);
+
+  const locOptions = useMemo(()=>{
+    const set = new Set();
+    (alerts||[]).forEach(a=>{ const n = locNameOf(a); if(n) set.add(n); });
+    return [...set].sort((x,y)=>x.localeCompare(y));
+  }, [alerts, shiftById, locations]);
+
+  // The search box reads the whole row, not just the name: "MC" finds the
+  // certificates still owed, a location finds a bad morning at one pool.
+  // Whatever is on screen is what can be searched for.
+  const shown = useMemo(()=>{
+    const needle = q.trim().toLowerCase();
+    return (alerts||[]).filter(a=>{
+      if(kind!=='all' && pillOf(a).key!==kind) return false;
+      if(loc!=='all'  && locNameOf(a)!==loc)   return false;
+      if(!needle) return true;
+      const sh  = shiftById[a.shift_id] || {};
+      const emp = empById[a.crew_id] || {};
+      return [emp.full_name, emp.staff_id, pillOf(a).plain, locNameOf(a), catOf(a, sh),
+              REASON_LABEL[a.worker_reason_code], a.worker_reason, a.remark]
+        .filter(Boolean).join(' ').toLowerCase().includes(needle);
+    });
+  }, [alerts, q, kind, loc, shiftById, empById, locById, catById]);
+
+  const filtering = !!q.trim() || kind!=='all' || loc!=='all';
+  const clear = ()=>{ setQ(''); setKind('all'); setLoc('all'); };
+
   const openCount = (alerts||[]).filter(a=>a.status==='open').length;
 
   return <div className="card">
@@ -21614,12 +21695,44 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
       <button className="btn btn-ghost small" style={{marginLeft:'auto'}} onClick={onRefresh}>↻ Refresh</button>
     </div>
 
+    {!!(alerts||[]).length && <div style={{display:'flex',gap:8,alignItems:'center',
+         flexWrap:'wrap',marginBottom:12,paddingBottom:12,borderBottom:'1px solid #E2E8F0'}}>
+      <input className="input small" value={q} onChange={e=>setQ(e.target.value)}
+        placeholder="Search a name, a pool, a reason or a note…"
+        style={{width:280,maxWidth:'100%'}} />
+      <select className="input small" value={kind} onChange={e=>setKind(e.target.value)}
+        style={{width:'auto'}}>
+        <option value="all">Every kind</option>
+        {kindOptions.map(([k,label])=><option key={k} value={k}>{label}</option>)}
+      </select>
+      {locOptions.length>1 && <select className="input small" value={loc}
+        onChange={e=>setLoc(e.target.value)} style={{width:'auto'}}>
+        <option value="all">Everywhere</option>
+        {locOptions.map(n=><option key={n} value={n}>{n}</option>)}
+      </select>}
+      {filtering && <>
+        <span className="small subtle">{shown.length} of {alerts.length}</span>
+        <button className="btn btn-ghost small" onClick={clear}>Clear</button>
+      </>}
+    </div>}
+
     {!(alerts||[]).length && <div className="small subtle" style={{padding:'22px 0'}}>
       {filter==='open' ? 'Nothing needs attention. Alerts appear here when someone is late, leaves early, misses a punch or checks in from the wrong place.'
                        : 'Nothing resolved yet.'}
     </div>}
 
-    {!!(alerts||[]).length && <div className="table-wrap"><table className="table">
+    {/* A filtered-to-nothing screen must NOT say "nothing needs
+        attention". That sentence means the work is done, and read after a
+        search it says the opposite of the truth: there are alerts, they
+        are simply not these. */}
+    {!!(alerts||[]).length && !shown.length && <div className="small subtle" style={{padding:'22px 0'}}>
+      No alert matches that. There {alerts.length===1?'is':'are'} still {alerts.length}
+      {' '}{filter==='open'?'open':'resolved'} {alerts.length===1?'alert':'alerts'} on this
+      screen. <a href="#" onClick={e=>{e.preventDefault();clear();}}>Clear the filters</a> to see
+      {alerts.length===1?' it':' them'}.
+    </div>}
+
+    {!!shown.length && <div className="table-wrap"><table className="table">
       <thead><tr>
         <th style={{width:200}}>Worker</th>
         <th style={{width:130}}>Alert</th>
@@ -21636,16 +21749,12 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
         <th>Reason given</th>
         <th style={{width:200}}>Outcome</th>
       </tr></thead>
-      <tbody>{(alerts||[]).map(a=>{
+      <tbody>{shown.map(a=>{
         const sh  = shiftById[a.shift_id] || {};
         const emp = empById[a.crew_id] || {};
         const loc = locById[sh.location_id] || {};
         const sn  = snap(a);
         const bad = a.type==='absent' || a.type==='no_checkin';
-        // The minutes belong next to the label, not on their own line.
-        const mins = sh.late_min>0 && sh.early_min>0 ? ` ${sh.late_min}m/${sh.early_min}m`
-                   : sh.late_min>0  ? ` ${sh.late_min}m`
-                   : sh.early_min>0 ? ` ${sh.early_min}m` : '';
         const reason = [REASON_LABEL[a.worker_reason_code], a.worker_reason]
                          .filter(Boolean).join(' — ');
         const note   = a.remark || '';
@@ -21666,10 +21775,8 @@ function AttendanceAlertsView({ alerts, shifts, locations, employees, categories
               anybody reads at a glance. Blue, because neither of these
               two outcomes is a pay decision. */}
           {(()=>{
-            const lv = a.resolution_action==='marked_as_leave'
-              && ((a.leave_types && a.leave_types.label) || '');
-            const fixed = a.resolution_action==='roster_corrected';
-            const text = lv || (fixed ? 'Roster fixed' : (LABEL[a.type]||a.type)+mins);
+            const pill = pillOf(a);
+            const lv = pill.lv && pill.label, fixed = pill.fixed, text = pill.label;
             const c = (lv || fixed) ? { fg:'#1D4ED8', bg:'#EFF6FF', bd:'#BFDBFE' }
                     : bad ? { fg:'#DC2626', bg:'#FFF1F1', bd:'#FCA5A5' }
                     :       { fg:'#B45309', bg:'#FFFBEB', bd:'#FCD34D' };

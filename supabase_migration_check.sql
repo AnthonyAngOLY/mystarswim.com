@@ -857,7 +857,7 @@ select part, action, state, name, detail
     --     supabase_signin_test_account.sql       a number the sign-in will answer
     --
     --   ANOTHER DATABASE ENTIRELY -- not a tool, and not missing:
-    --     supabase_ikan_schema.sql       the Ikan! Swim meet. It belongs to
+    --     supabase_ikan_schema.sql       the Ikan Do It! meet. It belongs to
     --                                    the separate Supabase project for the
     --                                    Perak Novice Swim Series, which is the
     --                                    whole point of that project: a sign-in

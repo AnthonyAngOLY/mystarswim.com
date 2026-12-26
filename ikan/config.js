@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-//  Ikan! Swim — which database this app talks to
+//  Ikan Do It! — which database this app talks to
 // ─────────────────────────────────────────────────────────────────────────
 //  A DIFFERENT PROJECT FROM THE ACADEMY'S, and that is the whole point.
 //  A sign-in code issued here cannot open mystarswim.com, because there

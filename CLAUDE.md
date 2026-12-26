@@ -382,6 +382,45 @@ the old one needs nothing undone — it becomes current, so it leaves the
 list, so the remark goes — and why a syllabus somebody pointed at by
 mistake and never ticked never appears at all.
 
+## Ikan Do It! — the meet, and where its exclamation mark goes
+
+The meet is **Ikan Do It!** It was *Ikan! Swim* until 26 December, and
+the change was about sound, not spelling: a bang in the middle of a
+phrase stops the reader dead on the first word — "Ikan!!! Swim" — and
+then makes them start again. It does not roll.
+
+So the rule, everywhere: **the exclamation mark ends the phrase or it
+is not there.**
+
+| | |
+|---|---|
+| The meet | **Ikan Do It!** |
+| The series | Perak Novice Swim Series |
+| The three events | **Ikan Kick!** (25 m kick) · **Ikan Swim!** (25 m) · **Ikan Race!** (50 m) |
+| The claim | From "I can't" to Ikan! |
+| The tagline | I can kick. I can swim. I can race. |
+| Where it lives | `ikan.mystarswim.com`, its own Supabase project, `ikan/` in this repo |
+
+`tests/ikan.test.js` fails if any line of the page puts "Ikan!" in
+front of more words on the same line, which is the shape that was
+rejected. It also fails if the three event names are missing from the
+page text.
+
+**The tagline is not a list of the events.** It happens to match them
+now; it did not before and may not again. It is the three words a child
+says, in the order they say them, and it is not rewritten to track
+whatever the events are called.
+
+**The event codes did not change.** The 50 m is still `doit` in
+`ikan_events.code` even though it now reads *Ikan Race!*, the same way
+the syllabus keeps `grading_programs`: rename the labels, never the
+keys. The label lives in the database, so renaming an event again is
+one `update` and no deploy.
+
+**The badge artwork reads IKAN KICK!, IKAN SWIM! and IKAN RACE!** — all
+three now agree with the words, which they did not between 23 and 26
+December. Nothing needs redrawing.
+
 ## The company's own particulars
 
 Kept here because they are asked for constantly — invoices, LHDN
@@ -405,6 +444,8 @@ alone.
 | Employer number | E9617129307 |
 | SST number | none registered |
 | MSIC code | 85411 — sports and recreation education |
+| Bank | **Maybank**, Ipoh Garden branch |
+| Bank account | **558172787025**, in the name STAR SWIM SDN. BHD. |
 | Business email | starswimsb@gmail.com |
 | Class enquiries | 012 253 9655 |
 | Anthony | 012 524 3477 |
@@ -471,9 +512,24 @@ name in place in all three sources `terms_for()` glues together —
 `scheduler_lesson_types.terms_content` — and leaves every other word
 alone.
 
-**Not recorded here, deliberately:** the Maybank account number. A
-payment instrument does not belong in version control, and nothing in
-this repository needs it. It lives wherever the finance documents live.
+**The bank account is recorded here, on Anthony's instruction**, 26
+December. This reverses what this section said before, which was that a
+payment instrument does not belong in version control. He was told
+before deciding that this repository is **public on GitHub** — so the
+account number is world-readable, indexed and scrapeable — and he
+decided it goes in anyway. It is the account a customer is asked to pay
+into, not a credential: it authorises nothing, and it is already on
+every invoice the system prints.
+
+What it still does **not** change: nobody signs in with it, and it is
+not a secret in the sense the Twilio keys are. Those stay out.
+
+**The running app does not read it from here.** Ikan Do It! serves its bank
+block from one row of `ikan_settings`, so the account can change
+without a deploy, and the Pay card says the details are not set rather
+than showing a panel with nothing in it. The number above is the record
+for invoices, forms and provider sign-ups. If the two ever disagree,
+the database is what parents actually see — fix that first, then this.
 
 ### Twilio
 

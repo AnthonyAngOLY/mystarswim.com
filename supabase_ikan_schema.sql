@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════
---  Ikan! Swim — the whole database, first file
+--  Ikan Do It! — the whole database, first file
 -- ════════════════════════════════════════════════════════════════════════
 --  Run this whole file in the SQL editor of the IKAN PROJECT. Safe to
 --  re-run. It creates every table the meet needs, turns row security on
@@ -86,7 +86,7 @@ $$;
 create table if not exists ikan_settings (
   id                 boolean primary key default true check (id),
   series_code        text        not null default 'IK2701',
-  meet_name          text        not null default 'Ikan! Swim',
+  meet_name          text        not null default 'Ikan Do It!',
   meet_date          date,
   report_time        time,
   venue_name         text,
@@ -130,7 +130,7 @@ insert into ikan_events (code, label, distance_m, sort_order, blurb) values
    'One length, kicking, holding the kickboard handed out at the start. Any kick. No fins.'),
   ('swim','Ikan Swim!',25,2,
    'One length unassisted. Any stroke at all. No board and no equipment.'),
-  ('doit','Ikan Do It!',50,3,
+  ('doit','Ikan Race!',50,3,
    'Two lengths from the block or the deck, one recognisable stroke, without stopping.')
 on conflict (code) do update
   set label = excluded.label, distance_m = excluded.distance_m,

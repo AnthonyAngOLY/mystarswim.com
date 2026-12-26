@@ -5630,7 +5630,7 @@ const FILES = [
 
   // ══ ANOTHER DATABASE ENTIRELY ════════════════════════════════════════
   // supabase_ikan_schema.sql belongs to the SEPARATE Supabase project for
-  // the Ikan! Swim meet. It is installed here, at the end, beside eighty
+  // the Ikan Do It! meet. It is installed here, at the end, beside eighty
   // academy migrations, because every name in it is prefixed ikan_ and so
   // nothing collides -- and because the alternative is checking it by
   // reading, which is how min(uuid) and a revoke that stripped

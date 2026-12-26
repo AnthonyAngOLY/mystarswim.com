@@ -6175,6 +6175,149 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('it did not fall back to the session\'s own category: ' + r);
   });
 
+  // ── Finding one alert among a hundred ───────────────────────────────
+  //
+  // The screen had Open and Resolved and nothing else, so answering "has
+  // Fakhri still not checked out anywhere?" or "whose MC is still owed?"
+  // meant reading every row.
+  const mountMany = () => page.evaluate(() => {
+    let host = document.getElementById('al-host');
+    if (host) host.remove();
+    host = document.createElement('div'); host.id = 'al-host';
+    document.body.appendChild(host);
+    const sn = (d, loc) => ({ shift_date: d, start_time: '15:30:00',
+                              end_time: '16:30:00', location_name: loc,
+                              category_name: 'Regular' });
+    ReactDOM.createRoot(host).render(React.createElement(AttendanceAlertsView, {
+      alerts: [
+        { id:'a1', crew_id:'e1', shift_id:'s1', type:'no_checkout', status:'open',
+          raised_at:'2026-12-23T08:00:00Z', shift_snapshot: sn('2026-12-23','MSN GYM') },
+        { id:'a2', crew_id:'e2', shift_id:'s2', type:'no_checkout', status:'open',
+          raised_at:'2026-12-23T08:00:00Z', shift_snapshot: sn('2026-12-23','KLABZWW') },
+        // Raised as an absence, SETTLED as medical leave. Its badge reads
+        // "Medical leave", so the filter must find it under that and not
+        // under "Absent" -- the two must not disagree.
+        { id:'a3', crew_id:'e3', shift_id:'s3', type:'absent', status:'open',
+          resolution_action:'marked_as_leave', leave_types:{ label:'Medical leave' },
+          remark:'MC documentation required',
+          raised_at:'2026-12-23T08:00:00Z', shift_snapshot: sn('2026-12-23','PATZ') },
+        { id:'a4', crew_id:'e4', shift_id:'s4', type:'late', status:'open',
+          raised_at:'2026-12-23T08:00:00Z', shift_snapshot: sn('2026-12-23','PATZ') }
+      ],
+      shifts: ['s1','s2','s3','s4'].map((id,i)=>({ id, crew_id:'e'+(i+1),
+        shift_date:'2026-12-23', start_time:'15:30', end_time:'16:30',
+        location_id:'loc'+(i+1), category_id:'cat1', is_void:false })),
+      locations: [{ id:'loc1', name:'MSN GYM' }, { id:'loc2', name:'KLABZWW' },
+                  { id:'loc3', name:'PATZ' }, { id:'loc4', name:'PATZ' }],
+      categories: [{ id:'cat1', name:'Regular' }],
+      employees: [{ id:'e1', full_name:"Mohd Fakhri bin Ma'amon" },
+                  { id:'e2', full_name:'Sally Lim Sze Nee' },
+                  { id:'e3', full_name:'Khor Yong Ein' },
+                  { id:'e4', full_name:'Chuah Wei Tong' }],
+      filter:'open', setFilter: () => {},
+      resolveAlert: async () => {}, enterPunch: async () => {}, onRefresh: async () => {}
+    }));
+    return true;
+  });
+
+  const rowsNow = () => page.evaluate(() => {
+    const heads = [...document.querySelectorAll('#al-host thead th')].map(e => e.textContent.trim());
+    const w = heads.indexOf('Worker'), k = heads.indexOf('Alert');
+    return [...document.querySelectorAll('#al-host tbody tr')].map(tr => {
+      const td = tr.querySelectorAll('td');
+      return { who: (td[w] || {}).textContent || '', kind: (td[k] || {}).textContent || '' };
+    });
+  });
+  const typeSearch = async (text) => {
+    await page.fill('#al-host input', text);
+    await page.waitForTimeout(350);
+  };
+  const pickKind = async (label) => {
+    await page.selectOption('#al-host select >> nth=0', { label });
+    await page.waitForTimeout(350);
+  };
+
+  await step('searching a name narrows the alerts to that person', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    if ((await rowsNow()).length !== 4)
+      throw new Error('the four alerts did not list to begin with');
+    await typeSearch('fakhri');
+    const r = await rowsNow();
+    if (r.length !== 1) throw new Error('expected one row, saw ' + r.length
+      + ': ' + JSON.stringify(r.map(x => x.who)));
+    if (!/Fakhri/.test(r[0].who)) throw new Error('it kept the wrong person: ' + r[0].who);
+  });
+
+  await step('the search reads the whole row, so "MC" finds the certificates still owed', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    await typeSearch('MC documentation');
+    const r = await rowsNow();
+    if (r.length !== 1 || !/Khor/.test(r[0].who))
+      throw new Error('a search of the note did not find it: '
+        + JSON.stringify(r.map(x => x.who)));
+  });
+
+  await step('filtering by kind agrees with the badge on every row it keeps', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    await pickKind('No check-out');
+    let r = await rowsNow();
+    if (r.length !== 2)
+      throw new Error('expected both missed check-outs, saw ' + r.length);
+    // THE POINT. A filter that keeps rows whose badge says something else
+    // is worse than no filter: the office stops believing the screen.
+    for (const row of r)
+      if (!/No check-out/.test(row.kind))
+        throw new Error('kept a row whose badge reads ' + JSON.stringify(row.kind)
+          + ' — the filter and the pill have drifted apart');
+  });
+
+  await step('an absence settled as medical leave is found under Medical leave, not Absent', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    const opts = await page.evaluate(() =>
+      [...document.querySelectorAll('#al-host select')[0].options].map(o => o.textContent.trim()));
+    if (!opts.includes('Medical leave'))
+      throw new Error('the kinds offered do not include what the badges say: '
+        + JSON.stringify(opts));
+    if (opts.includes('Absent'))
+      throw new Error('it offers "Absent", but no row\'s badge reads Absent — '
+        + 'that choice returns nothing: ' + JSON.stringify(opts));
+    await pickKind('Medical leave');
+    const r = await rowsNow();
+    if (r.length !== 1 || !/Khor/.test(r[0].who))
+      throw new Error('Medical leave did not find the one settled as leave: '
+        + JSON.stringify(r.map(x => x.who + '/' + x.kind)));
+  });
+
+  await step('filtering to nothing does not claim the work is done', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    await typeSearch('zzzzz nobody');
+    const r = await rowsNow();
+    if (r.length) throw new Error('it kept rows that match nothing');
+    const said = await page.evaluate(() => document.getElementById('al-host').textContent);
+    if (/Nothing needs attention/i.test(said))
+      throw new Error('a filtered-to-nothing screen says "Nothing needs attention", '
+        + 'which is the opposite of the truth — there are four open alerts');
+    if (!/still 4/.test(said))
+      throw new Error('it does not say how many are still there: '
+        + JSON.stringify(said.slice(0, 220)));
+  });
+
+  await step('Clear puts every alert back', async () => {
+    await mountMany();
+    await page.waitForTimeout(500);
+    await typeSearch('fakhri');
+    if ((await rowsNow()).length !== 1) throw new Error('the search did not narrow');
+    await page.locator('#al-host button').filter({ hasText: 'Clear' }).first().click();
+    await page.waitForTimeout(350);
+    if ((await rowsNow()).length !== 4)
+      throw new Error('Clear did not bring the other three back');
+  });
+
   await step('every review dialog opens on pay treatment, at no deduction', async () => {
     // Anthony's rule, and it replaced three different layouts: an absence
     // opened on pay treatment, a missed check-out on a checkbox and a

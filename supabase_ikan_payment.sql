@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════
---  Ikan! Swim — confirming an entry, and paying for it
+--  Ikan Do It! — confirming an entry, and paying for it
 -- ════════════════════════════════════════════════════════════════════════
 --  Run this whole file in the SQL editor of the IKAN PROJECT, after
 --  supabase_ikan_schema.sql. Safe to re-run.

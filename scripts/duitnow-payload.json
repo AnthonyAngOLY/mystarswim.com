@@ -1,0 +1,7 @@
+{
+  "sha256": "8bf026f89b2fd69b62784a72444f82bf157055fce1404bad0f46e87c2afa8c54",
+  "issuedBy": "Maybank",
+  "receivedFrom": "Anthony, 26 December 2026, as Star_Swim_DuitNow_QR_Ai.pdf",
+  "merchant": "STAR SWIM",
+  "note": "SHA-256 of the EMVCo payload read out of ikan/duitnow-qr.png. Both scripts/make-ikan-duitnow-card.js and tests/files.test.js check against this, so there is ONE place to change when Maybank issues a new code -- and changing it is a deliberate act, not a side effect of re-exporting a picture. Do not update it to make a test pass. Update it only when you know who issued the new code, and verify with: node scripts/decode-qr.js ikan/duitnow-qr.png"
+}

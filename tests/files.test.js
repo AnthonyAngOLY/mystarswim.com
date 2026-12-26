@@ -461,5 +461,80 @@ step('every view in app.js belongs to one of the two sides', () => {
       + 'console to say why.');
 });
 
+// ── The DuitNow code is the one picture whose CONTENT is the point ──────
+//
+// Everything else in ikan/ can be recropped, recoloured or re-exported
+// and the worst case is that it looks wrong. This one pays money. A
+// resize that blurs a module, a logo dropped in the middle, a "helpful"
+// palette reduction -- any of those can leave a file that still looks
+// exactly like a QR code and no longer reaches Star Swim's account, and
+// nothing on the page would say so.
+//
+// So the test does not compare bytes, which would fail on any harmless
+// re-export. It decodes the picture the way a banking app would and
+// checks the payload that comes out: the merchant, the currency, the
+// country, and the EMVCo checksum that proves the rest is intact.
+//
+// The fingerprint below is of the payload read out of the file Anthony
+// uploaded on 26 December 2026. If Maybank ever issues a new code this
+// will fail, which is correct -- a new account is exactly the thing
+// somebody must look at rather than wave through.
+step('the DuitNow code still carries the payload Maybank issued', () => {
+  const { PNG } = require('pngjs');
+  const jsQR = require('jsqr');
+  const crypto = require('crypto');
+
+  const file = path.join(ROOT, 'ikan', 'duitnow-qr.png');
+  if (!fs.existsSync(file))
+    throw new Error('ikan/duitnow-qr.png is gone — the Pay card points at it');
+  const png = PNG.sync.read(fs.readFileSync(file));
+  const found = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+  if (!found)
+    throw new Error('nothing decodes from ikan/duitnow-qr.png. It may still look '
+      + 'like a QR code; no banking app will read it');
+
+  const data = found.data;
+  // ONE place holds this, shared with scripts/make-ikan-duitnow-card.js,
+  // so a new code is changed once and deliberately rather than drifting
+  // between a script and a test until they disagree.
+  const EXPECT = require(path.join(ROOT, 'scripts', 'duitnow-payload.json'));
+  const got = crypto.createHash('sha256').update(data, 'utf8').digest('hex');
+
+  // CRC-16/CCITT-FALSE over everything but the last four characters, which
+  // are the checksum itself. This is EMVCo's own rule.
+  let crc = 0xFFFF;
+  const body = data.slice(0, -4);
+  for (let i = 0; i < body.length; i++) {
+    crc ^= body.charCodeAt(i) << 8;
+    for (let b = 0; b < 8; b++)
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  const want = crc.toString(16).toUpperCase().padStart(4, '0');
+  if (want !== data.slice(-4))
+    throw new Error('the EMVCo checksum does not recompute (' + want + ' vs '
+      + data.slice(-4) + ') — the payload is damaged');
+
+  if (!/5909STAR SWIM/.test(data))
+    throw new Error('the code no longer names STAR SWIM as the merchant');
+  if (!/5303458/.test(data))
+    throw new Error('the currency is no longer 458 (Malaysian ringgit)');
+  if (!/5802MY/.test(data))
+    throw new Error('the country is no longer MY');
+
+  if (got !== EXPECT.sha256)
+    throw new Error('the code decodes, and the checksum is sound, but it is NOT '
+      + 'the one Maybank issued for this account. Somebody has replaced it. '
+      + 'Run: node scripts/decode-qr.js ikan/duitnow-qr.png — and do not update '
+      + 'this fingerprint until you know who issued the new one');
+});
+
+// The Pay card points at an absolute URL on purpose. ikan.mystarswim.com
+// rewrites /* to /ikan/*, so a path beginning /ikan/ would become
+// /ikan/ikan/ on the subdomain -- the exact 404 the Register button hit.
+step('the themed card and the plain code are both on disk', () => {
+  for (const f of ['ikan/duitnow-qr.png', 'ikan/duitnow-card.png', 'ikan/duitnow-card.webp'])
+    if (!exists(f)) throw new Error(f + ' is missing');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);

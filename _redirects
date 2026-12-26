@@ -44,7 +44,7 @@ http://attendance.mystarswim.com/*    /attendance/:splat   200!
 https://app.mystarswim.com/*          /parent/:splat       200!
 http://app.mystarswim.com/*           /parent/:splat       200!
 
-#  ikan.mystarswim.com is the Ikan! Swim meet -- the Perak Novice Series
+#  ikan.mystarswim.com is the Ikan Do It! meet -- the Perak Novice Series
 #  fun meet -- and it is a world of its own: its own database, its own
 #  sign-in, its own accounts. Nothing about it touches the academy.
 #

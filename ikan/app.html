@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>Ikan! Swim — register</title>
+<title>Ikan Do It! — register</title>
 <meta name="robots" content="noindex" />
 <link rel="icon" href="./logo.png" />
 <style>
@@ -105,7 +105,14 @@
   .bank{background:var(--foam);border-radius:12px;padding:13px 15px;margin-top:12px}
   .bank div{font-size:14px;margin:3px 0}
   .bank b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px}
-  .bank img{width:150px;margin:10px auto 0;border-radius:8px;background:#fff;padding:6px}
+  /* The parent is reading this ON their phone, so they cannot point a
+     camera at it. What they can do is save the picture and use their
+     banking app's "scan from gallery". That needs the code big enough
+     to recognise and sharp enough to survive the save, not a thumbnail. */
+  .bank .qrwrap{margin:12px auto 0;max-width:240px}
+  .bank .qrwrap img{display:block;width:100%;height:auto;border-radius:10px;
+                    background:#fff;padding:8px;image-rendering:pixelated}
+  .bank .qrcap{font-size:12.5px;color:var(--text-2);margin-top:7px;line-height:1.45}
   /* A twelve-digit account number typed from memory into a banking app is
      the likeliest way a payment goes astray, and a transfer to the wrong
      account is not something we can undo from here. So both the number
@@ -146,8 +153,7 @@
 <body>
 
 <header>
-  <div class="hd"><img src="./logo.png" alt="" /><span class="nm">Ikan<b>!</b> Swim</span></div>
-  <div class="tagline">From &ldquo;I can&rsquo;t&rdquo; to <b>Ikan!</b></div>
+  <div class="hd"><img src="./logo.png" alt="" /><span class="nm">Ikan Do It<b>!</b></span></div>
   <div class="sub" id="meetline">Perak Novice Swim Series</div>
 </header>
 

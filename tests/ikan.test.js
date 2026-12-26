@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-// The Ikan! Swim page: the three things about it that can break silently.
+// The Ikan Do It! page: the three things about it that can break silently.
 //
 //   node tests/ikan.test.js          (no mock -- it is a static file)
 //
@@ -224,32 +224,48 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     const { ctx, p } = await open(1280, 900);
     const txt = await p.evaluate(() => document.body.innerText);
     await ctx.close();
-    const missing = ['Ikan Kick!', 'Ikan Swim!', 'Ikan Do It!']
+    const missing = ['Ikan Kick!', 'Ikan Swim!', 'Ikan Race!']
       .filter(n => !txt.includes(n));
-    // "Ikan Race!" was the third medal's name until Anthony changed it:
-    // Ikan Do It reads aloud as "I can do it", which is the point, and
-    // Ikan Race does not. The badge artwork still carries the old name
-    // in pixels and cannot be edited, so the picture and the words
-    // disagree until the emblem is redrawn -- but nothing WRITTEN may
-    // say the old name, or they would disagree twice over.
-    if (/Ikan Race/i.test(txt))
-      throw new Error('the page text still says "Ikan Race!". The third medal is '
-        + '"Ikan Do It!" -- the badge image keeps the old lettering until the '
-        + 'artwork is redrawn, and that is the only place it may appear');
     // They appear in the artwork too, but artwork is pixels: a page that
     // never writes the names cannot be searched, read aloud, or quoted.
     if (missing.length)
       throw new Error(missing.join(', ') + ' appear nowhere in the page text');
+    if (!txt.includes('Ikan Do It!'))
+      throw new Error('the meet is "Ikan Do It!" and the page never says so');
+  });
+
+  // ── Where the exclamation mark goes ─────────────────────────────────
+  //
+  // The meet was "Ikan! Swim" and Anthony changed it because of how it
+  // SOUNDS: a bang in the middle of a phrase makes the reader stop dead
+  // on the first word -- "Ikan!!! Swim" -- and then carry on. It does not
+  // roll. So the mark ends the phrase or it is not there: Ikan Do It!,
+  // Ikan Kick!, Ikan Swim!, Ikan Race!.
+  //
+  // Checked line by line rather than over the whole text, so that a line
+  // may legitimately END on "Ikan!" with a new sentence beginning on the
+  // next. What is banned is "Ikan!" with more words after it ON THE SAME
+  // LINE, which is exactly the shape that was rejected.
+  await step('the exclamation mark never lands in the middle of a phrase', async () => {
+    const { ctx, p } = await open(1280, 900);
+    const lines = await p.evaluate(() => document.body.innerText.split('\n'));
+    await ctx.close();
+    const bad = lines.map(l => l.trim()).filter(l => /Ikan!\s+\S/.test(l));
+    if (bad.length)
+      throw new Error('the bang is mid-phrase in ' + bad.length + ' place(s), e.g. '
+        + JSON.stringify(bad[0]) + '. It ends the phrase or it is not there — '
+        + '"Ikan! Swim" is the spelling that was rejected for how it reads aloud');
   });
 
   await step('the tagline still rolls', async () => {
     const { ctx, p } = await open(1280, 900);
     const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
     await ctx.close();
-    // Renaming the third medal to Ikan Do It! invites somebody to "fix"
-    // this line to match it. It is not a list of the medals. It is the
-    // three words a child says, in the order they say them, and it was
-    // left alone on purpose.
+    // The three medals now ARE Kick, Swim and Race, so this line and the
+    // badges happen to agree -- but that is a coincidence, not a rule.
+    // It is the three words a child says, in the order they say them,
+    // and it does not get rewritten to track whatever the medals are
+    // called next.
     if (!/I can kick\. I can swim\. I can race\./i.test(txt))
       throw new Error('the tagline has been changed. It reads "I can kick. I can '
         + 'swim. I can race." and it stays that way -- it rolls, which is its '
@@ -262,7 +278,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
   // these run with no network, no Supabase and no cost -- and so they
   // keep working when the meet is over and the project is archived.
   const PUBLIC_INFO = {
-    series_code: 'IK2701', meet_name: 'Ikan! Swim',
+    series_code: 'IK2701', meet_name: 'Ikan Do It!',
     meet_date: '2027-01-31', report_time: '08:30:00',
     venue_name: 'Pusat Akuatik Tuanku Zara', venue_note: 'Indoor pool, Stadium',
     entries_close: '2027-01-23', entry_fee_cents: 12000,
@@ -271,7 +287,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     events: [
       { id: 'e1', code: 'kick', label: 'Ikan Kick!', distance_m: 25, blurb: 'One length, kicking.' },
       { id: 'e2', code: 'swim', label: 'Ikan Swim!', distance_m: 25, blurb: 'One length unassisted.' },
-      { id: 'e3', code: 'doit', label: 'Ikan Do It!', distance_m: 50, blurb: 'Two lengths, no stopping.' }
+      { id: 'e3', code: 'doit', label: 'Ikan Race!', distance_m: 50, blurb: 'Two lengths, no stopping.' }
     ],
     age_groups: [{ label: '6 & under', min_age: 0, max_age: 6 },
                  { label: '7–8', min_age: 7, max_age: 8 },
