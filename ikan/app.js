@@ -446,6 +446,43 @@
   }
 
   // ── Paying ────────────────────────────────────────────────────────
+
+  // One tap instead of twelve digits. clipboard.writeText needs a secure
+  // context and a user gesture; both hold here, but an older phone can
+  // still refuse, so the fallback selects the text so it can be copied by
+  // hand rather than leaving the parent with a button that does nothing.
+  function copyBtn(value) {
+    if (!value) return '';
+    return '<button type="button" class="cp" data-copy="' + esc(value) + '">Copy</button>';
+  }
+
+  function copyClicked(ev) {
+    var b = ev.target.closest && ev.target.closest('.cp');
+    if (!b) return;
+    var value = b.getAttribute('data-copy') || '';
+    function done() {
+      b.textContent = 'Copied';
+      b.classList.add('done');
+      setTimeout(function () { b.textContent = 'Copy'; b.classList.remove('done'); }, 1600);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(done, function () { selectInstead(b); });
+    } else selectInstead(b);
+  }
+
+  function selectInstead(b) {
+    var target = b.previousElementSibling || b.parentNode;
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(target);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      b.textContent = 'Select and copy';
+      setTimeout(function () { b.textContent = 'Copy'; }, 2600);
+    } catch (e) { b.textContent = 'Copy by hand'; }
+  }
+
   function drawPay() {
     var st = status || {};
     var on = !!st.submitted_at && swimmers.length > 0;
@@ -454,7 +491,7 @@
 
     var owing = Math.max(0, (st.due_cents || 0) - (st.paid_cents || 0));
     $('payAmount').textContent = money(owing);
-    $('payRef').textContent = st.reference || '';
+    $('payRef').innerHTML = esc(st.reference || '') + copyBtn(st.reference || '');
     if (!$('slipAmt').value) $('slipAmt').value = (owing / 100).toFixed(2);
 
     var to = st.pay_to || {};
@@ -466,7 +503,8 @@
       ? '<div class="bank">'
         + '<div>Bank · <b>' + esc(to.bank_name || '—') + '</b></div>'
         + '<div>Account name · <b>' + esc(to.account_name || '—') + '</b></div>'
-        + '<div>Account number · <b>' + esc(to.account_no) + '</b></div>'
+        + '<div class="row"><span>Account number · </span><b>' + esc(to.account_no)
+          + '</b>' + copyBtn(to.account_no) + '</div>'
         + (to.qr_path ? '<img src="' + esc(to.qr_path) + '" alt="DuitNow QR" />' : '')
         + '</div>'
       : '<div class="msg show warn">The bank details are not set yet. '
@@ -652,6 +690,9 @@
   }
 
   // ── Wiring ────────────────────────────────────────────────────────
+  // Delegated: the Pay card is redrawn on every refresh, so a listener
+  // bound to the buttons themselves would be lost each time.
+  document.addEventListener('click', copyClicked);
   $('sendBtn').addEventListener('click', sendCode);
   $('verifyBtn').addEventListener('click', verifyCode);
   $('backBtn').addEventListener('click', function () { show('s-phone'); });

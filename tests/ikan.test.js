@@ -362,6 +362,130 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     });
   });
 
+  // ══ THE PAY CARD ════════════════════════════════════════════════════
+  //
+  // This is the money path, and until now nothing exercised it. The bank
+  // block does NOT live in this repository -- it is one row in the
+  // database, so it can be empty, and an empty bank panel that still
+  // looks like a bank panel is how a parent transfers to nothing. Both
+  // states are checked here: real details, and none.
+  //
+  // The account number is twelve digits. Typing it into a banking app
+  // from memory is the likeliest way a payment goes to the wrong place,
+  // and a transfer that has gone is not something the office can pull
+  // back. Hence Copy, and hence a test that Copy carries the real value
+  // rather than a label.
+  // The number below is a STAND-IN, not the account. The real one is in
+  // one row of the database and deliberately not in this repository -- a
+  // payment instrument in version control is in every clone, every fork
+  // and every backup of them, for as long as any of those exist.
+  const PAY_TO = {
+    bank_name: 'Maybank',
+    account_name: 'STAR SWIM SDN. BHD.',
+    account_no: '112233445566',
+    qr_path: null
+  };
+
+  const signedIn = async (payTo) => {
+    const ctx = await b.newContext({
+      viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Kuala_Lumpur',
+      permissions: ['clipboard-read', 'clipboard-write']
+    });
+    const p = await ctx.newPage();
+    await offline(p);
+    p.on('pageerror', e => errs.push('PAGEERROR(pay): ' + e.message));
+    const json = (r, body) => r.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify(body) });
+
+    await p.route('**/supabase.co/**', r => json(r, {}));
+    await p.route('**/rpc/ikan_public_info', r => json(r, PUBLIC_INFO));
+    await p.route('**/auth/v1/otp', r => json(r, {}));
+    await p.route('**/auth/v1/verify', r =>
+      json(r, { access_token: 'tok', refresh_token: 'ref' }));
+    await p.route('**/rest/v1/ikan_accounts**', r =>
+      json(r, [{ id: 'acc-1', account_no: 1, full_name: 'Anthony',
+                 phone: '+60125243477', relationship: 'parent' }]));
+    await p.route('**/rest/v1/ikan_swimmers**', r =>
+      json(r, [{ id: 'sw-1', swimmer_no: 1, full_name: 'Ashton Ang', sex: 'M',
+                 dob: '2014-03-02', age_group: '13 & over',
+                 ikan_entries: [{ id: 'en-1', event_id: 'e1', withdrawn_at: null }] }]));
+    await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
+    await p.route('**/rpc/ikan_my_status', r => json(r, {
+      account_no: 1, reference: 'IK2701-0001',
+      due_cents: 12000, paid_cents: 0, locked: false,
+      submitted_at: '2026-12-26T02:00:00Z',
+      payments: [], unread: 0, pay_to: payTo,
+      entries_close: '2027-01-23', entry_fee_cents: 12000
+    }));
+
+    await p.goto('file://' + path.resolve(__dirname, '..', 'ikan', 'app.html'),
+                 { waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(400);
+    await p.fill('#phone', '0125243477');
+    await p.click('#sendBtn');
+    await p.waitForTimeout(300);
+    await p.fill('#code', '123456');
+    await p.click('#verifyBtn');
+    await p.waitForTimeout(700);
+    return { ctx, p };
+  };
+
+  await step('the Pay card shows the bank the database holds, not one in the repo', async () => {
+    const { ctx, p } = await signedIn(PAY_TO);
+    const shown = await p.evaluate(() => {
+      const c = document.getElementById('payCard');
+      return { visible: c && c.offsetParent !== null,
+               text: document.getElementById('payTo').textContent,
+               amount: document.getElementById('payAmount').textContent,
+               ref: document.getElementById('payRef').textContent };
+    });
+    await ctx.close();
+    if (!shown.visible)
+      throw new Error('the Pay card never appeared for a submitted entry');
+    for (const want of ['Maybank', 'STAR SWIM SDN. BHD.', '112233445566'])
+      if (!shown.text.includes(want))
+        throw new Error('the bank panel does not carry ' + JSON.stringify(want)
+          + ' — it reads ' + JSON.stringify(shown.text));
+    if (!/RM\s?120/.test(shown.amount))
+      throw new Error('the amount reads ' + JSON.stringify(shown.amount));
+    if (!shown.ref.includes('IK2701-0001'))
+      throw new Error('the reference reads ' + JSON.stringify(shown.ref));
+  });
+
+  await step('Copy puts the account number and the reference on the clipboard', async () => {
+    const { ctx, p } = await signedIn(PAY_TO);
+    const got = [];
+    for (const sel of ['#payTo .cp', '#payRef .cp']) {
+      await p.click(sel);
+      await p.waitForTimeout(200);
+      got.push(await p.evaluate(() => navigator.clipboard.readText()));
+    }
+    const label = await p.locator('#payTo .cp').textContent();
+    await ctx.close();
+    if (got[0] !== '112233445566')
+      throw new Error('Copy next to the account number put '
+        + JSON.stringify(got[0]) + ' on the clipboard, not the number. A parent '
+        + 'who pastes that into a banking app pays the wrong account');
+    if (got[1] !== 'IK2701-0001')
+      throw new Error('Copy next to the reference put ' + JSON.stringify(got[1]));
+    if (!/Copied/i.test(label))
+      throw new Error('the button gives no sign it worked: ' + JSON.stringify(label));
+  });
+
+  await step('with no bank details the card says so instead of showing a blank panel', async () => {
+    const { ctx, p } = await signedIn({ bank_name: null, account_name: null,
+                                        account_no: null, qr_path: null });
+    const t = await p.locator('#payTo').textContent();
+    const dashes = await p.locator('#payTo .bank').count();
+    await ctx.close();
+    if (dashes)
+      throw new Error('an empty bank panel was drawn anyway — a parent reading '
+        + 'em-dashes where an account number goes has nowhere to send money');
+    if (!/not set yet/i.test(t))
+      throw new Error('the card does not say the details are missing: '
+        + JSON.stringify(t));
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');
