@@ -1,0 +1,338 @@
+<!doctype html><meta charset="utf-8">
+<!-- ─────────────────────────────────────────────────────────────────────
+     Every Facebook asset for Ikan Do It!, one card per canvas, each at
+     the exact pixel size Facebook wants. Built by
+     scripts/make-ikan-social.js into social/*.png. Edit this, not the
+     pictures.
+
+     Sizes are not decoration. A cover uploaded at the wrong ratio is
+     re-cropped by Facebook and the crop always takes the top and the
+     bottom, which is where a date and a venue live.
+     ───────────────────────────────────────────────────────────────── -->
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#333;font-family:"Inter Display",Inter,-apple-system,"Segoe UI",
+       Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  .canvas{position:relative;overflow:hidden;color:#fff;
+          background:linear-gradient(155deg,#06456B 0%,#0C7BB3 55%,#22B8E6 100%)}
+  .conf{position:absolute;border-radius:6px;opacity:.5}
+  b.bang{color:#FFC32B}
+  .series{display:inline-block;border:2px solid rgba(255,255,255,.52);border-radius:999px;
+          font-weight:800;text-transform:uppercase;white-space:nowrap}
+  .tag{font-weight:800;color:#FFC32B}
+  .roll{color:rgba(255,255,255,.93);font-weight:600}
+  .facts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .facts span{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);
+              border-radius:999px;font-weight:700;white-space:nowrap}
+  .cta{display:inline-block;background:#FFC32B;color:#06456B;font-weight:900;
+       border-radius:999px;box-shadow:0 8px 0 #D99E12}
+  .url{color:rgba(255,255,255,.95);font-weight:800}
+
+  /* ── 1 · Page cover · 1640x856 ───────────────────────────────────── */
+  #cover{width:1640px;height:856px;display:flex;align-items:center;justify-content:center}
+  /* Facebook crops a cover differently on every device and always takes
+     the edges. Everything that matters lives in this middle box. */
+  #cover .safe{width:1200px;text-align:center}
+  #cover img{width:230px;margin:0 auto 6px;display:block;transform:rotate(-3deg)}
+  #cover .series{font-size:17px;letter-spacing:3.6px;padding:7px 22px;margin-bottom:12px}
+  #cover h1{font-size:104px;letter-spacing:-3.4px;line-height:1}
+  #cover .tag{font-size:38px;margin-top:6px;letter-spacing:-.8px}
+  #cover .facts{margin-top:20px}
+  #cover .facts span{font-size:21px;padding:9px 20px}
+
+  /* ── 2 · Event cover · 1920x1005 ─────────────────────────────────── */
+  #event{width:1920px;height:1005px;display:flex;align-items:center;justify-content:center}
+  #event .safe{width:1500px;text-align:center}
+  #event img{width:270px;margin:0 auto 8px;display:block;transform:rotate(-3deg)}
+  #event .series{font-size:19px;letter-spacing:4px;padding:8px 26px;margin-bottom:14px}
+  #event h1{font-size:126px;letter-spacing:-4px;line-height:1}
+  #event .tag{font-size:46px;margin-top:8px;letter-spacing:-1px}
+  #event .facts{margin-top:26px}
+  #event .facts span{font-size:25px;padding:11px 24px}
+
+  /* ── 3 · Launch post · 1080x1080 ─────────────────────────────────── */
+  #launch{width:1080px;height:1080px;display:flex;flex-direction:column;
+          align-items:center;justify-content:center;text-align:center;padding:56px}
+  #launch img{width:300px;margin-bottom:10px;transform:rotate(-3deg)}
+  #launch .series{font-size:18px;letter-spacing:3.8px;padding:8px 24px;margin-bottom:16px}
+  #launch h1{font-size:112px;letter-spacing:-3.6px;line-height:1}
+  #launch .tag{font-size:44px;margin-top:8px;letter-spacing:-1px}
+  #launch .roll{font-size:27px;margin-top:12px}
+  #launch .cta{font-size:31px;padding:19px 46px;margin-top:30px}
+  #launch .url{font-size:23px;margin-top:16px}
+
+  /* ── 4 · The three events · 1080x1080 ────────────────────────────── */
+  #events{width:1080px;height:1080px;display:flex;flex-direction:column;
+          align-items:center;padding:52px 48px;text-align:center}
+  #events h2{font-size:70px;letter-spacing:-2.2px;line-height:1.02}
+  #events .sub{font-size:27px;color:rgba(255,255,255,.9);margin-top:12px;font-weight:600}
+  #events .three{display:flex;gap:18px;margin-top:40px;width:100%}
+  #events .ev{flex:1;background:rgba(255,255,255,.97);border-radius:26px;padding:30px 16px 26px;
+              color:#06456B}
+  #events .ev img{width:212px;height:auto;display:block;margin:0 auto 14px}
+  #events .ev .d{font-size:34px;font-weight:900;letter-spacing:-.9px}
+  #events .ev .n{font-size:22px;font-weight:800;color:#0C7BB3;margin-top:3px}
+  #events .ev .p{font-size:19px;color:#3C6F8C;margin-top:11px;line-height:1.42;font-weight:600}
+  #events .why{margin-top:30px;width:100%;display:flex;flex-direction:column;gap:12px;text-align:left}
+  #events .why div{display:flex;gap:13px;align-items:center;font-size:23px;font-weight:700;
+                   background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.2);
+                   border-radius:15px;padding:13px 18px}
+  #events .why i{font-style:normal;color:#FFC32B;font-weight:900;flex:none}
+  #events .foot{margin-top:auto;padding-top:22px;font-size:26px;font-weight:700}
+  #events .foot b{color:#FFC32B}
+
+  /* ── 5 · How to enter · 1080x1080 ────────────────────────────────── */
+  #howto{width:1080px;height:1080px;display:flex;flex-direction:column;
+         align-items:center;padding:54px 54px 44px;text-align:center}
+  #howto h2{font-size:68px;letter-spacing:-2.2px}
+  #howto .sub{font-size:26px;color:rgba(255,255,255,.9);margin-top:10px;font-weight:600}
+  #howto .steps{display:flex;flex-direction:column;gap:18px;margin-top:34px;width:100%;text-align:left}
+  #howto .st{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.26);
+             border-radius:20px;padding:24px 24px;display:flex;gap:20px;align-items:center}
+  #howto .st i{width:54px;height:54px;flex:none;border-radius:999px;background:#FFC32B;color:#06456B;
+               font-style:normal;font-weight:900;font-size:27px;display:flex;
+               align-items:center;justify-content:center}
+  #howto .st div{font-size:26px;font-weight:700;line-height:1.3}
+  #howto .st small{display:block;font-size:20px;font-weight:500;color:rgba(255,255,255,.82);margin-top:4px}
+  #howto .qr{margin-top:auto;background:#fff;border-radius:22px;padding:14px;width:250px}
+  #howto .qr img{width:100%;display:block;image-rendering:pixelated}
+  #howto .url{font-size:26px;margin-top:14px}
+
+  /* ── 6 · Entries closing · 1080x1080 ─────────────────────────────── */
+  #closing{width:1080px;height:1080px;display:flex;flex-direction:column;
+           align-items:center;justify-content:center;padding:60px;text-align:center}
+  #closing .kicker{font-size:27px;font-weight:800;letter-spacing:4px;text-transform:uppercase;
+                   color:#FFC32B}
+  #closing .big{font-size:150px;font-weight:900;letter-spacing:-5px;line-height:.95;margin-top:14px}
+  #closing .when{font-size:40px;font-weight:900;margin-top:16px;letter-spacing:-1px}
+  #closing .note{font-size:25px;color:rgba(255,255,255,.9);margin-top:20px;font-weight:600;
+                 line-height:1.45;max-width:760px}
+  #closing .cta{font-size:30px;padding:18px 44px;margin-top:34px}
+
+  /* ── 7 · Story / Reel · 1080x1920 ────────────────────────────────── */
+  #story{width:1080px;height:1920px;display:flex;flex-direction:column;
+         align-items:center;justify-content:center;padding:90px 60px;text-align:center}
+  #story img.m{width:430px;margin-bottom:18px;transform:rotate(-3deg)}
+  #story .series{font-size:21px;letter-spacing:4.4px;padding:10px 28px;margin-bottom:22px}
+  #story h1{font-size:140px;letter-spacing:-4.6px;line-height:1}
+  #story .tag{font-size:56px;margin-top:12px;letter-spacing:-1.4px}
+  #story .roll{font-size:31px;margin-top:18px}
+  #story .facts{margin-top:40px;flex-direction:column;align-items:center}
+  #story .facts span{font-size:27px;padding:13px 28px}
+  #story .cta{font-size:38px;padding:24px 56px;margin-top:52px}
+  #story .url{font-size:27px;margin-top:22px}
+
+  /* ── 8 · WhatsApp flyer · 1080x1350 (4:5) ────────────────────────── */
+  /* The one image that answers everything, because a forwarded picture
+     arrives with no caption attached to it. Whoever it reaches fourth
+     has only this. */
+  #wa{width:1080px;height:1350px;display:flex;flex-direction:column;
+      align-items:center;padding:46px 46px 38px;text-align:center}
+  #wa img.m{width:262px;margin-bottom:4px;transform:rotate(-3deg)}
+  #wa .series{font-size:16px;letter-spacing:3.4px;padding:7px 20px;margin-bottom:12px}
+  #wa h1{font-size:100px;letter-spacing:-3.2px;line-height:1}
+  #wa .tag{font-size:43px;margin-top:7px;letter-spacing:-1px}
+  #wa .facts{margin-top:18px}
+  #wa .facts span{font-size:21px;padding:10px 20px}
+  #wa .three{display:flex;gap:13px;margin-top:24px;width:100%}
+  #wa .ev{flex:1;background:rgba(255,255,255,.96);border-radius:20px;padding:18px 8px 16px;color:#06456B}
+  #wa .ev img{width:118px;height:auto;display:block;margin:0 auto 8px}
+  #wa .ev .d{font-size:23px;font-weight:900;letter-spacing:-.6px}
+  #wa .ev .n{font-size:16.5px;font-weight:800;color:#0C7BB3;margin-top:2px}
+  #wa .why{margin-top:24px;width:100%;display:flex;flex-direction:column;gap:10px;text-align:left}
+  #wa .why div{display:flex;gap:12px;align-items:center;font-size:21.5px;font-weight:700;
+               line-height:1.3;background:rgba(255,255,255,.13);
+               border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:11px 16px}
+  #wa .why i{font-style:normal;color:#FFC32B;font-weight:900;flex:none}
+  #wa .bottom{display:flex;gap:18px;align-items:center;margin-top:auto;width:100%;
+              background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.26);
+              border-radius:22px;padding:16px 20px;text-align:left}
+  #wa .bottom .qr{background:#fff;border-radius:14px;padding:8px;width:142px;flex:none}
+  #wa .bottom .qr img{width:100%;display:block;image-rendering:pixelated}
+  #wa .bottom .t1{font-size:27px;font-weight:900;letter-spacing:-.6px}
+  #wa .bottom .t2{font-size:20px;font-weight:800;color:#FFC32B;margin-top:4px}
+  #wa .bottom .t3{font-size:17px;color:rgba(255,255,255,.86);margin-top:7px;line-height:1.4;font-weight:600}
+
+  /* ── 9 · WhatsApp mini · 800x800 ─────────────────────────────────── */
+  /* Deliberately bare. This is read as a 180px thumbnail in a busy group
+     before anybody taps it, so only what survives at that size is on it. */
+  #mini{width:800px;height:800px;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;padding:52px;text-align:center}
+  #mini img{width:220px;margin-bottom:8px;transform:rotate(-3deg)}
+  #mini h1{font-size:92px;letter-spacing:-3px;line-height:1}
+  #mini .tag{font-size:40px;margin-top:6px;letter-spacing:-1px}
+  #mini .when{font-size:29px;font-weight:800;margin-top:20px;line-height:1.35}
+  #mini .url{font-size:25px;margin-top:20px;background:#FFC32B;color:#06456B;
+             border-radius:999px;padding:12px 26px;font-weight:900}
+</style>
+
+<!-- 1 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="cover">
+  <div class="conf" style="left:140px;top:120px;width:34px;height:44px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:170px;top:96px;width:30px;height:40px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <div class="conf" style="right:250px;bottom:130px;width:28px;height:36px;background:#FFE08A;transform:rotate(12deg)"></div>
+  <div class="conf" style="left:250px;bottom:150px;width:26px;height:34px;background:#FFC32B;transform:rotate(-14deg)"></div>
+  <div class="safe">
+    <img src="../ikan/mascot.png" alt="" />
+    <div class="series">Perak Novice Swim Series</div>
+    <h1>Ikan Do It<b class="bang">!</b></h1>
+    <div class="tag">Sure Can.</div>
+    <div class="facts">
+      <span>📅 Sun 31 Jan 2027 · 8:30am</span>
+      <span>📍 Pusat Akuatik Tuanku Zara, Ipoh</span>
+      <span>🏊 3 events · 25 m &amp; 50 m</span>
+    </div>
+  </div>
+</div>
+
+<!-- 2 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="event">
+  <div class="conf" style="left:180px;top:150px;width:38px;height:50px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:210px;top:120px;width:34px;height:46px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <div class="conf" style="right:300px;bottom:160px;width:32px;height:42px;background:#FFE08A;transform:rotate(12deg)"></div>
+  <div class="conf" style="left:300px;bottom:180px;width:30px;height:40px;background:#FFC32B;transform:rotate(-14deg)"></div>
+  <div class="safe">
+    <img src="../ikan/mascot.png" alt="" />
+    <div class="series">Perak Novice Swim Series</div>
+    <h1>Ikan Do It<b class="bang">!</b></h1>
+    <div class="tag">Sure Can.</div>
+    <div class="facts">
+      <span>📅 Sunday 31 January 2027 · 8:30am</span>
+      <span>📍 Pusat Akuatik Tuanku Zara, Ipoh</span>
+    </div>
+  </div>
+</div>
+
+<!-- 3 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="launch">
+  <div class="conf" style="left:90px;top:150px;width:30px;height:40px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:110px;top:120px;width:28px;height:38px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <div class="conf" style="right:150px;bottom:180px;width:26px;height:34px;background:#FFE08A;transform:rotate(12deg)"></div>
+  <div class="conf" style="left:140px;bottom:210px;width:24px;height:32px;background:#FFC32B;transform:rotate(-14deg)"></div>
+  <img src="../ikan/mascot.png" alt="" />
+  <div class="series">Perak Novice Swim Series</div>
+  <h1>Ikan Do It<b class="bang">!</b></h1>
+  <div class="tag">Sure Can.</div>
+  <div class="roll">I can kick. I can swim. I can race.</div>
+  <div class="cta">Entries are open</div>
+  <div class="url">ikan.mystarswim.com</div>
+</div>
+
+<!-- 4 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas fill" id="events">
+  <h2>Three events.<br/>Pick what they are ready for.</h2>
+  <div class="sub">Take one, take two, or take all three — the fee is the same.</div>
+  <div class="three">
+    <div class="ev"><img src="../ikan/badge-kick.png" alt="" />
+      <div class="d">25 m kick</div><div class="n">Ikan Kick!</div>
+      <div class="p">One lap, kicking, holding the board we hand you. Any kick. No fins.</div></div>
+    <div class="ev"><img src="../ikan/badge-swim.png" alt="" />
+      <div class="d">25 m swim</div><div class="n">Ikan Swim!</div>
+      <div class="p">One lap on their own. Any stroke at all. No board, no equipment.</div></div>
+    <div class="ev"><img src="../ikan/badge-race.png" alt="" />
+      <div class="d">50 m race</div><div class="n">Ikan Race!</div>
+      <div class="p">Two laps from the block or deck, one stroke, without stopping.</div></div>
+  </div>
+  <div class="why">
+    <div><i>✓</i><span>A finisher medal for every event they complete</span></div>
+    <div><i>✓</i><span>A Water Buddy beside them in the lane for Kick and Swim</span></div>
+    <div><i>✓</i><span>No club, no coach and no timing history needed</span></div>
+  </div>
+  <div class="foot">RM120 per swimmer · <b>ikan.mystarswim.com</b></div>
+</div>
+
+<!-- 5 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas fill" id="howto">
+  <h2>Entering takes five minutes</h2>
+  <div class="sub">No club, no coach and no timing history needed.</div>
+  <div class="steps">
+    <div class="st"><i>1</i><div>Open ikan.mystarswim.com
+      <small>A six-digit code arrives by SMS. There is no password to invent.</small></div></div>
+    <div class="st"><i>2</i><div>Add your swimmers
+      <small>Name, date of birth, boy or girl, and which events. One account holds a whole squad.</small></div></div>
+    <div class="st"><i>3</i><div>Pay RM120 per swimmer
+      <small>Transfer or scan the DuitNow QR, upload the slip, and we confirm it in the portal.</small></div></div>
+    <div class="st"><i>4</i><div>Turn up and swim
+      <small>Heat, lane and reporting time appear in the portal before the day.</small></div></div>
+  </div>
+  <div class="qr"><img src="../ikan/qr-register.png" alt="" /></div>
+  <div class="url">ikan.mystarswim.com</div>
+</div>
+
+<!-- 6 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="closing">
+  <div class="conf" style="left:120px;top:180px;width:30px;height:40px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:130px;top:150px;width:28px;height:38px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <div class="kicker">Entries close</div>
+  <div class="big">23 JAN</div>
+  <div class="when">Saturday 23 January 2027</div>
+  <div class="note">300 swimmers only, and the lanes fill from the day entries open.
+    When the last place goes, that is the meet.</div>
+  <div class="cta">ikan.mystarswim.com</div>
+</div>
+
+<!-- 7 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="story">
+  <div class="conf" style="left:120px;top:320px;width:38px;height:50px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:140px;top:280px;width:34px;height:46px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <div class="conf" style="right:170px;bottom:420px;width:32px;height:42px;background:#FFE08A;transform:rotate(12deg)"></div>
+  <div class="conf" style="left:160px;bottom:470px;width:30px;height:40px;background:#FFC32B;transform:rotate(-14deg)"></div>
+  <img class="m" src="../ikan/mascot.png" alt="" />
+  <div class="series">Perak Novice Swim Series</div>
+  <h1>Ikan Do It<b class="bang">!</b></h1>
+  <div class="tag">Sure Can.</div>
+  <div class="roll">I can kick. I can swim. I can race.</div>
+  <div class="facts">
+    <span>📅 Sun 31 Jan 2027 · 8:30am</span>
+    <span>📍 Pusat Akuatik Tuanku Zara, Ipoh</span>
+  </div>
+  <div class="cta">Entries are open</div>
+  <div class="url">ikan.mystarswim.com</div>
+</div>
+
+<!-- 8 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas fill" id="wa">
+  <div class="conf" style="left:70px;top:150px;width:28px;height:38px;background:#8FE3C8;transform:rotate(18deg)"></div>
+  <div class="conf" style="right:84px;top:122px;width:26px;height:34px;background:#F2748C;transform:rotate(-24deg)"></div>
+  <img class="m" src="../ikan/mascot.png" alt="" />
+  <div class="series">Perak Novice Swim Series</div>
+  <h1>Ikan Do It<b class="bang">!</b></h1>
+  <div class="tag">Sure Can.</div>
+  <div class="facts">
+    <span>📅 Sun 31 Jan 2027 · 8:30am</span>
+    <span>📍 Pusat Akuatik Tuanku Zara, Ipoh</span>
+  </div>
+  <div class="three">
+    <div class="ev"><img src="../ikan/badge-kick.png" alt="" />
+      <div class="d">25 m kick</div><div class="n">Ikan Kick!</div></div>
+    <div class="ev"><img src="../ikan/badge-swim.png" alt="" />
+      <div class="d">25 m swim</div><div class="n">Ikan Swim!</div></div>
+    <div class="ev"><img src="../ikan/badge-race.png" alt="" />
+      <div class="d">50 m race</div><div class="n">Ikan Race!</div></div>
+  </div>
+  <div class="why">
+    <div><i>✓</i><span>A finisher medal for every event they complete</span></div>
+    <div><i>✓</i><span>An Ikan Do It! swim cap for every swimmer</span></div>
+    <div><i>✓</i><span>A Water Buddy beside them in the lane for Kick and Swim</span></div>
+    <div><i>✓</i><span>No club, no coach and no timing history needed</span></div>
+    <div><i>✓</i><span>Heat, lane and reporting time in the portal before the day</span></div>
+  </div>
+  <div class="bottom">
+    <div class="qr"><img src="../ikan/qr-register.png" alt="" /></div>
+    <div>
+      <div class="t1">Scan to enter</div>
+      <div class="t2">ikan.mystarswim.com</div>
+      <div class="t3">RM120 per swimmer, one event or all three · entries close Sat 23 Jan
+        · 300 swimmers only · enquiries +6012 366 6488</div>
+    </div>
+  </div>
+</div>
+
+<!-- 9 ───────────────────────────────────────────────────────────────── -->
+<div class="canvas" id="mini">
+  <img src="../ikan/mascot.png" alt="" />
+  <h1>Ikan Do It<b class="bang">!</b></h1>
+  <div class="tag">Sure Can.</div>
+  <div class="when">Sun 31 Jan 2027 · 8:30am<br/>Pusat Akuatik Tuanku Zara, Ipoh</div>
+  <div class="url">ikan.mystarswim.com</div>
+</div>
