@@ -257,6 +257,21 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
         + '"Ikan! Swim" is the spelling that was rejected for how it reads aloud');
   });
 
+  // The slot under the title sat empty between 26 December, when "From
+  // 'I can't' to Ikan!" came out, and the office's survey. An empty slot
+  // is easy not to notice, and a hero that has quietly lost its tagline
+  // looks like a page that was never finished.
+  await step('the tagline is on the page, and it is the one the office chose', async () => {
+    const { ctx, p } = await open(1280, 900);
+    const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+    await ctx.close();
+    if (!/Sure Can\./.test(txt))
+      throw new Error('the hero has no tagline. It is "Sure Can." — capital C, '
+        + 'full stop — and the office picked it over three others by survey');
+    if (/I can.t. to Ikan/i.test(txt))
+      throw new Error('the old claim is back on the page. It was removed as corny');
+  });
+
   await step('the tagline still rolls', async () => {
     const { ctx, p } = await open(1280, 900);
     const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));

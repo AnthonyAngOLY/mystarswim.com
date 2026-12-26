@@ -397,8 +397,8 @@ is not there.**
 | The meet | **Ikan Do It!** |
 | The series | Perak Novice Swim Series |
 | The three events | **Ikan Kick!** (25 m kick) · **Ikan Swim!** (25 m) · **Ikan Race!** (50 m) |
-| The claim | From "I can't" to Ikan! |
-| The tagline | I can kick. I can swim. I can race. |
+| The tagline | **Sure Can.** — capital C, full stop, exactly so |
+| The roll line | I can kick. I can swim. I can race. |
 | Where it lives | `ikan.mystarswim.com`, its own Supabase project, `ikan/` in this repo |
 
 `tests/ikan.test.js` fails if any line of the page puts "Ikan!" in
@@ -406,10 +406,20 @@ front of more words on the same line, which is the shape that was
 rejected. It also fails if the three event names are missing from the
 page text.
 
-**The tagline is not a list of the events.** It happens to match them
-now; it did not before and may not again. It is the three words a child
+**The tagline is Sure Can., and the office chose it.** Anthony ran a
+survey rather than taking a recommendation, and it beat *Can or not?*,
+*Confirm can.* and *Slow slow can.* It sits under the title on the
+page, the infopack, the portal header and the DuitNow card. It is
+**not** a question — an earlier line, *From "I can't" to Ikan!*, was
+removed on 26 December as corny, and the slot sat empty until this
+replaced it.
+
+**The roll line is a different thing and is not the tagline.** "I can
+kick. I can swim. I can race." happens to match the three events now;
+it did not before and may not again. It is the three words a child
 says, in the order they say them, and it is not rewritten to track
-whatever the events are called.
+whatever the events are called. Both lines appear in the hero, tagline
+first.
 
 **The event codes did not change.** The 50 m is still `doit` in
 `ikan_events.code` even though it now reads *Ikan Race!*, the same way
