@@ -1,0 +1,197 @@
+<!doctype html><meta charset="utf-8">
+<!-- ─────────────────────────────────────────────────────────────────────
+     The A4 poster. Built by scripts/make-ikan-poster.js into
+     print/Ikan-Do-It-Poster-A4.pdf (plus a bleed PDF and a JPEG).
+     Edit this, never the PDF.
+
+     PRINTING COLOUR. print-color-adjust:exact is what stops a browser
+     dropping the background to save ink. Without it this prints as
+     black text on white paper and looks like a broken download.
+
+     BLEED. The art runs to the edge on purpose. A desktop printer
+     cannot print to the edge and will leave a white margin -- that is
+     the printer, not the file. The -bleed.pdf is the one for a shop.
+
+     THE CONFETTI is generated with a fixed seed and pasted in, so a
+     rebuild is identical and the layout checks mean something. It sits
+     in two side bands and along the bottom so it never lands on a word.
+     ───────────────────────────────────────────────────────────────── -->
+<style>
+  @page{size:A4;margin:0}
+  *{margin:0;padding:0;box-sizing:border-box;
+     -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  html,body{width:210mm;height:297mm}
+  body{font-family:"Inter Display",Inter,-apple-system,"Segoe UI",Roboto,
+       Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+
+  .page{position:relative;width:210mm;height:297mm;overflow:hidden;color:#fff;
+        display:flex;flex-direction:column;align-items:center;
+        padding:13mm 12mm 9mm;text-align:center;
+        background:
+          radial-gradient(120% 70% at 50% -10%, rgba(255,255,255,.17), transparent 60%),
+          linear-gradient(158deg,#06456B 0%,#0A6CA0 42%,#0C7BB3 68%,#22B8E6 100%)}
+
+  /* festive flair ─────────────────────────────────────────────────── */
+  .conf i{position:absolute;display:block}
+  /* Bunting along the very top, drawn as triangles. */
+  .bunt{position:absolute;top:0;left:-2%;width:104%;height:11mm;display:flex;
+        justify-content:space-between;align-items:flex-start}
+  .bunt b{width:0;height:0;border-left:4.6mm solid transparent;
+          border-right:4.6mm solid transparent;border-top:8.4mm solid #FFC32B;
+          display:block;filter:drop-shadow(0 1px 1px rgba(0,30,50,.25))}
+  .bunt b:nth-child(3n+2){border-top-color:#F2748C}
+  .bunt b:nth-child(3n+3){border-top-color:#8FE3C8}
+  /* A sunburst behind the mascot. */
+  .burst{position:absolute;top:14mm;left:50%;width:150mm;height:150mm;
+         transform:translateX(-50%);opacity:.14;
+         background:repeating-conic-gradient(from 0deg at 50% 50%,
+           #fff 0deg 7deg, transparent 7deg 14deg);
+         -webkit-mask-image:radial-gradient(circle at 50% 50%, #000 32%, transparent 68%);
+                mask-image:radial-gradient(circle at 50% 50%, #000 32%, transparent 68%)}
+  /* The scalloped wave the website uses, along the foot. */
+  .wave{position:absolute;left:0;bottom:0;width:100%;height:9mm;
+        background:radial-gradient(circle at 5mm 9mm, #06456B 4.6mm, transparent 4.7mm) repeat-x;
+        background-size:10mm 9mm}
+
+  .inner{position:relative;z-index:2;display:flex;flex-direction:column;
+         align-items:center;width:100%;height:100%}
+
+  .series{display:inline-block;border:1.4pt solid rgba(255,255,255,.6);border-radius:99pt;
+          font-size:9.4pt;font-weight:800;letter-spacing:2.6pt;text-transform:uppercase;
+          padding:3.4pt 11pt;margin-bottom:3mm}
+  .mascot{width:55mm;height:auto;display:block;margin:1mm auto 1.5mm;
+          transform:rotate(-3deg);filter:drop-shadow(0 3mm 4mm rgba(0,30,50,.33))}
+  h1{font-size:51pt;font-weight:900;letter-spacing:-2.5pt;line-height:.98}
+  h1 b{color:#FFC32B}
+  .tag{font-size:25pt;font-weight:900;color:#FFC32B;margin-top:1.5mm;letter-spacing:-.7pt}
+  .roll{font-size:12.4pt;font-weight:600;color:rgba(255,255,255,.95);margin-top:2.2mm}
+
+  .when{margin-top:4mm;display:flex;gap:2.4mm;justify-content:center;flex-wrap:wrap}
+  .when span{background:rgba(255,255,255,.17);border:.8pt solid rgba(255,255,255,.34);
+             border-radius:99pt;padding:3.4pt 9pt;font-size:10pt;font-weight:800;white-space:nowrap}
+
+  .three{display:flex;gap:3mm;margin-top:4.5mm;width:100%}
+  .ev{flex:1;background:#fff;border-radius:4.5mm;padding:4mm 2.2mm 3.6mm;color:#06456B;
+      box-shadow:0 2.4mm 4mm rgba(0,40,70,.22)}
+  .ev img{width:27mm;height:auto;display:block;margin:0 auto 2mm}
+  .ev .d{font-size:13pt;font-weight:900;letter-spacing:-.4pt}
+  .ev .n{font-size:9.4pt;font-weight:800;color:#0C7BB3;margin-top:.4mm}
+  .ev .p{font-size:7.9pt;color:#3C6F8C;font-weight:600;margin-top:1.4mm;line-height:1.34}
+
+  .why{margin-top:4.2mm;width:100%;display:flex;flex-direction:column;gap:1.8mm;text-align:left}
+  .why div{display:flex;gap:2.4mm;align-items:center;font-size:9.6pt;font-weight:700;
+           background:rgba(255,255,255,.15);border:.8pt solid rgba(255,255,255,.26);
+           border-radius:3mm;padding:2.6mm 3.6mm}
+  .why i{font-style:normal;color:#FFC32B;font-weight:900;flex:none}
+
+  .bottom{margin-top:auto;width:100%;display:flex;gap:4.5mm;align-items:center;
+          background:#fff;color:#06456B;border-radius:5mm;padding:5mm 5.5mm;text-align:left;
+          box-shadow:0 2.4mm 5mm rgba(0,40,70,.24)}
+  .bottom .qr{width:31mm;flex:none}
+  .bottom .qr img{width:100%;display:block;image-rendering:pixelated}
+  .bottom .t1{font-size:16pt;font-weight:900;letter-spacing:-.6pt}
+  .bottom .t2{font-size:12.4pt;font-weight:900;color:#0C7BB3;margin-top:.6mm}
+  .bottom .t3{font-size:8.6pt;color:#3C6F8C;font-weight:600;margin-top:1.8mm;line-height:1.42}
+  .org{margin-top:2.6mm;font-size:7.8pt;color:rgba(255,255,255,.82);font-weight:600}
+</style>
+<div class="page">
+  <div class="burst"></div>
+  <div class="conf">
+  <i style="left:1.1%;top:15.7%;width:6.4pt;height:7.4pt;background:#8FE3C8;transform:rotate(8deg);opacity:0.55;border-radius:2px"></i>
+  <i style="left:4.5%;top:64.8%;width:5.7pt;height:9.3pt;background:#F2748C;transform:rotate(-45deg);opacity:0.63;border-radius:50%"></i>
+  <i style="left:2.2%;top:15.7%;width:10.7pt;height:17.3pt;background:#F2748C;transform:rotate(19deg);opacity:0.60;border-radius:2px"></i>
+  <i style="left:3.1%;top:71.2%;width:8.1pt;height:13.2pt;background:#7FD4F5;transform:rotate(-10deg);opacity:0.59;border-radius:2px"></i>
+  <i style="left:2.3%;top:69.7%;width:6.9pt;height:10.9pt;background:#FFE08A;transform:rotate(-17deg);opacity:0.52;border-radius:2px"></i>
+  <i style="left:7.0%;top:17.7%;width:9.5pt;height:15.8pt;background:#8FE3C8;transform:rotate(19deg);opacity:0.61;border-radius:50%"></i>
+  <i style="left:5.8%;top:44.5%;width:9.0pt;height:13.9pt;background:#B9A7E8;transform:rotate(-29deg);opacity:0.46;border-radius:2px"></i>
+  <i style="left:4.7%;top:91.7%;width:7.6pt;height:11.5pt;background:#F2748C;transform:rotate(4deg);opacity:0.46;border-radius:2px"></i>
+  <i style="left:1.8%;top:7.8%;width:10.6pt;height:11.9pt;background:#FFFFFF;transform:rotate(-3deg);opacity:0.72;border-radius:2px"></i>
+  <i style="left:9.5%;top:40.7%;width:6.2pt;height:9.9pt;background:#7FD4F5;transform:rotate(-14deg);opacity:0.53;border-radius:2px"></i>
+  <i style="left:2.8%;top:34.4%;width:9.2pt;height:11.5pt;background:#FFE08A;transform:rotate(-18deg);opacity:0.48;border-radius:2px"></i>
+  <i style="left:4.3%;top:88.1%;width:9.6pt;height:11.0pt;background:#FFC32B;transform:rotate(-25deg);opacity:0.63;border-radius:2px"></i>
+  <i style="left:2.9%;top:24.7%;width:7.7pt;height:11.5pt;background:#FFE08A;transform:rotate(16deg);opacity:0.54;border-radius:50%"></i>
+  <i style="left:6.3%;top:53.1%;width:6.8pt;height:9.4pt;background:#F2748C;transform:rotate(-49deg);opacity:0.35;border-radius:2px"></i>
+  <i style="left:9.6%;top:78.1%;width:6.7pt;height:11.0pt;background:#B9A7E8;transform:rotate(-25deg);opacity:0.49;border-radius:2px"></i>
+  <i style="left:4.2%;top:23.5%;width:6.4pt;height:7.6pt;background:#F2748C;transform:rotate(13deg);opacity:0.70;border-radius:2px"></i>
+  <i style="left:8.5%;top:91.1%;width:8.4pt;height:10.2pt;background:#FFFFFF;transform:rotate(-13deg);opacity:0.59;border-radius:2px"></i>
+  <i style="left:1.3%;top:69.2%;width:7.8pt;height:13.0pt;background:#FFFFFF;transform:rotate(-24deg);opacity:0.71;border-radius:2px"></i>
+  <i style="left:8.8%;top:62.0%;width:8.3pt;height:10.3pt;background:#F2748C;transform:rotate(-9deg);opacity:0.72;border-radius:2px"></i>
+  <i style="left:3.0%;top:74.5%;width:6.4pt;height:10.4pt;background:#FFFFFF;transform:rotate(-9deg);opacity:0.76;border-radius:2px"></i>
+  <i style="left:96.6%;top:22.7%;width:9.8pt;height:11.1pt;background:#FFC32B;transform:rotate(-25deg);opacity:0.57;border-radius:2px"></i>
+  <i style="left:95.8%;top:24.8%;width:9.6pt;height:12.3pt;background:#F2748C;transform:rotate(30deg);opacity:0.77;border-radius:2px"></i>
+  <i style="left:90.4%;top:34.9%;width:7.6pt;height:9.1pt;background:#B9A7E8;transform:rotate(-48deg);opacity:0.71;border-radius:2px"></i>
+  <i style="left:93.0%;top:40.1%;width:9.6pt;height:14.3pt;background:#FFE08A;transform:rotate(-50deg);opacity:0.66;border-radius:2px"></i>
+  <i style="left:95.8%;top:77.9%;width:7.0pt;height:8.4pt;background:#FFFFFF;transform:rotate(-41deg);opacity:0.74;border-radius:50%"></i>
+  <i style="left:98.7%;top:90.0%;width:7.4pt;height:11.9pt;background:#7FD4F5;transform:rotate(12deg);opacity:0.44;border-radius:50%"></i>
+  <i style="left:98.9%;top:73.9%;width:9.1pt;height:14.6pt;background:#FFC32B;transform:rotate(-46deg);opacity:0.68;border-radius:2px"></i>
+  <i style="left:92.8%;top:21.2%;width:5.8pt;height:9.8pt;background:#FFE08A;transform:rotate(29deg);opacity:0.78;border-radius:2px"></i>
+  <i style="left:95.6%;top:52.9%;width:7.6pt;height:10.9pt;background:#8FE3C8;transform:rotate(28deg);opacity:0.55;border-radius:50%"></i>
+  <i style="left:96.1%;top:14.0%;width:6.8pt;height:10.4pt;background:#7FD4F5;transform:rotate(-30deg);opacity:0.64;border-radius:2px"></i>
+  <i style="left:91.7%;top:85.2%;width:7.0pt;height:11.8pt;background:#8FE3C8;transform:rotate(-8deg);opacity:0.49;border-radius:2px"></i>
+  <i style="left:95.4%;top:65.8%;width:9.9pt;height:13.4pt;background:#FFE08A;transform:rotate(-43deg);opacity:0.64;border-radius:2px"></i>
+  <i style="left:90.9%;top:40.3%;width:10.4pt;height:12.5pt;background:#B9A7E8;transform:rotate(25deg);opacity:0.40;border-radius:2px"></i>
+  <i style="left:98.2%;top:61.8%;width:9.0pt;height:12.3pt;background:#8FE3C8;transform:rotate(-30deg);opacity:0.58;border-radius:2px"></i>
+  <i style="left:98.9%;top:22.9%;width:10.2pt;height:14.2pt;background:#7FD4F5;transform:rotate(-36deg);opacity:0.55;border-radius:50%"></i>
+  <i style="left:94.1%;top:74.8%;width:8.6pt;height:11.1pt;background:#8FE3C8;transform:rotate(35deg);opacity:0.60;border-radius:2px"></i>
+  <i style="left:94.0%;top:73.8%;width:9.1pt;height:14.7pt;background:#FFC32B;transform:rotate(32deg);opacity:0.66;border-radius:2px"></i>
+  <i style="left:95.1%;top:16.2%;width:8.6pt;height:13.3pt;background:#7FD4F5;transform:rotate(-24deg);opacity:0.60;border-radius:2px"></i>
+  <i style="left:90.9%;top:90.5%;width:7.6pt;height:9.9pt;background:#7FD4F5;transform:rotate(11deg);opacity:0.65;border-radius:2px"></i>
+  <i style="left:91.1%;top:22.7%;width:8.7pt;height:10.3pt;background:#FFFFFF;transform:rotate(47deg);opacity:0.56;border-radius:2px"></i>
+  <i style="left:34.8%;top:3.9%;width:9.3pt;height:14.4pt;background:#B9A7E8;transform:rotate(-7deg);opacity:0.78;border-radius:50%"></i>
+  <i style="left:82.6%;top:2.9%;width:5.8pt;height:9.4pt;background:#7FD4F5;transform:rotate(-14deg);opacity:0.53;border-radius:2px"></i>
+  <i style="left:49.8%;top:4.2%;width:7.9pt;height:8.7pt;background:#B9A7E8;transform:rotate(-13deg);opacity:0.69;border-radius:2px"></i>
+  <i style="left:29.6%;top:2.5%;width:10.1pt;height:12.1pt;background:#FFE08A;transform:rotate(21deg);opacity:0.68;border-radius:2px"></i>
+  <i style="left:60.4%;top:3.5%;width:10.7pt;height:12.6pt;background:#8FE3C8;transform:rotate(42deg);opacity:0.69;border-radius:2px"></i>
+  <i style="left:7.5%;top:1.4%;width:6.7pt;height:8.1pt;background:#7FD4F5;transform:rotate(-40deg);opacity:0.72;border-radius:2px"></i>
+  <i style="left:16.7%;top:3.9%;width:8.4pt;height:10.4pt;background:#8FE3C8;transform:rotate(-13deg);opacity:0.54;border-radius:2px"></i>
+  <i style="left:67.7%;top:4.9%;width:7.4pt;height:8.6pt;background:#8FE3C8;transform:rotate(-40deg);opacity:0.42;border-radius:2px"></i>
+  <i style="left:74.6%;top:2.0%;width:5.2pt;height:6.0pt;background:#FFFFFF;transform:rotate(-36deg);opacity:0.79;border-radius:2px"></i>
+  <i style="left:74.4%;top:4.9%;width:9.4pt;height:10.9pt;background:#FFFFFF;transform:rotate(-25deg);opacity:0.73;border-radius:2px"></i>
+  </div>
+  <div class="bunt"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+  <div class="wave"></div>
+
+  <div class="inner">
+    <img class="mascot" src="../ikan/mascot.png" alt="" />
+    <div class="series">Perak Novice Swim Series</div>
+    <h1>Ikan Do It<b>!</b></h1>
+    <div class="tag">Sure Can.</div>
+    <div class="roll">I can kick. I can swim. I can race.</div>
+
+    <div class="when">
+      <span>📅 Sunday 31 January 2027 · 8:30am</span>
+      <span>📍 Pusat Akuatik Tuanku Zara, Ipoh</span>
+    </div>
+
+    <div class="three">
+      <div class="ev"><img src="../ikan/badge-kick.png" alt="" />
+        <div class="d">25 m kick</div><div class="n">Ikan Kick!</div>
+        <div class="p">One lap, kicking, holding the board we hand you. Any kick. No fins.</div></div>
+      <div class="ev"><img src="../ikan/badge-swim.png" alt="" />
+        <div class="d">25 m swim</div><div class="n">Ikan Swim!</div>
+        <div class="p">One lap on their own. Any stroke at all. No board, no equipment.</div></div>
+      <div class="ev"><img src="../ikan/badge-race.png" alt="" />
+        <div class="d">50 m race</div><div class="n">Ikan Race!</div>
+        <div class="p">Two laps from the block or deck, one stroke, without stopping.</div></div>
+    </div>
+
+    <div class="why">
+      <div><i>✓</i><span>A finisher medal for every event they complete, and a swim cap for everyone</span></div>
+      <div><i>✓</i><span>A Water Buddy beside them in the lane for Ikan Kick! and Ikan Swim!</span></div>
+      <div><i>✓</i><span>No club, no coach and no timing history needed — RM120 per swimmer</span></div>
+      <div><i>✓</i><span>Take one event, two, or all three. The fee is the same either way</span></div>
+      <div><i>✓</i><span>Heat, lane and reporting time in your portal before the day</span></div>
+    </div>
+
+    <div class="bottom">
+      <div class="qr"><img src="../ikan/qr-register.png" alt="" /></div>
+      <div>
+        <div class="t1">Scan to enter</div>
+        <div class="t2">ikan.mystarswim.com</div>
+        <div class="t3">Entries close Saturday 23 January 2027 · 300 swimmers only ·
+          enquiries +6012 366 6488 · five minutes to enter, no password to invent</div>
+      </div>
+    </div>
+    <div class="org">Organised by Star Swim, Ipoh</div>
+  </div>
+</div>

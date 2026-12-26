@@ -221,6 +221,35 @@ and the caption is the part that gets lost.
 
 ---
 
+## The printed poster
+
+| File | What it is for |
+|---|---|
+| `print/Ikan-Do-It-Poster-A4.pdf` | Print this yourself, or at a copy shop. Exact A4. |
+| `print/Ikan-Do-It-Poster-A4-bleed.pdf` | Give this one to a print shop. 216×303mm, 3mm bleed on every edge. |
+| `social/poster-a4.jpg` | For sending somebody the poster rather than printing it. |
+
+**Tell the printer "borderless" or "full bleed", and use the bleed PDF
+if they ask for one.** The artwork runs to the edge on purpose. A
+desktop printer cannot print to the edge and will leave a white margin
+all round — that is the printer, not the file, and no setting in the
+PDF changes it. A copy shop can trim it.
+
+**Do not tick "fit to page" or "shrink oversized pages".** Both scale
+the artwork down and leave a white border inside the trim, which looks
+like a mistake rather than a margin.
+
+**Paper.** 150–200gsm matt or satin for a wall. Plain 80gsm is fine for
+a noticeboard but will curl in a pool corridor.
+
+Where it earns its place: the pool corridor and changing rooms, the
+schools and kindergartens that already know you, sports shops, the
+Stadium notice board, and the counter at the office. The QR goes
+straight to the entry form and it was checked at print resolution, so
+a photograph of the poster on a wall will still scan.
+
+---
+
 ## Hashtags
 
 Keep it to five or six. More reads as spam and Facebook does not
