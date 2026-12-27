@@ -2157,6 +2157,163 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'member, so every name typed there starts unlinked');
   });
 
+  // page.once('dialog') leaks when no dialog appears: the handler stays
+  // registered and then catches one belonging to a LATER test, which is
+  // the "Cannot accept dialog which is already handled" that took the
+  // whole admin suite down after these tests were added. This always
+  // removes its own listener, and hands back what was said so a silent
+  // refusal can be told from a spoken one.
+  const clicking = async (locator) => {
+    const seen = [];
+    const h = d => { seen.push(d.message()); d.accept().catch(() => {}); };
+    page.on('dialog', h);
+    try { await locator.click(); await page.waitForTimeout(700); }
+    finally { page.off('dialog', h); }
+    return seen;
+  };
+
+  // ── Correcting a session that has already happened ──────────────────
+  //
+  // The roster refused this outright, and the reason it gave was sound:
+  // editing history quietly rewrites what an alert against that session
+  // was about. But rostering mistakes are ordinary — the wrong category
+  // most of all — and they are found at month end, by which time every
+  // session in the month has started. With no way to correct one, the
+  // choices were to void a session that really happened or to pay from
+  // figures somebody knows are wrong.
+  //
+  // What makes it safe is that alerts keep their own copy of the session
+  // in shift_snapshot, so nothing already decided is rewritten, and that
+  // the change itself is written down.
+  const WROTE = [];
+  const pastRoster = async (canAmend, amendments) => {
+    WROTE.length = 0;
+    await page.exposeFunction('__amend', (id, after, before, reason) => {
+      WROTE.push({ id, after, before, reason });
+    }).catch(() => {});
+    await page.evaluate((args) => {
+      let host = document.getElementById('am-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'am-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+        shifts: [{ id: 'sh1', crew_id: 'e1', shift_date: '2026-12-02',
+                   start_time: '09:00:00', end_time: '11:00:00',
+                   location_id: 'loc1', category_id: 'cat1',
+                   status: 'on_time', late_min: 0, early_min: 0, is_void: false }],
+        locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+        categories: [{ id: 'cat1', name: 'Full-time', is_active: true, sort_order: 1 },
+                     { id: 'cat3', name: 'MSN',       is_active: true, sort_order: 3 }],
+        employees: [{ id: 'e1', full_name: 'Sally Lim Sze Nee' }],
+        leaveRequests: [], leaveTypes: [], holidays: [], isRestDay: () => false,
+        weekStart: '2026-11-30', setWeekStart: () => {},
+        saveShift: async () => {}, voidShift: async () => {},
+        copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+        onRefresh: async () => {},
+        canAmend: args.canAmend,
+        amendments: args.amendments,
+        amendShift: async (id, after, before, reason) => {
+          await window.__amend(id, after, before, reason);
+        }
+      }));
+    }, { canAmend, amendments: amendments || [] });
+    await page.waitForTimeout(500);
+  };
+  const amendBtn = () => page.locator('#am-host button').filter({ hasText: /^Amend$/ });
+
+  await step('a session that has happened offers no correction to a non-admin', async () => {
+    await pastRoster(false);
+    if (await amendBtn().count())
+      throw new Error('somebody without the privilege is offered a correction');
+    if (await page.locator('#am-host button').filter({ hasText: /^Edit$/ }).count())
+      throw new Error('a session that has already started still offers a plain Edit, '
+        + 'which would change history with nothing written down');
+  });
+
+  await step('an admin can correct it, and is made to say why', async () => {
+    await pastRoster(true);
+    if (!(await amendBtn().count()))
+      throw new Error('an admin is offered no way to correct a past session');
+    await amendBtn().first().click();
+    await page.waitForTimeout(400);
+    // Change the category — the mistake Anthony actually gets.
+    const sels = page.locator('#am-host .modal-body select');
+    await sels.nth(await sels.count() - 1).selectOption({ label: 'MSN' });
+    // Saving with no reason must refuse.
+    const said = await clicking(
+      page.locator('#am-host button').filter({ hasText: /^Save$/ }).first());
+    if (WROTE.length)
+      throw new Error('it recorded a correction with no reason given');
+    if (!said.some(m => /why/i.test(m)))
+      throw new Error('it refused silently, which reads as a dead button: '
+        + JSON.stringify(said));
+  });
+
+  await step('with a reason, the trail carries the before, the after and the why', async () => {
+    await page.locator('#am-host .modal-body input[placeholder*="rostered as"]')
+              .fill('rostered as Full-time, was actually an MSN session');
+    await clicking(page.locator('#am-host button').filter({ hasText: /^Save$/ }).first());
+    if (WROTE.length !== 1)
+      throw new Error('expected one correction to be recorded, saw ' + WROTE.length);
+    const w = WROTE[0];
+    if (w.id !== 'sh1') throw new Error('it corrected the wrong session');
+    if (w.before.category_id !== 'cat1')
+      throw new Error('the BEFORE does not carry what it was: ' + JSON.stringify(w.before));
+    if (w.after.category_id !== 'cat3')
+      throw new Error('the AFTER does not carry the new category: ' + JSON.stringify(w.after));
+    if (!/MSN/.test(w.reason))
+      throw new Error('the reason was not passed through: ' + JSON.stringify(w.reason));
+  });
+
+  await step('a correction that is refused does not look like it worked', async () => {
+    // attAmendShift writes the trail FIRST and only then patches the
+    // session, so a refusal — not an admin, table not installed — leaves
+    // the session untouched. The screen has to match: a dialog that
+    // closes on a refusal tells somebody the figure is fixed when it is
+    // not, and they will not look again.
+    await page.evaluate(() => {
+      let host = document.getElementById('am-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'am-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRosterView, {
+        shifts: [{ id: 'sh1', crew_id: 'e1', shift_date: '2026-12-02',
+                   start_time: '09:00:00', end_time: '11:00:00',
+                   location_id: 'loc1', category_id: 'cat1',
+                   status: 'on_time', late_min: 0, early_min: 0, is_void: false }],
+        locations: [{ id: 'loc1', name: 'CENTRO', is_active: true }],
+        categories: [{ id: 'cat1', name: 'Full-time', is_active: true, sort_order: 1 },
+                     { id: 'cat3', name: 'MSN',       is_active: true, sort_order: 3 }],
+        employees: [{ id: 'e1', full_name: 'Sally Lim Sze Nee' }],
+        leaveRequests: [], leaveTypes: [], holidays: [], isRestDay: () => false,
+        weekStart: '2026-11-30', setWeekStart: () => {},
+        saveShift: async () => {}, voidShift: async () => {},
+        copyPreviousWeek: async () => {}, addShiftSeries: async () => {},
+        onRefresh: async () => {}, canAmend: true, amendments: [],
+        amendShift: async () => { throw new Error('new row violates row-level security policy'); }
+      }));
+    });
+    await page.waitForTimeout(500);
+    await page.locator('#am-host button').filter({ hasText: /^Amend$/ }).first().click();
+    await page.waitForTimeout(400);
+    const sels = page.locator('#am-host .modal-body select');
+    await sels.nth(await sels.count() - 1).selectOption({ label: 'MSN' });
+    await page.locator('#am-host .modal-body input[placeholder*="rostered as"]')
+              .fill('rostered as Full-time, was actually an MSN session');
+    await clicking(page.locator('#am-host button').filter({ hasText: /^Save$/ }).first());
+    if (!(await page.locator('#am-host .modal-body').count()))
+      throw new Error('the dialog closed although the correction was refused, so it '
+        + 'read as done. The figure is unchanged and nobody will look again');
+  });
+
+  await step('a session already corrected says so on the roster', async () => {
+    await pastRoster(true, [{ id: 1, shift_id: 'sh1', reason: 'wrong category' }]);
+    const txt = await page.locator('#am-host').textContent();
+    if (!/amended/.test(txt))
+      throw new Error('a corrected session looks exactly like one nobody touched, '
+        + 'so a figure that moved has nothing on the roster to explain it');
+  });
+
   // ── A short list the office owns, not the code ────────────────────────
   // "Regular" and "Part-time" have always been rows in shift_categories.
   // What was missing was any way to reach them, so adding "External-MSN"

@@ -5565,6 +5565,41 @@ const FILES = [
         throw new Error('running it a second time does not behave the same:\n' + again);
     } },
 
+  // ── Correcting a session after it has happened ──────────────────────
+  //
+  // The trail is the thing that makes the correction safe, so what is
+  // checked is that it cannot be quietly undone: no update policy and no
+  // delete policy means neither is possible through the API however the
+  // app is called. A trail that can be edited is not a trail.
+  { file: 'supabase_shift_amendments.sql',
+    probe: () => {
+      const n = (cmd) => q(`select count(*) from pg_policy p
+                              join pg_class c on c.oid = p.polrelid
+                             where c.relname = 'shift_amendments' and p.polcmd = '${cmd}'`);
+      if (n('w') !== '0' || n('d') !== '0')
+        throw new Error('shift_amendments can be updated or deleted through the API, '
+          + 'so the trail can be rewritten after the fact');
+      if (n('r') === '0') throw new Error('nobody can read the trail');
+      if (n('a') === '0') throw new Error('nobody can write to the trail');
+      const rls = q(`select coalesce((select relrowsecurity::text from pg_class c
+                       join pg_namespace n on n.oid = c.relnamespace
+                      where c.relname = 'shift_amendments' and n.nspname = 'public'),
+                      'NO SUCH TABLE')`);
+      if (rls !== 'true')
+        throw new Error('row security reads ' + JSON.stringify(rls) + ' — with it off, '
+          + 'the anon key printed in every page we serve can read who corrected '
+          + 'whose hours and why');
+      // A reason is not optional. Without it the before/after says what
+      // moved and nothing says it was meant.
+      let refused = false;
+      try {
+        q(`insert into shift_amendments (shift_id, reason)
+             values ('00000000-0000-0000-0000-000000000001', '   ')`);
+      } catch (e) { refused = true; }
+      if (!refused)
+        throw new Error('an amendment with a blank reason was accepted');
+    } },
+
   { file: 'supabase_migration_check.sql',
     probe: () => {
       // Read-only, so running it again costs nothing. The install step

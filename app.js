@@ -2244,6 +2244,10 @@ function App({ currentUser, onLogout }){
       setAttLocations(locs||[]); setAttCategories(cats||[]);
       setAttShifts(sh||[]); setAttSettings((st||[])[0]||null);
       setAttBlocked(false);
+      // Not in the Promise.all above: the table arrives with its own
+      // migration, and a checkout without it must not take the whole
+      // Attendance module down with a 404.
+      loadAttAmendments();
     } catch(_){
       // Most likely cause: no Supabase JWT yet, so RLS denies every table.
       setAttLocations([]); setAttCategories([]); setAttShifts([]);
@@ -2477,6 +2481,42 @@ function App({ currentUser, onLogout }){
       await loadAttendance();
     } catch(err){ handleErr(err); alert(err.message||'Failed to save session'); }
   }
+  // ── CORRECTING A SESSION THAT HAS ALREADY HAPPENED ──────────────────
+  // The roster used to refuse this, and the reason was sound: editing
+  // history quietly rewrites what an alert against that session was
+  // about. What makes it safe is not refusing it — it is that alerts
+  // keep their OWN copy of the session in alerts.shift_snapshot, taken
+  // when the alert was raised, so an amendment cannot reach back and
+  // change what one was about; and that the change is written down.
+  //
+  // The trail goes in FIRST. If the insert is refused -- not an admin,
+  // table not installed -- nothing has been changed yet, and the edit
+  // does not happen. The other order would leave a corrected figure in
+  // the payroll with nothing to explain it.
+  const [attAmendments,setAttAmendments] = useState([]);
+  async function loadAttAmendments(){
+    try{ setAttAmendments(await selectAllRows('shift_amendments','*','&order=created_at.desc') || []); }
+    catch(_){ setAttAmendments([]); }
+  }
+  async function attAmendShift(id, data, before, reason){
+    try{
+      await insertRows('shift_amendments', {
+        shift_id:id, crew_id:before.crew_id, shift_date:before.shift_date,
+        reason:String(reason||'').trim(),
+        edited_by:(currentUser && currentUser.id) || null,
+        edited_by_name:(currentUser && (currentUser.name || currentUser.email)) || null,
+        before_data:before, after_data:data
+      });
+      await patchRows('shifts',{id},data);
+      await loadAttendance();
+      await loadAttAmendments();
+    } catch(err){
+      handleErr(err);
+      alert(err.message || 'Could not record that correction, so nothing was changed.');
+      throw err;
+    }
+  }
+
   // Copy every session from the previous week into the one on screen.
   // Mirrors "Duplicate Previous Week" in the lesson scheduler, which is the
   // idiom staff already know. Each week stays independent data afterwards, so
@@ -5877,6 +5917,9 @@ function App({ currentUser, onLogout }){
           copyPreviousWeek={attCopyPreviousWeek}
           addShiftSeries={attAddShiftSeries}
           onRefresh={loadAttendance}
+          canAmend={canUseSettings(currentUser?.role)}
+          amendShift={attAmendShift}
+          amendments={attAmendments}
         />}
       </>}
       {/* ── Accounts views (no side-column for billing sub-sections) ── */}
@@ -23189,7 +23232,7 @@ function RosterLiveBar({ weekStart, onChanged }){
   </div>;
 }
 
-function AttendanceRosterView({ shifts, locations, categories, employees, leaveRequests, leaveTypes, holidays, isRestDay, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh }){
+function AttendanceRosterView({ shifts, locations, categories, employees, leaveRequests, leaveTypes, holidays, isRestDay, weekStart, setWeekStart, saveShift, voidShift, copyPreviousWeek, addShiftSeries, onRefresh, canAmend, amendShift, amendments }){
   // THE SCHEDULER IS THE ONE WHO NEEDS TO KNOW, AND THE ONLY ONE WHO CAN
   // STILL CHOOSE. Rostering somebody on a gazetted or company holiday
   // costs the company a day back -- that is the arrangement -- and the
@@ -23307,11 +23350,15 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
     setModal({ crew_id:crewId||'', shift_date:date||defaultNewDate(), start_time:'09:00', end_time:'11:00',
                location_id:activeLocations[0]?.id||'', category_id:(categories[0]||{}).id||'' });
   }
-  function openEdit(s){
+  function openEdit(s, amend){
     setRepeatWeeks(1);
     setModal({ id:s.id, crew_id:s.crew_id, shift_date:s.shift_date,
                start_time:String(s.start_time).slice(0,5), end_time:String(s.end_time).slice(0,5),
-               location_id:s.location_id, category_id:s.category_id });
+               location_id:s.location_id, category_id:s.category_id,
+               // The row as it stands, kept whole so the trail records what
+               // it actually changed from rather than what the form happened
+               // to be showing.
+               amend: !!amend, before: amend ? s : null, reason:'' });
   }
 
   async function submit(){
@@ -23370,6 +23417,38 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
         }
         base.rest_day_reason = String(said).trim();
       }
+    }
+
+    // ── A SESSION THAT HAS HAPPENED ────────────────────────────────
+    // Nothing changes without a reason. In a month's time the before
+    // and after say WHAT moved; only this says it was meant, and it is
+    // what the person whose pay it is gets told.
+    if(modal.amend){
+      const why = String(modal.reason || '').trim();
+      if(why.length < 4){
+        alert('Say why this is being corrected.\n\nIt goes on the record beside '
+            + 'the change, and it is what explains an altered figure to the '
+            + 'person whose pay it is.');
+        return;
+      }
+      const b = modal.before || {};
+      const same = b.crew_id === base.crew_id
+        && String(b.shift_date) === String(base.shift_date)
+        && String(b.start_time).slice(0,5) === String(base.start_time).slice(0,5)
+        && String(b.end_time).slice(0,5)   === String(base.end_time).slice(0,5)
+        && b.location_id === base.location_id
+        && b.category_id === base.category_id;
+      if(same){ alert('Nothing was changed.'); return; }
+      setBusy(true);
+      try{
+        await amendShift(modal.id, base, {
+          crew_id:b.crew_id, shift_date:b.shift_date,
+          start_time:b.start_time, end_time:b.end_time,
+          location_id:b.location_id, category_id:b.category_id
+        }, why);
+      } catch(_){ setBusy(false); return; }
+      setBusy(false); setModal(null);
+      return;
     }
 
     setBusy(true);
@@ -23520,8 +23599,11 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
                            cursor:'pointer', textDecoration:'underline' };
               const out = outcome(s), started = hasStarted(s);
               const bad = out && out.bg !== 'var(--surface)';
+              const amended = (amendments||[]).some(a=>a.shift_id === s.id);
               return <div key={s.id}
-                           onClick={ev=>{ ev.stopPropagation(); if(!started) openEdit(s); }}
+                           onClick={ev=>{ ev.stopPropagation();
+                             if(!started) openEdit(s);
+                             else if(canAmend) openEdit(s, true); }}
                            style={{border:`1px solid ${out?out.bd:'var(--border)'}`,
                            borderLeft:`4px solid ${out?out.c:'var(--border)'}`,
                            borderRadius:6,padding:'2px 6px',marginBottom:3,
@@ -23540,6 +23622,19 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
                 </div>
                 <div className="small subtle" style={{fontSize:10.5,whiteSpace:'nowrap'}}>
                   {out && <><span style={{color:out.c,fontWeight:bad?800:700}}>{out.t}</span> · </>}
+                  {amended && <><span title="Corrected after the day, with a reason on record"
+                      style={{color:'#6D28D9',fontWeight:800}}>amended</span> · </>}
+                  {/* A SESSION THAT HAS HAPPENED IS CORRECTED, NOT EDITED.
+                      Rostering mistakes -- the wrong category, the wrong
+                      times -- are usually found at month end, by which
+                      time every session in the month has started. The
+                      word is different from "Edit" on purpose: this one
+                      asks for a reason and is written down. */}
+                  {started && canAmend && <>
+                    <button style={{...lk,color:'#6D28D9'}}
+                      title="Correct this session. It has happened, so the change is recorded with a reason."
+                      onClick={ev=>{ ev.stopPropagation(); openEdit(s, true); }}>Amend</button>
+                    <span className="subtle"> · </span></>}
                   {!started && <>
                     <button style={{...lk,color:'var(--primary-on-soft,#0369A1)'}}
                       onClick={ev=>{ ev.stopPropagation(); openEdit(s); }}>Edit</button>
@@ -23569,11 +23664,22 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
         onKeep={()=>escR.setEscWarn(false)} />}
       <div className="modal-head">
         <div style={{minWidth:0,flex:1}}>
-          <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>{modal.id?'Edit':'Add'} session</div>
+          <div style={{fontSize:13,fontWeight:800,lineHeight:1.1}}>
+            {modal.amend ? 'Correct a session that has happened'
+                         : (modal.id?'Edit':'Add') + ' session'}</div>
         </div>
         <button className="btn btn-ghost small" onClick={()=>setModal(null)} aria-label="Close">✕</button>
       </div>
       <div className="modal-body">
+        {modal.amend && <div className="note small" style={{marginBottom:10,lineHeight:1.55,
+             background:'#F5F3FF',borderColor:'#C4B5FD',color:'#4C1D95'}}>
+          <b>This session has already happened.</b> The category and the times can
+          still be put right — a session rostered as the wrong kind of hour is paid
+          as the wrong kind of hour until it is. The change is written down with
+          your name and your reason, and it reaches the report and the timesheets
+          straight away. Any alert raised against this session keeps its own copy
+          of what it was about, so nothing already decided is rewritten.
+        </div>}
         <div className="field"><label>Worker</label>
           <select className="input" value={modal.crew_id} onChange={e=>setModal({...modal,crew_id:e.target.value})}>
             <option value="">Choose…</option>
@@ -23592,6 +23698,15 @@ function AttendanceRosterView({ shifts, locations, categories, employees, leaveR
             <input className="input" type="time" value={modal.end_time}
               onChange={e=>setModal({...modal,end_time:e.target.value})} /></div>
         </div>
+        {modal.amend && <div className="field"><label>Why is this being corrected? *</label>
+          <input className="input" value={modal.reason||''} autoFocus
+            placeholder="rostered as Full-time, was actually an MSN session"
+            onChange={e=>setModal({...modal,reason:e.target.value})} />
+          <div className="small subtle" style={{marginTop:4}}>
+            Goes on the record beside the before and after. The before and after
+            say what moved; this says it was meant.
+          </div></div>}
+
         {/* NO Manage link here, on purpose. A location is not a short
             label list: lat and lng are NOT NULL with no default, the
             radius has a sanity check, and the whole row is a geofence

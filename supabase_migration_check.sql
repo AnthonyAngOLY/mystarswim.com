@@ -690,6 +690,13 @@ chk (ord, file, adds, state) as (values
   -- A storage policy, not a function: HR may put a file in leave-docs.
   -- Until it is in, the Attach button on the Leave screen refuses with a
   -- row-security error and the chase list can never be cleared.
+  (127, 'supabase_shift_amendments.sql',
+         'an admin can correct a session after it has happened — the wrong '
+      || 'category, the wrong times — and every correction is written down '
+      || 'with a reason. Alerts keep their own snapshot, so nothing already '
+      || 'decided is rewritten.',
+      case when to_regclass('public.shift_amendments') is not null
+           then 'IN' else 'NOT IN' end),
   (126, 'supabase_shift_category_full_time.sql',
          'renames the Regular session category to Full-time, and folds back any '
       || 'stray Regular that a phase 1 re-run recreated. The timesheets are '

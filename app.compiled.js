@@ -3212,6 +3212,10 @@ function App({
       setAttShifts(sh || []);
       setAttSettings((st || [])[0] || null);
       setAttBlocked(false);
+      // Not in the Promise.all above: the table arrives with its own
+      // migration, and a checkout without it must not take the whole
+      // Attendance module down with a 404.
+      loadAttAmendments();
     } catch (_) {
       // Most likely cause: no Supabase JWT yet, so RLS denies every table.
       setAttLocations([]);
@@ -3511,6 +3515,50 @@ function App({
       alert(err.message || 'Failed to save session');
     }
   }
+  // ── CORRECTING A SESSION THAT HAS ALREADY HAPPENED ──────────────────
+  // The roster used to refuse this, and the reason was sound: editing
+  // history quietly rewrites what an alert against that session was
+  // about. What makes it safe is not refusing it — it is that alerts
+  // keep their OWN copy of the session in alerts.shift_snapshot, taken
+  // when the alert was raised, so an amendment cannot reach back and
+  // change what one was about; and that the change is written down.
+  //
+  // The trail goes in FIRST. If the insert is refused -- not an admin,
+  // table not installed -- nothing has been changed yet, and the edit
+  // does not happen. The other order would leave a corrected figure in
+  // the payroll with nothing to explain it.
+  const [attAmendments, setAttAmendments] = useState([]);
+  async function loadAttAmendments() {
+    try {
+      setAttAmendments((await selectAllRows('shift_amendments', '*', '&order=created_at.desc')) || []);
+    } catch (_) {
+      setAttAmendments([]);
+    }
+  }
+  async function attAmendShift(id, data, before, reason) {
+    try {
+      await insertRows('shift_amendments', {
+        shift_id: id,
+        crew_id: before.crew_id,
+        shift_date: before.shift_date,
+        reason: String(reason || '').trim(),
+        edited_by: currentUser && currentUser.id || null,
+        edited_by_name: currentUser && (currentUser.name || currentUser.email) || null,
+        before_data: before,
+        after_data: data
+      });
+      await patchRows('shifts', {
+        id
+      }, data);
+      await loadAttendance();
+      await loadAttAmendments();
+    } catch (err) {
+      handleErr(err);
+      alert(err.message || 'Could not record that correction, so nothing was changed.');
+      throw err;
+    }
+  }
+
   // Copy every session from the previous week into the one on screen.
   // Mirrors "Duplicate Previous Week" in the lesson scheduler, which is the
   // idiom staff already know. Each week stays independent data afterwards, so
@@ -8363,7 +8411,10 @@ function App({
     voidShift: attVoidShift,
     copyPreviousWeek: attCopyPreviousWeek,
     addShiftSeries: attAddShiftSeries,
-    onRefresh: loadAttendance
+    onRefresh: loadAttendance,
+    canAmend: canUseSettings(currentUser?.role),
+    amendShift: attAmendShift,
+    amendments: attAmendments
   })), !loading && view === 'accounts' && /*#__PURE__*/React.createElement("div", {
     className: "side-shell"
   }, /*#__PURE__*/React.createElement(SectionNav, {
@@ -38108,7 +38159,10 @@ function AttendanceRosterView({
   voidShift,
   copyPreviousWeek,
   addShiftSeries,
-  onRefresh
+  onRefresh,
+  canAmend,
+  amendShift,
+  amendments
 }) {
   // THE SCHEDULER IS THE ONE WHO NEEDS TO KNOW, AND THE ONLY ONE WHO CAN
   // STILL CHOOSE. Rostering somebody on a gazetted or company holiday
@@ -38249,7 +38303,7 @@ function AttendanceRosterView({
       category_id: (categories[0] || {}).id || ''
     });
   }
-  function openEdit(s) {
+  function openEdit(s, amend) {
     setRepeatWeeks(1);
     setModal({
       id: s.id,
@@ -38258,7 +38312,13 @@ function AttendanceRosterView({
       start_time: String(s.start_time).slice(0, 5),
       end_time: String(s.end_time).slice(0, 5),
       location_id: s.location_id,
-      category_id: s.category_id
+      category_id: s.category_id,
+      // The row as it stands, kept whole so the trail records what
+      // it actually changed from rather than what the form happened
+      // to be showing.
+      amend: !!amend,
+      before: amend ? s : null,
+      reason: ''
     });
   }
   async function submit() {
@@ -38325,6 +38385,41 @@ function AttendanceRosterView({
         }
         base.rest_day_reason = String(said).trim();
       }
+    }
+
+    // ── A SESSION THAT HAS HAPPENED ────────────────────────────────
+    // Nothing changes without a reason. In a month's time the before
+    // and after say WHAT moved; only this says it was meant, and it is
+    // what the person whose pay it is gets told.
+    if (modal.amend) {
+      const why = String(modal.reason || '').trim();
+      if (why.length < 4) {
+        alert('Say why this is being corrected.\n\nIt goes on the record beside ' + 'the change, and it is what explains an altered figure to the ' + 'person whose pay it is.');
+        return;
+      }
+      const b = modal.before || {};
+      const same = b.crew_id === base.crew_id && String(b.shift_date) === String(base.shift_date) && String(b.start_time).slice(0, 5) === String(base.start_time).slice(0, 5) && String(b.end_time).slice(0, 5) === String(base.end_time).slice(0, 5) && b.location_id === base.location_id && b.category_id === base.category_id;
+      if (same) {
+        alert('Nothing was changed.');
+        return;
+      }
+      setBusy(true);
+      try {
+        await amendShift(modal.id, base, {
+          crew_id: b.crew_id,
+          shift_date: b.shift_date,
+          start_time: b.start_time,
+          end_time: b.end_time,
+          location_id: b.location_id,
+          category_id: b.category_id
+        }, why);
+      } catch (_) {
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+      setModal(null);
+      return;
     }
     setBusy(true);
     if (!modal.id && repeatWeeks > 1) await addShiftSeries(base, repeatWeeks);else await saveShift(base, modal.id);
@@ -38569,11 +38664,12 @@ function AttendanceRosterView({
       const out = outcome(s),
         started = hasStarted(s);
       const bad = out && out.bg !== 'var(--surface)';
+      const amended = (amendments || []).some(a => a.shift_id === s.id);
       return /*#__PURE__*/React.createElement("div", {
         key: s.id,
         onClick: ev => {
           ev.stopPropagation();
-          if (!started) openEdit(s);
+          if (!started) openEdit(s);else if (canAmend) openEdit(s, true);
         },
         style: {
           border: `1px solid ${out ? out.bd : 'var(--border)'}`,
@@ -38607,7 +38703,25 @@ function AttendanceRosterView({
           color: out.c,
           fontWeight: bad ? 800 : 700
         }
-      }, out.t), " · "), !started && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+      }, out.t), " · "), amended && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+        title: "Corrected after the day, with a reason on record",
+        style: {
+          color: '#6D28D9',
+          fontWeight: 800
+        }
+      }, "amended"), " · "), started && canAmend && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+        style: {
+          ...lk,
+          color: '#6D28D9'
+        },
+        title: "Correct this session. It has happened, so the change is recorded with a reason.",
+        onClick: ev => {
+          ev.stopPropagation();
+          openEdit(s, true);
+        }
+      }, "Amend"), /*#__PURE__*/React.createElement("span", {
+        className: "subtle"
+      }, " · ")), !started && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
         style: {
           ...lk,
           color: 'var(--primary-on-soft,#0369A1)'
@@ -38665,13 +38779,22 @@ function AttendanceRosterView({
       fontWeight: 800,
       lineHeight: 1.1
     }
-  }, modal.id ? 'Edit' : 'Add', " session")), /*#__PURE__*/React.createElement("button", {
+  }, modal.amend ? 'Correct a session that has happened' : (modal.id ? 'Edit' : 'Add') + ' session')), /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost small",
     onClick: () => setModal(null),
     "aria-label": "Close"
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, modal.amend && /*#__PURE__*/React.createElement("div", {
+    className: "note small",
+    style: {
+      marginBottom: 10,
+      lineHeight: 1.55,
+      background: '#F5F3FF',
+      borderColor: '#C4B5FD',
+      color: '#4C1D95'
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "This session has already happened."), " The category and the times can still be put right — a session rostered as the wrong kind of hour is paid as the wrong kind of hour until it is. The change is written down with your name and your reason, and it reaches the report and the timesheets straight away. Any alert raised against this session keeps its own copy of what it was about, so nothing already decided is rewritten."), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, "Worker"), /*#__PURE__*/React.createElement("select", {
     className: "input",
@@ -38727,7 +38850,23 @@ function AttendanceRosterView({
       ...modal,
       end_time: e.target.value
     })
-  }))), /*#__PURE__*/React.createElement("div", {
+  }))), modal.amend && /*#__PURE__*/React.createElement("div", {
+    className: "field"
+  }, /*#__PURE__*/React.createElement("label", null, "Why is this being corrected? *"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    value: modal.reason || '',
+    autoFocus: true,
+    placeholder: "rostered as Full-time, was actually an MSN session",
+    onChange: e => setModal({
+      ...modal,
+      reason: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      marginTop: 4
+    }
+  }, "Goes on the record beside the before and after. The before and after say what moved; this says it was meant.")), /*#__PURE__*/React.createElement("div", {
     className: "field"
   }, /*#__PURE__*/React.createElement("label", null, "Location"), /*#__PURE__*/React.createElement("select", {
     className: "input",
