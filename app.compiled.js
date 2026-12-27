@@ -8412,7 +8412,7 @@ function App({
     copyPreviousWeek: attCopyPreviousWeek,
     addShiftSeries: attAddShiftSeries,
     onRefresh: loadAttendance,
-    canAmend: canUseSettings(currentUser?.role),
+    canAmend: canUseAdminSystem(currentUser?.role),
     amendShift: attAmendShift,
     amendments: attAmendments
   })), !loading && view === 'accounts' && /*#__PURE__*/React.createElement("div", {

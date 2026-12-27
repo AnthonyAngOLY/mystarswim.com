@@ -5901,6 +5901,15 @@ function App({ currentUser, onLogout }){
         {/* No attBlocked guard: this screen reads nothing. If a login cannot
             reach the attendance tables, handing out the app link is exactly
             what is still worth doing. */}
+        {/* canAmend is THE SAME ROLES THE DATABASE ALLOWS, and no fewer.
+            attendance_is_admin() accepts sysadmin, center_owner,
+            administrator, admin and hr_admin, and the last three all
+            alias to administrator here. canUseSettings is narrower --
+            sysadmin and centre owner only -- so gating on it offered
+            nothing to the HR administrator, who is the person actually
+            doing the month-end check, while the database would have
+            accepted her edit. A screen that hides what the database
+            permits is a bug; the reverse is a 403. */}
         {!attBlocked && attendanceSection==='roster' && <AttendanceRosterView
           holidays={holidayAll || []}
           isRestDay={isRestDay}
@@ -5917,7 +5926,7 @@ function App({ currentUser, onLogout }){
           copyPreviousWeek={attCopyPreviousWeek}
           addShiftSeries={attAddShiftSeries}
           onRefresh={loadAttendance}
-          canAmend={canUseSettings(currentUser?.role)}
+          canAmend={canUseAdminSystem(currentUser?.role)}
           amendShift={attAmendShift}
           amendments={attAmendments}
         />}

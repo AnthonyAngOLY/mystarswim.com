@@ -2230,6 +2230,34 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'which would change history with nothing written down');
   });
 
+  // The gate on the screen and the gate in the database have to be the
+  // same list. attendance_is_admin() accepts sysadmin, center_owner,
+  // administrator, admin and hr_admin; the screen was gated on
+  // canUseSettings, which is sysadmin and centre owner only. The HR
+  // administrator — the person who actually does the month-end check —
+  // saw nothing, while the database would have taken her edit.
+  await step('the roles the screen offers it to are the roles the database takes', async () => {
+    const r = await page.evaluate(() => ({
+      // What the roster is given, for each role that reaches this screen.
+      administrator: canUseAdminSystem('administrator'),
+      hr_admin:      canUseAdminSystem('hr_admin'),
+      admin:         canUseAdminSystem('admin'),
+      sysadmin:      canUseAdminSystem('sysadmin'),
+      center_owner:  canUseAdminSystem('center_owner'),
+      scheduler:     canUseAdminSystem('scheduler'),
+      viewer:        canUseAdminSystem('timetable_viewer')
+    }));
+    for (const who of ['administrator', 'hr_admin', 'admin', 'sysadmin', 'center_owner'])
+      if (!r[who])
+        throw new Error(who + ' is accepted by attendance_is_admin() in the database '
+          + 'but is offered no way to correct a session, so the screen hides what '
+          + 'the database permits');
+    for (const who of ['scheduler', 'viewer'])
+      if (r[who])
+        throw new Error(who + ' is offered a correction the database will refuse, '
+          + 'which comes back as a 403 and reads as a broken app');
+  });
+
   await step('an admin can correct it, and is made to say why', async () => {
     await pastRoster(true);
     if (!(await amendBtn().count()))

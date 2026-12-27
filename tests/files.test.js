@@ -536,5 +536,40 @@ step('the themed card and the plain code are both on disk', () => {
     if (!exists(f)) throw new Error(f + ' is missing');
 });
 
+// ── The screen's gate and the database's gate are one list ─────────────
+//
+// attendance_is_admin() in the database accepts sysadmin, center_owner,
+// administrator, admin and hr_admin. The roster's Amend was wired to
+// canUseSettings, which is sysadmin and centre owner only, so the HR
+// administrator -- the person who actually does the month-end check --
+// was offered nothing while the database would have taken her edit.
+//
+// This is asserted on the SOURCE rather than by driving the screen,
+// because the component takes canAmend as a prop: a test that renders
+// the roster can only check what it was handed, and the fault was in
+// what the app hands it. A behavioural test passed the whole time the
+// bug was live, which is why this one reads the wiring.
+step('the roster offers Amend to every role the database accepts', () => {
+  const src = read('app.js');
+  const m = src.match(/canAmend=\{([a-zA-Z]+)\(/);
+  if (!m)
+    throw new Error('the roster is no longer handed a canAmend prop, so either the '
+      + 'correction is gone or it is gated on something this check cannot see');
+  if (m[1] === 'canUseSettings')
+    throw new Error('Amend is gated on canUseSettings, which is sysadmin and centre '
+      + 'owner only. attendance_is_admin() also accepts administrator, admin and '
+      + 'hr_admin, so the HR administrator sees nothing while the database would '
+      + 'accept her edit');
+  if (m[1] !== 'canUseAdminSystem')
+    throw new Error('Amend is gated on ' + m[1] + '(), which is not the function '
+      + 'that mirrors attendance_is_admin(). If that is deliberate, the two lists '
+      + 'have to be compared by hand from now on');
+  // And that function must still mean what it meant.
+  const fn = src.match(/function canUseAdminSystem\(role\)\{[\s\S]{0,220}?\n\}/);
+  if (!fn || !/administrator/.test(fn[0]))
+    throw new Error('canUseAdminSystem no longer includes administrator, so the '
+      + 'HR administrator has lost the screen again');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);
