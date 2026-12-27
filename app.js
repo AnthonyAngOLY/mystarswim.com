@@ -18859,6 +18859,27 @@ function staffAppWhatsApp(){
   ].join('\n');
 }
 
+// ── WHO IS STILL ON THE BOOKS ────────────────────────────────────────
+// Two different things make somebody not current, and a screen that
+// checks one of them shows the other's people:
+//
+//   archived_at  set when a leaver is archived. The status column is NOT
+//                touched -- unarchiving writes status 'Inactive' -- so
+//                there is no such status as 'archived' and a filter
+//                looking for one matches nobody, ever.
+//   status       'Active' or 'Inactive'. A test account or somebody
+//                stood down is Inactive and not archived at all.
+//
+// The Rest days screen tested `status !== 'archived'`, which is both of
+// those mistakes at once: it could never exclude a leaver, and it was
+// not looking at Inactive. Every archived leaver and every test record
+// was on the roster.
+function crewIsOnTheBooks(e){
+  if(!e) return false;
+  if(e.archived_at) return false;
+  return String(e.status || 'Active').toLowerCase() !== 'inactive';
+}
+
 function StaffAppView({ employees }){
   const [copied,setCopied] = useState('');
   const note = (what) => { setCopied(what); setTimeout(()=>setCopied(''), 2200); };
@@ -18868,9 +18889,7 @@ function StaffAppView({ employees }){
   // the office — and that is worth knowing HERE, where somebody is
   // handing the app out, rather than at 7am when they ring.
   const strandedIfTheyForget = (employees||[]).filter(e =>
-    e.auth_user_id && !e.archived_at
-    && String(e.status||'Active').toLowerCase() !== 'inactive'
-    && !canTextThemselvesACode(e));
+    e.auth_user_id && crewIsOnTheBooks(e) && !canTextThemselvesACode(e));
 
   async function copy(text, what){
     try {
@@ -19704,7 +19723,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       return '\n\n' + title + '\n' + head.join(',') + '\n'
            + data.map(o=>head.map(h=>esc(o[h])).join(',')).join('\n');
     };
-    csv += block('BY DAY', DAY_HEAD, dayExport());
+    csv += block('BY DAY', dayHead(), dayExport());
     csv += block('BY WEEK', weekHead(), weekExport());
     csv += block(mode==='week' ? 'WEEK TOTAL' : 'MONTH TOTAL', periodHead(), periodExport());
     csv += block('SESSION POSTING — SCHEDULED AGAINST ACTUAL', POST_HEAD, postExport());
@@ -19722,16 +19741,22 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
   // days is 150 rows nobody reads -- but an export is evidence, and
   // evidence with the uneventful rows left out is an argument waiting to
   // happen. The file carries every day.
-  const DAY_HEAD = ['Date','Worker','Sessions done','Sessions rostered',
-                    'Rostered hours','Credited hours','Pending hours',
-                    'Day credit','Standing','Over 8h','Public holiday',
-                    'Worked on holiday'];
+  // A function, for the same reason periodHead() is one: it is read from
+  // a call site above its own line, and the category columns are not
+  // known until the period has been rolled up.
+  function dayHead(){
+    return ['Date','Worker','Sessions done','Sessions rostered','Rostered hours']
+      .concat(catsPresent.map(c=>c + ' hours'))
+      .concat(['Credited hours','Pending hours','Day credit','Standing',
+               'Over 8h','Public holiday','Worked on holiday']);
+  }
   const DAY_STATE = { full:'Full day', partial:'Part day', none:'Not worked',
                       pending:'Awaiting review', leave:'Approved leave' };
   const dayExport = () => dayRows.map(d=>({
     'Date':d.date, 'Worker':d.worker,
     'Sessions done':d.done, 'Sessions rostered':d.sessions,
     'Rostered hours':Number(d.rostered.toFixed(2)),
+    ...catHours(d),
     'Credited hours':Number(d.credited.toFixed(2)),
     'Pending hours':Number(d.pending.toFixed(2)),
     'Day credit': d.state==='leave' ? '' : Number(d.credit.toFixed(3)),
@@ -20101,6 +20126,11 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
                    lumpsum: sh.lumpsum_amount != null ? Number(sh.lumpsum_amount) : null,
                    lumpsumNote: sh.lumpsum_note || null,
                    restReason: sh.rest_day_reason || null,
+                   // What KIND of session, carried onto the wall sheet
+                   // for the same reason it is carried into the report:
+                   // a month total that blends full-time, part-time and
+                   // MSN hours is one nobody can pay from.
+                   cat: (catById[sh.category_id]||{}).name || 'Uncategorised',
                    kind: f.kind };
         });
         // THE DAY'S TOTAL IS WHAT WAS WORKED, not what was promised. A
@@ -20110,6 +20140,12 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
         const worked = sessions.reduce((n,x)=>n + (x.actual || 0), 0);
         const credited = sessions.reduce((n,x)=>n + (x.credited || 0), 0);
         const promised = sessions.reduce((n,x)=>n + (x.hours || 0), 0);
+        const byCat = {};
+        sessions.forEach(x=>{
+          const b = byCat[x.cat] = byCat[x.cat] || { actual:0, credited:0 };
+          b.actual   += x.actual || 0;
+          b.credited += x.credited || 0;
+        });
         let empty = null;
         if(!sessions.length){
           empty = lv ? lv.code : hol ? 'PH' : 'OFF';
@@ -20122,7 +20158,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
         const rd = restDays[e.id];
         const restWorked = !!(rd && rd.indexOf(isoDow) >= 0
                               && sessions.some(x=>x.kind !== 'leave'));
-        return { crew_id:e.id, sessions, empty, hours:worked, credited, promised,
+        return { crew_id:e.id, sessions, empty, hours:worked, credited, promised, byCat,
                  restWorked, isRestDay: !!(rd && rd.indexOf(isoDow) >= 0),
                  onLeave: !!lv, leaveCode: lv ? lv.code : null };
       });
@@ -20148,15 +20184,21 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     // The month, per person, for the foot of the grid.
     const totals = staff.map(e=>{
       let hours = 0, credited = 0, sessions = 0, dLeave = 0, dOff = 0, dWorked = 0;
+      const byCat = {};
       rows.forEach(r=>{
         const c = r.cells.find(x=>x.crew_id === e.id);
         if(!c) return;
+        Object.keys(c.byCat||{}).forEach(k=>{
+          const b = byCat[k] = byCat[k] || { actual:0, credited:0 };
+          b.actual   += c.byCat[k].actual;
+          b.credited += c.byCat[k].credited;
+        });
         hours += c.hours; credited += c.credited; sessions += c.sessions.length;
         if(c.sessions.some(x=>x.kind !== 'leave')) dWorked += 1;
         else if(c.sessions.length || c.empty && c.empty !== 'OFF' && c.empty !== 'PH') dLeave += 1;
         else dOff += 1;
       });
-      return { id:e.id, hours, credited, sessions, dLeave, dOff, dWorked };
+      return { id:e.id, hours, credited, sessions, dLeave, dOff, dWorked, byCat };
     });
 
     // How many of the people on this grid have no rest days recorded.
@@ -20164,9 +20206,25 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     // meanings and only one of them is "they never worked a rest day".
     const restUnset = staff.filter(e=>!restDays[e.id]).length;
 
-    return { days, staff, rows, totals, restUnset };
+    const gridCats = (()=>{
+      const seen = {};
+      totals.forEach(t=>Object.keys(t.byCat||{}).forEach(k=>{
+        if((t.byCat[k].actual||0) > 0.0001) seen[k] = true;
+      }));
+      const order = {};
+      (categories||[]).forEach((c,i)=>{ order[c.name] = c.sort_order != null ? c.sort_order : i; });
+      return Object.keys(seen).sort((a,b)=>{
+        const x = order[a], y = order[b];
+        if(x != null && y != null) return x - y || a.localeCompare(b);
+        if(x != null) return -1;
+        if(y != null) return 1;
+        return a.localeCompare(b);
+      });
+    })();
+
+    return { days, staff, rows, totals, restUnset, gridCats };
   }, [shifts, employees, empById, locById, leaveByDay, leaveTypeById,
-      holidayByDate, alertsByShift, from, to]);
+      holidayByDate, alertsByShift, catById, categories, from, to]);
 
   const sheet = useMemo(()=>{
     const days = [];
@@ -20365,6 +20423,13 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       aoa.push(r);
     };
     foot('MONTH — hours worked', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
+    // SPLIT BEFORE THE TOTAL, because the total is the one line on this
+    // sheet somebody could be paid from and a blended one should not be.
+    // Only where there is more than one kind on the grid: a full-time
+    // month does not need a row repeating its own total.
+    if((M.gridCats||[]).length > 1)
+      M.gridCats.forEach(c=>foot('MONTH — ' + c + ' hours',
+        t => (t.byCat && t.byCat[c]) ? Number(t.byCat[c].actual.toFixed(2)) : 0));
     foot('MONTH — hours paid',   t => t.credited ? Number(t.credited.toFixed(2)) : 0);
     foot('MONTH — sessions',t => t.sessions || 0);
     foot('MONTH — days worked', t => t.dWorked || 0);
@@ -20436,7 +20501,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
 
     band('BY DAY', 'Every rostered day, including the uneventful ones — an export '
        + 'with the quiet rows left out is an argument waiting to happen.');
-    table(DAY_HEAD, dayExport());
+    table(dayHead(), dayExport());
 
     // ── HOW THESE FIGURES ARE WORKED OUT ─────────────────────────────
     // The tab called "How to read" has gone; this is what it was for. A
@@ -20568,6 +20633,23 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
          'evidence only, never paid on');
       kv('Total hours CREDITED', post ? num0(post.credited) : '',
          'scheduled, less what the office deducted');
+
+      // BY KIND OF SESSION, on the sheet the worker signs. A full-time
+      // hour, a part-time hour and an MSN hour are paid on different
+      // terms, and a single "total credited" is the figure somebody
+      // would otherwise have to take apart by hand from the session list
+      // at the bottom of the page. Only the kinds this person actually
+      // worked, so a full-timer's sheet is not padded with nil rows.
+      const mine = Object.keys(per.byCat || {})
+        .filter(c => (per.byCat[c].credited || 0) > 0.0001)
+        .sort((a,b)=>catsPresent.indexOf(a) - catsPresent.indexOf(b));
+      if(mine.length > 1){
+        t.push([]);
+        t.push(['HOURS BY KIND OF SESSION']);
+        t.push(['Each is paid on its own terms. They are NOT one figure.']);
+        mine.forEach(c=>kv(c, num0(per.byCat[c].credited), 'credited hours'));
+        kv('All categories', num0(per.credited), 'the sum, for the Act\u2019s limits only');
+      }
       kv('Sessions', post ? post.sessions : r.scheduled,
          'of which complete', post ? post.completed : '');
       if(post && post.pending)
@@ -22377,6 +22459,12 @@ function AttendanceRestDaysView({ employees, overrides, savePattern, setOverride
                                   clearOverride, canEdit, isRestDay }){
   const [busy,setBusy]   = useState('');
   const [swap,setSwap]   = useState(null);   // {crew_id, name, from, to, reason}
+  // Off by default: the roster is for people currently being rostered,
+  // and seventeen rows of leavers and test records is what it looked
+  // like before. On, because a pattern sometimes has to be read or
+  // corrected for somebody who has just been stood down -- hiding them
+  // with no way back is the other half of the same mistake.
+  const [showPast,setShowPast] = useState(false);
   const DOW = [[1,'Mon'],[2,'Tue'],[3,'Wed'],[4,'Thu'],[5,'Fri'],[6,'Sat'],[7,'Sun']];
 
   const escR = useEscapeClose(()=>setSwap(null), { enabled: !!swap });
@@ -22393,9 +22481,14 @@ function AttendanceRestDaysView({ employees, overrides, savePattern, setOverride
     </div>
   </div>;
 
-  const staff = (employees||[])
-    .filter(e=>String(e.status||'') !== 'archived')
+  const everyone = (employees||[])
     .sort((a,b)=>String(a.full_name||'').localeCompare(String(b.full_name||'')));
+  const current = everyone.filter(crewIsOnTheBooks);
+  const staff   = showPast ? everyone : current;
+  const hidden  = everyone.length - current.length;
+  // What to call somebody who is on the list but not on the books.
+  const standing = e => e.archived_at ? 'archived'
+                 : String(e.status||'Active').toLowerCase() === 'inactive' ? 'inactive' : '';
 
   async function toggleDay(e, d){
     if(!canEdit) return;
@@ -22434,6 +22527,14 @@ function AttendanceRestDaysView({ employees, overrides, savePattern, setOverride
       <div className="small subtle">
         The day each instructor is normally off, and the weeks it moved.
       </div>
+      {hidden > 0 && <button className="btn btn-ghost small"
+        style={{marginLeft:'auto'}}
+        title={showPast ? 'List only the crew currently on the books'
+                        : 'Also list inactive crew and past leavers'}
+        onClick={()=>setShowPast(v=>!v)}>
+        {showPast ? 'Hide inactive and past crew'
+                  : `Show inactive and past crew (${hidden})`}
+      </button>}
     </div>
 
     <div className="small subtle" style={{marginBottom:12,maxWidth:760,lineHeight:1.65}}>
@@ -22456,7 +22557,10 @@ function AttendanceRestDaysView({ employees, overrides, savePattern, setOverride
         const mine = upcoming.filter(o=>o.crew_id === e.id);
         return <tr key={e.id} style={!pat?{background:'#FFFBEB'}:undefined}>
           <td style={{fontWeight:600}}>{e.full_name}
-            {!pat && <div className="small" style={{color:'#B45309',fontWeight:600}}>
+            {!!standing(e) && <> <span className="pill" style={{fontSize:10,padding:'1px 7px',
+              background:'#F1F5F9',color:'#475569',border:'1px solid #CBD5E1',
+              fontWeight:700}}>{standing(e)}</span></>}
+            {!pat && !standing(e) && <div className="small" style={{color:'#B45309',fontWeight:600}}>
               not set — the reports say so rather than assume</div>}
           </td>
           {DOW.map(([d,l])=>{
@@ -22494,7 +22598,10 @@ function AttendanceRestDaysView({ employees, overrides, savePattern, setOverride
     </table></div>
 
     {!staff.length && <div className="small subtle" style={{padding:'18px 0'}}>
-      No instructors on the books yet.
+      {hidden > 0
+        ? 'Nobody is currently on the books. ' + hidden
+          + ' inactive or past record' + (hidden===1?'':'s') + ' can be shown above.'
+        : 'No instructors on the books yet.'}
     </div>}
 
     {swap && <div className="modal-backdrop" onClick={escR.requestClose}>

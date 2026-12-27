@@ -6097,6 +6097,92 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // one view on its own. App's own render path, which is where the
   // throw was, is never reached. Until that changes, this reads the
   // source instead -- which costs nothing and catches the whole class.
+  // ── Who the Rest days roster lists ──────────────────────────────────
+  //
+  // It filtered on `status !== 'archived'`, which is two mistakes in one
+  // expression. Archiving sets archived_at and leaves status alone, so
+  // there IS no status 'archived' and the test matched nobody; and
+  // Inactive was not being looked at. Every leaver the office had
+  // archived, and every test record somebody made in March, was on the
+  // roster — seventeen rows where there should have been a handful.
+  await step('the Rest days roster leaves out leavers and inactive records', async () => {
+    const seen = await page.evaluate(() => {
+      let host = document.getElementById('rd-host');
+      if (host) host.remove();
+      host = document.createElement('div'); host.id = 'rd-host';
+      document.body.appendChild(host);
+      ReactDOM.createRoot(host).render(React.createElement(AttendanceRestDaysView, {
+        employees: [
+          { id:'e1', full_name:'Sally Lim Sze Nee',  status:'Active' },
+          // No status at all. Older rows predate the column and are
+          // current — defaulting these OUT would empty the roster.
+          { id:'e2', full_name:'Zoe Lim Pay Zhi' },
+          { id:'e3', full_name:'SSB Test',           status:'Inactive' },
+          { id:'e4', full_name:'Instructor',         status:'inactive' },
+          { id:'e5', full_name:'Tham Fook Kit',      status:'Active',
+            archived_at:'2026-06-01T00:00:00Z' },
+          // Archived, and status still says Active, which is exactly what
+          // archiving leaves behind.
+          { id:'e6', full_name:'Yau Joey',           status:'Active',
+            archived_at:'2026-03-02T00:00:00Z' }
+        ],
+        overrides: [], savePattern: async () => {}, setOverride: async () => {},
+        clearOverride: async () => {}, canEdit: true, isRestDay: () => false
+      }));
+      return null;
+    });
+    await page.waitForTimeout(600);
+    const names = await page.evaluate(() =>
+      [...document.querySelectorAll('#rd-host tbody tr td:first-child')]
+        .map(e => e.textContent.replace(/not set.*$/, '').trim()));
+    const gone = ['SSB Test', 'Instructor', 'Tham Fook Kit', 'Yau Joey']
+      .filter(n => names.some(x => x.indexOf(n) === 0));
+    if (gone.length)
+      throw new Error('the roster still lists ' + gone.join(', ')
+        + ' — archived_at is what marks a leaver, and Inactive is a status, '
+        + 'so a filter looking for status "archived" excludes neither');
+    for (const want of ['Sally Lim Sze Nee', 'Zoe Lim Pay Zhi'])
+      if (!names.some(x => x.indexOf(want) === 0))
+        throw new Error(want + ' is on the books and is not on the roster: '
+          + JSON.stringify(names));
+    if (names.length !== 2)
+      throw new Error('expected 2 instructors, saw ' + names.length
+        + ': ' + JSON.stringify(names));
+  });
+
+  // Hiding them with no way back is the other half of the same mistake:
+  // a pattern sometimes has to be read or corrected for somebody who has
+  // just been stood down.
+  await step('and they can be shown again on request', async () => {
+    const before = await page.evaluate(() =>
+      document.querySelectorAll('#rd-host tbody tr').length);
+    const label = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('#rd-host button')]
+        .find(x => /Show inactive and past crew/.test(x.textContent));
+      if (!b) return null;
+      const t = b.textContent;
+      b.click();
+      return t;
+    });
+    if (!label)
+      throw new Error('there is no way to see the hidden crew at all');
+    if (!/\(4\)/.test(label))
+      throw new Error('the button does not say how many are hidden: ' + label);
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#rd-host tbody tr').length,
+      tags: [...document.querySelectorAll('#rd-host tbody tr .pill')].map(e => e.textContent.trim())
+    }));
+    if (after.rows !== 6)
+      throw new Error('showing them gave ' + after.rows + ' rows, not all 6 (was ' + before + ')');
+    // Marked, so nobody sets a rest day for a leaver by accident.
+    const n = { inactive: after.tags.filter(t => t === 'inactive').length,
+                archived: after.tags.filter(t => t === 'archived').length };
+    if (n.inactive !== 2 || n.archived !== 2)
+      throw new Error('the revealed rows are not labelled for what they are: '
+        + JSON.stringify(after.tags));
+  });
+
   // ── Hours, split by the kind of session they were ───────────────────
   //
   // A Part-time or MSN hour is paid on its own terms. Added into one
