@@ -6005,6 +6005,55 @@ const FILES = [
 
       q(prevUser2 ? `update _test_state set app_user = '${prevUser2}'`
                   : `update _test_state set app_user = null`);
+    } },
+  // ── Regular becomes Full-time ───────────────────────────────────────
+  //
+  // Both branches are exercised, because the second one exists for a
+  // hazard rather than for a feature: phase 1 seeds ('Regular',
+  // 'Part-time') with `on conflict (name) do nothing`, so once Regular
+  // has been renamed there is no conflict on that name any more and a
+  // re-run of phase 1 — which is supposed to be safe — quietly inserts a
+  // SECOND category called Regular. Sessions then start landing in it,
+  // and the timesheet grows a section nobody asked for.
+  { file: 'supabase_shift_category_full_time.sql',
+    probe: () => {
+      const rerun = () => q(fs.readFileSync(
+        path.join(WORK, 'supabase_shift_category_full_time.sql'), 'utf8'));
+
+      // ── the ordinary case: rename in place ──
+      q(`insert into shift_categories (name, sort_order)
+           values ('Regular', 91) on conflict (name) do nothing`);
+      const regId = q(`select id from shift_categories where name = 'Regular'`);
+      if (!regId) throw new Error('could not seed a Regular category to rename');
+      rerun();
+      if (q(`select count(*) from shift_categories where name = 'Regular'`) !== '0')
+        throw new Error('Regular was not renamed');
+      const fullId = q(`select id from shift_categories where name = 'Full-time'`);
+      if (fullId !== regId)
+        throw new Error('it made a new row instead of renaming the one that had '
+          + 'the sessions on it — every session would have lost its category');
+
+      // ── the hazard: phase 1 re-run puts Regular back alongside it ──
+      q(`insert into shift_categories (name, sort_order)
+           values ('Regular', 92) on conflict (name) do nothing`);
+      const stray = q(`select id from shift_categories where name = 'Regular'`);
+      if (!stray) throw new Error('could not seed the stray Regular');
+      rerun();
+      if (q(`select count(*) from shift_categories
+              where name = 'Regular' and is_active`) !== '0')
+        throw new Error('a stray Regular is still active and still on the dropdown, '
+          + 'so sessions would go on landing in it');
+      if (q(`select count(*) from shift_categories where id = '${stray}'`) !== '1')
+        throw new Error('the stray was deleted. A category with history behind it '
+          + 'is retired, not removed');
+      if (q(`select count(*) from shift_categories where name = 'Full-time'`) !== '1')
+        throw new Error('there is not exactly one Full-time left');
+
+      // The stray goes; Full-time stays. Putting the name back to
+      // 'Regular' would leave the fixture in the one state the migration
+      // check calls NOT IN, and the check would then tell somebody to
+      // run a file that has already run.
+      q(`delete from shift_categories where id = '${stray}'`);
     } }
 ];
 

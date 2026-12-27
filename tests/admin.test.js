@@ -2954,7 +2954,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
           { id: C, full_name: 'Chuah Wei Tong', emp_no: 'C001', position: 'Coach', department: 'Teaching' },
           { id: K, full_name: 'Khor Yong Ein',  emp_no: 'C002', position: 'Coach', department: 'Teaching' }
         ],
-        categories: [{ id: 'cat1', name: 'Regular' }, { id: 'cat2', name: 'Part-time' }],
+        categories: [{ id: 'cat1', name: 'Full-time', sort_order: 1 },
+                     { id: 'cat2', name: 'Part-time', sort_order: 2 }],
         // A SHORT CODE, because that is what the masterfile prints and
         // the whole reason a month grid fits across a page.
         locations: [{ id: 'loc1', name: 'Main Pool', short_code: 'MAIN' }],
@@ -2988,11 +2989,17 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
           sh(C, '2026-11-05', 'cat1', '09:00', '11:00', { status: 'on_leave' }),
           sh(C, '2026-11-09', 'cat1', '09:00', '11:00', { status: 'absent', is_unpaid_leave: true }),
           sh(C, '2026-11-10', 'cat1', '09:00', '11:00', { status: 'incomplete' }),
-          // Two sessions in one day, and a second category for the same
-          // person — which is why the Totals tab splits and this grid
-          // does not.
-          sh(K, '2026-11-02', 'cat2', '14:00', '15:00'),
+          // Two sessions in one day, BOTH full-time, because that is what
+          // makes two lines on one grid. They used to be one of each
+          // kind, which no longer tests the same thing: the sheet now
+          // carries a tab per category, so two kinds on one day land on
+          // two different tabs — which is the point of the split.
+          sh(K, '2026-11-02', 'cat1', '14:00', '15:00'),
           sh(K, '2026-11-02', 'cat1', '16:00', '17:00'),
+          // And a part-time session of their own, so the Part-time tab
+          // exists and has somebody on it. A full-timer picking up a
+          // part-time session in their off hours is the ordinary case.
+          sh(K, '2026-11-13', 'cat2', '14:00', '15:00'),
           sh(K, '2026-11-12', 'cat2', '14:00', '15:00', { status: 'on_leave' })
         ],
         mode: 'month', setMode: () => {}, anchor: '2026-11-01', setAnchor: () => {},
@@ -3033,13 +3040,59 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the file is named ' + JSON.stringify(WB.file));
   });
 
-  await step('the workbook leads with the masterfile', async () => {
+  await step('a part-time session is on the part-time grid and nowhere else', async () => {
+    // THE WHOLE POINT. The same instructor worked full-time sessions on
+    // the 2nd and a part-time one on the 13th. If those hours meet in one
+    // column, nobody can pay either of them: the salaried ones are in the
+    // monthly wage and the part-time one is a flat rate on top.
+    const ft = WB.sheets['Full-time'] || [];
+    const pt = WB.sheets['Part-time'] || [];
+    if (!pt.length) throw new Error('there is no Part-time grid at all');
+    const flat = (rows) => rows.map(r => (r || []).join('\u0001')).join('\n');
+    const F = flat(ft), P = flat(pt);
+
+    // The 13th is the part-time session's day.
+    if (!/13-11-26|13\/11|2026-11-13/.test(P))
+      throw new Error('the part-time grid does not carry the 13th, which is the '
+        + 'only day a part-time session was worked');
+    // Chuah worked no part-time sessions at all and must not be a column
+    // on that grid.
+    if (/Chuah/i.test(P))
+      throw new Error('somebody who worked no part-time sessions has a column on '
+        + 'the part-time grid — an empty column reads as nil hours rather than '
+        + 'as not applicable');
+    if (!/Chuah/i.test(F))
+      throw new Error('a full-timer is missing from the full-time grid');
+
+    // And the totals must not agree: if they do, one grid is showing the
+    // other's hours.
+    const foot = (rows, label) => {
+      const r = rows.find(x => (x || []).some(c => String(c).indexOf(label) === 0));
+      return r ? r.filter(c => typeof c === 'number').reduce((a, b) => a + b, 0) : null;
+    };
+    const fh = foot(ft, 'MONTH — hours worked'), ph = foot(pt, 'MONTH — hours worked');
+    if (fh === null || ph === null)
+      throw new Error('one of the grids has no month total row');
+    if (ph !== 1)
+      throw new Error('the part-time grid totals ' + ph + ' hours, not the 1 that '
+        + 'was actually worked as part-time');
+    if (fh === ph)
+      throw new Error('both grids total the same, so one is showing the other\'s hours');
+  });
+
+  await step('the workbook leads with one grid per kind of hour', async () => {
     const n = WB.names || [];
-    if (n[0] !== 'Masterfile')
+    // A tab per category, in the roster's order, before anything else.
+    // The category decides how an hour is paid, so each is its own world:
+    // a full-timer's salaried sessions and the part-time ones they picked
+    // up in their off hours are different money and never share a column.
+    if (n[0] !== 'Full-time')
       throw new Error('the first tab is ' + JSON.stringify(n[0])
-        + ' — the grid is what somebody opens the file for');
-    if (n[1] !== 'Summary and days')
-      throw new Error('the payroll figures are not the second tab: ' + JSON.stringify(n));
+        + ' — the full-time grid is what somebody opens the file for');
+    if (n[1] !== 'Part-time')
+      throw new Error('the part-time grid is not the second tab: ' + JSON.stringify(n));
+    if (n[2] !== 'Summary and days')
+      throw new Error('the payroll figures are not after the grids: ' + JSON.stringify(n));
     // ONE TAB PER WORKER, not two. It was TS and SP and they have been
     // merged: the figures on top, the sessions underneath.
     if (!n.includes('Chuah Wei Tong') || !n.includes('Khor Yong Ein'))
@@ -3062,7 +3115,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // how long it was and where, which is what the office's own hand-kept
   // masterfile has carried all along.
   const mf = () => {
-    const rows = WB.sheets['Masterfile'];
+    const rows = WB.sheets['Full-time'];
     const hdr = rows.findIndex(r => r[0] === 'DATE' && r[1] === 'DAY');
     const col = (who) => (rows[hdr] || []).indexOf(String(who).toUpperCase());
     // Every row belonging to one date, including its day-total line.
@@ -3206,7 +3259,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
   await step('the masterfile says whose it is, and which hours it carries', async () => {
-    const rows = WB.sheets['Masterfile'];
+    const rows = WB.sheets['Full-time'];
     const top = rows.slice(0, 8).map(r => r.join(' ')).join('\n');
     if (!/STAR SWIM SDN\. BHD\./.test(top))
       throw new Error('the sheet does not say whose it is');
@@ -3301,7 +3354,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   });
 
   await step('every sheet carries a line for the three signatures', async () => {
-    for (const name of ['Masterfile', 'Chuah Wei Tong']) {
+    for (const name of ['Full-time', 'Chuah Wei Tong']) {
       const rows = WB.sheets[name];
       const sig = rows.find(r => r[0] === 'Prepared by');
       if (!sig) throw new Error(name + ' has no signature line');

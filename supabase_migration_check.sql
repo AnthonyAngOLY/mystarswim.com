@@ -690,6 +690,17 @@ chk (ord, file, adds, state) as (values
   -- A storage policy, not a function: HR may put a file in leave-docs.
   -- Until it is in, the Attach button on the Leave screen refuses with a
   -- row-security error and the chase list can never be cleared.
+  (126, 'supabase_shift_category_full_time.sql',
+         'renames the Regular session category to Full-time, and folds back any '
+      || 'stray Regular that a phase 1 re-run recreated. The timesheets are '
+      || 'organised by these names, so they are a heading somebody reads.',
+      -- The file's job is that no ACTIVE category is called Regular any
+      -- more. Marking on 'Full-time exists' would read NOT IN forever on
+      -- a database that never had a Regular to rename, and tell somebody
+      -- to run a file that has nothing to do.
+      case when exists (select 1 from shift_categories
+                         where name = 'Regular' and is_active)
+           then 'NOT IN' else 'IN' end),
   (125, 'supabase_leave_doc_office_upload.sql',
         'the office can file a certificate it was handed at the counter',
       case when exists (select 1 from pg_policy p

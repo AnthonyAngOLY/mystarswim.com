@@ -16601,7 +16601,7 @@ function UnpaidClassesReport() {
 // for them. An uncoloured cell says "not known"; colouring every Sunday
 // on a guess would say something false in a document somebody is paid
 // from.
-function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
+function printMasterfileGrid(sections, rangeLabel, fromTo, opts) {
   const w = window.open('', '_blank');
   if (!w) {
     alert('Allow popups from this site to print.');
@@ -16615,55 +16615,77 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
     year: 'numeric'
   });
   const d1 = n => (Math.round(n * 10) / 10).toFixed(1).replace(/\.0$/, '');
-  const names = M.staff.map(e => '<th class="nm" colspan="2">' + esc(e.name.toUpperCase()) + '</th>').join('');
-  const subs = M.staff.map(() => '<th class="sub v">Venue</th><th class="sub h">Hrs</th>').join('');
-  const body = M.rows.map(day => {
-    const depth = Math.max(1, day.depth);
-    // A DAY TOTAL ONLY WHERE A DAY HAS MORE THAN ONE SESSION IN IT.
-    // On a one-session day it repeats the line above it word for word,
-    // and across a month that is half the rows on the page saying
-    // nothing. The office's own sheet does not carry them either.
-    const needSum = day.cells.some(c => c.sessions.length > 1);
-    const span = depth + (needSum ? 1 : 0);
-    const out = [];
-    for (let k = 0; k < depth; k++) {
-      const cells = day.cells.map(c => {
-        // Yellow travels across the pair, because "off but worked" is a
-        // statement about the day and not about one of its two columns.
-        const tint = c.restWorked ? ' y' : '';
-        if (c.sessions.length > k) {
-          const x = c.sessions[k];
-          const lump = x.lumpsum ? ' p' : '';
-          // ── THE HOURS CELL SAYS WHAT BECAME OF THE ROSTER ──────────
-          // Fulfilled hours stay black on white, because that is nearly
-          // every cell on the page and a colour on all of them is the
-          // same as a colour on none. Only the exceptions are tinted,
-          // which is what makes them findable.
-          const out = x.outcome;
-          const cls = out === 'absent' ? ' bad' : out === 'leave' ? ' lv' : out === 'part' ? ' half' : '';
-          const figure = out === 'absent' ? '<b>0</b><span class="of">/' + d1(x.hours) + '</span>' : out === 'leave' ? '<b>' + esc(x.code || 'LV') + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : out === 'part' ? '<b>' + d1(x.credited) + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : d1(x.hours);
-          return '<td class="vn' + tint + lump + '">' + esc(x.venue) + (x.lumpsum ? '<span class="ls">lump sum RM ' + esc(Number(x.lumpsum).toFixed(2)) + '</span>' : '') + '</td>' + '<td class="hr' + tint + lump + cls + '">'
-          // On a rest day the hours column carries OFF, as the
-          // hand-kept sheet does, with the hours beside it so the
-          // time is not lost.
-          + (k === 0 && c.restWorked ? '<span class="off">OFF</span><span class="pt">' + d1(c.hours) + 'h</span>' : figure) + '</td>';
-        }
-        if (k === 0 && c.empty) return '<td class="vn' + tint + '">' + esc(c.empty) + '</td>' + '<td class="hr' + tint + '"></td>';
-        return '<td class="vn' + tint + '"></td><td class="hr' + tint + '"></td>';
-      }).join('');
-      out.push('<tr class="' + (k === 0 ? 'first' : '') + '">' + (k === 0 ? '<td class="dt" rowspan="' + span + '">' + esc(day.pretty) + '</td>' + '<td class="dy" rowspan="' + span + '">' + esc(day.dow) + '</td>' + '<td class="in" rowspan="' + span + '">' + (day.inCount || '') + '</td>' + '<td class="nt" rowspan="' + span + '">' + esc(day.holiday || '') + '</td>' : '') + cells + '</tr>');
-    }
-    // The day's total on a line of its own. Tucked onto the last session
-    // row it reads as that session's hours, which on a three-session day
-    // is wrong by a factor of three.
-    if (needSum) out.push('<tr class="sum">' + day.cells.map(c => '<td class="vn"></td><td class="hr">' + (c.hours ? '<b>' + d1(c.hours) + '</b>' : '') + '</td>').join('') + '</tr>');
-    return out.join('');
-  }).join('');
-  const foot = (label, pick) => '<tr class="mt"><td colspan="4" class="r">' + label + '</td>' + M.staff.map(e => {
-    const t = M.totals.find(x => x.id === e.id) || {};
-    return '<td class="vn"></td><td class="hr"><b>' + pick(t) + '</b></td>';
-  }).join('') + '</tr>';
-  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Working hours ' + esc(rangeLabel) + '</title>\n' + '<style>\n' + '@page{size:A3 landscape;margin:8mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n' + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.sheet{background:#fff;padding:8mm;margin:0 auto;width:max-content;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:6pt}\n' + '.ttl{font-size:10pt;font-weight:700}\n' + '.gen{font-size:7.5pt;font-weight:700}\n' + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n' + '.leg b{color:#000}\n' + '.sw{display:inline-block;width:7pt;height:7pt;border:.5pt solid #777;' + 'vertical-align:-1pt;margin:0 2pt 0 7pt}\n' + '.sw.y{background:#FFFF00}.sw.p{background:#E6D5F2}\n' + '.sw.bad{background:#FEE2E2}.sw.lv{background:#FEF9C3}.sw.half{background:#FFEDD5}\n' + 'table{border-collapse:collapse}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.5pt solid #000;padding:1.6pt 3pt;text-align:center;' + 'vertical-align:middle;line-height:1.25}\n'
+
+  // ONE GRID PER KIND OF HOUR. The category on a session decides how
+  // that hour is paid, so a full-timer's salaried sessions and the
+  // part-time ones they picked up in their off hours cannot share a
+  // column. Each section is the same grid over one category, with only
+  // the people who worked it and only that category's totals.
+  function gridFor(M, heading) {
+    const names = M.staff.map(e => '<th class="nm" colspan="2">' + esc(e.name.toUpperCase()) + '</th>').join('');
+    const subs = M.staff.map(() => '<th class="sub v">Venue</th><th class="sub h">Hrs</th>').join('');
+    const body = M.rows.map(day => {
+      const depth = Math.max(1, day.depth);
+      // A DAY TOTAL ONLY WHERE A DAY HAS MORE THAN ONE SESSION IN IT.
+      // On a one-session day it repeats the line above it word for word,
+      // and across a month that is half the rows on the page saying
+      // nothing. The office's own sheet does not carry them either.
+      const needSum = day.cells.some(c => c.sessions.length > 1);
+      const span = depth + (needSum ? 1 : 0);
+      const out = [];
+      for (let k = 0; k < depth; k++) {
+        const cells = day.cells.map(c => {
+          // Yellow travels across the pair, because "off but worked" is a
+          // statement about the day and not about one of its two columns.
+          const tint = c.restWorked ? ' y' : '';
+          if (c.sessions.length > k) {
+            const x = c.sessions[k];
+            const lump = x.lumpsum ? ' p' : '';
+            // ── THE HOURS CELL SAYS WHAT BECAME OF THE ROSTER ──────────
+            // Fulfilled hours stay black on white, because that is nearly
+            // every cell on the page and a colour on all of them is the
+            // same as a colour on none. Only the exceptions are tinted,
+            // which is what makes them findable.
+            const out = x.outcome;
+            const cls = out === 'absent' ? ' bad' : out === 'leave' ? ' lv' : out === 'part' ? ' half' : '';
+            const figure = out === 'absent' ? '<b>0</b><span class="of">/' + d1(x.hours) + '</span>' : out === 'leave' ? '<b>' + esc(x.code || 'LV') + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : out === 'part' ? '<b>' + d1(x.credited) + '</b>' + '<span class="of">/' + d1(x.hours) + '</span>' : d1(x.hours);
+            return '<td class="vn' + tint + lump + '">' + esc(x.venue) + (x.lumpsum ? '<span class="ls">lump sum RM ' + esc(Number(x.lumpsum).toFixed(2)) + '</span>' : '') + '</td>' + '<td class="hr' + tint + lump + cls + '">'
+            // On a rest day the hours column carries OFF, as the
+            // hand-kept sheet does, with the hours beside it so the
+            // time is not lost.
+            + (k === 0 && c.restWorked ? '<span class="off">OFF</span><span class="pt">' + d1(c.hours) + 'h</span>' : figure) + '</td>';
+          }
+          if (k === 0 && c.empty) return '<td class="vn' + tint + '">' + esc(c.empty) + '</td>' + '<td class="hr' + tint + '"></td>';
+          return '<td class="vn' + tint + '"></td><td class="hr' + tint + '"></td>';
+        }).join('');
+        out.push('<tr class="' + (k === 0 ? 'first' : '') + '">' + (k === 0 ? '<td class="dt" rowspan="' + span + '">' + esc(day.pretty) + '</td>' + '<td class="dy" rowspan="' + span + '">' + esc(day.dow) + '</td>' + '<td class="in" rowspan="' + span + '">' + (day.inCount || '') + '</td>' + '<td class="nt" rowspan="' + span + '">' + esc(day.holiday || '') + '</td>' : '') + cells + '</tr>');
+      }
+      // The day's total on a line of its own. Tucked onto the last session
+      // row it reads as that session's hours, which on a three-session day
+      // is wrong by a factor of three.
+      if (needSum) out.push('<tr class="sum">' + day.cells.map(c => '<td class="vn"></td><td class="hr">' + (c.hours ? '<b>' + d1(c.hours) + '</b>' : '') + '</td>').join('') + '</tr>');
+      return out.join('');
+    }).join('');
+    const foot = (label, pick) => '<tr class="mt"><td colspan="4" class="r">' + label + '</td>' + M.staff.map(e => {
+      const t = M.totals.find(x => x.id === e.id) || {};
+      return '<td class="vn"></td><td class="hr"><b>' + pick(t) + '</b></td>';
+    }).join('') + '</tr>';
+    return (heading ? '<div class="cat">' + esc(heading) + '<span>' + M.staff.length + (M.staff.length === 1 ? ' person' : ' people') + '</span></div>' : '') + '<table><thead>' + '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>' + '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>' + names + '</tr><tr>' + subs + '</tr></thead>' + '<tbody>' + body + '</tbody>' + '<tfoot>' + foot('MONTH &mdash; hours worked', t => t.hours ? d1(t.hours) : '0')
+    // PAID IS NOT ALWAYS WORKED, and the two parting company is exactly what
+    // somebody checking a payslip needs to see. A forgiven absence is paid
+    // and not worked; a deduction is worked and not paid.
+    + foot('MONTH &mdash; hours paid', t => t.credited ? d1(t.credited) : '0') + foot('MONTH &mdash; sessions', t => t.sessions || 0) + foot('MONTH &mdash; days worked', t => t.dWorked || 0) + foot('MONTH &mdash; days on leave', t => t.dLeave || 0) + foot('MONTH &mdash; days off / PH', t => t.dOff || 0) + '</tfoot></table>';
+  }
+
+  // The sections, in the roster's own order. A single grid is still a
+  // single grid: passing one section with no name prints exactly what
+  // this sheet printed before.
+  const tables = (sections || []).map(x => gridFor(x.M, x.name)).join('');
+  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">' + '<title>Working hours ' + esc(rangeLabel) + '</title>\n' + '<style>\n' + '@page{size:A3 landscape;margin:8mm}\n' + '*{box-sizing:border-box;margin:0;padding:0}\n' + 'html{-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' + "body{font-family:Arial,'Helvetica Neue',Helvetica,sans-serif;font-size:7pt;" + 'color:#000;background:#fff}\n' + '@media screen{body{background:#eceef1;padding:16px}' + '.sheet{background:#fff;padding:8mm;margin:0 auto;width:max-content;' + 'box-shadow:0 1px 3px rgba(0,0,0,.14),0 8px 24px rgba(0,0,0,.08)}}\n' + '.top{display:flex;justify-content:space-between;align-items:baseline;' + 'margin-bottom:6pt}\n' + '.ttl{font-size:10pt;font-weight:700}\n'
+  // Each category is its own sheet. A page break before every one but
+  // the first, so a section is never split across two sheets of A3 --
+  // half a grid on a page is the thing nobody can read.
+  + '.cat{font-size:9pt;font-weight:700;margin:10pt 0 4pt;padding:3pt 6pt;' + 'background:#1F3B54;color:#fff;display:flex;justify-content:space-between}\n' + '.cat span{font-weight:400;font-size:7pt}\n' + '.cat + table{margin-bottom:4pt}\n' + '@media print{.cat{break-before:page;page-break-before:always}' + '.cat:first-of-type{break-before:auto;page-break-before:auto}}\n' + '.gen{font-size:7.5pt;font-weight:700}\n' + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n' + '.leg b{color:#000}\n' + '.sw{display:inline-block;width:7pt;height:7pt;border:.5pt solid #777;' + 'vertical-align:-1pt;margin:0 2pt 0 7pt}\n' + '.sw.y{background:#FFFF00}.sw.p{background:#E6D5F2}\n' + '.sw.bad{background:#FEE2E2}.sw.lv{background:#FEF9C3}.sw.half{background:#FFEDD5}\n' + 'table{border-collapse:collapse}\n' + 'thead{display:table-header-group}\n' + 'tr{break-inside:avoid;page-break-inside:avoid}\n' + 'th,td{border:.5pt solid #000;padding:1.6pt 3pt;text-align:center;' + 'vertical-align:middle;line-height:1.25}\n'
   // The green header band the office's own sheet uses down its first two
   // columns.
   + 'th.hd{background:#C6D9A0;font-weight:700;font-size:7.5pt}\n' + 'th.nm{background:#fff;font-weight:700;font-size:7.5pt;letter-spacing:.3px}\n' + 'th.sub{background:#f2f2f2;font-weight:700;font-size:6.5pt}\n' + 'th.v,td.vn{width:62pt}th.h,td.hr{width:30pt}\n' + 'td.dt{font-weight:700;font-size:7pt;white-space:nowrap;width:46pt}\n' + 'td.dy{font-weight:700;font-size:7pt;width:26pt}\n' + 'td.in{font-size:6.5pt;color:#444;width:20pt}\n' + 'td.nt{font-size:6.3pt;width:76pt;line-height:1.2}\n'
@@ -16680,11 +16702,7 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts) {
   + 'td.hr.half{background:#FFEDD5;color:#9A3412}\n'
   // The rostered figure behind the slash, smaller, because the thing
   // being read is what happened and the roster is the comparison.
-  + 'td.hr .of{font-weight:400;font-size:5.8pt;opacity:.75}\n' + 'td.vn .ls{display:block;font-weight:400;font-size:5.8pt;color:#5B2C8D}\n' + 'td.hr .off{display:block;font-size:6.5pt}\n' + 'td.hr .pt{display:block;font-weight:400;font-size:5.8pt;color:#444}\n' + '.sig{margin-top:12pt;font-size:7pt}\n' + '.sig td{border:0;padding:12pt 18pt 2pt 0;text-align:left}\n' + '.sig .ln{border-bottom:.5pt solid #000;display:inline-block;width:120pt}\n' + '.ft{margin-top:10pt;text-align:center;font-size:6.5pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body><div class="sheet">' + '<div class="top"><div class="ttl">WORKING HOURS &mdash; ' + esc(rangeLabel.toUpperCase()) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div></div>' + '<div class="leg"><b>STAR SWIM SDN. BHD.</b> (202501001260) &nbsp;&middot;&nbsp; ' + esc(fromTo) + '<br>' + 'Hours are <b>SCHEDULED</b> hours, from the roster, and that is what pay is ' + 'worked out from. &nbsp;OFF = not rostered &nbsp;&middot;&nbsp; PH = public ' + 'holiday &nbsp;&middot;&nbsp; AL / MC / NPL = approved leave &nbsp;&middot;&nbsp; ' + 'IN = instructors in that day' + '<span class="sw y"></span>worked on a rest day' + '<span class="sw p"></span>session paid as a lump sum' + '<span class="sw bad"></span>not worked, not yet settled (0 / rostered)' + '<span class="sw lv"></span>settled as leave (MC / AL / UL)' + '<span class="sw half"></span>deducted in part' + '<br>A plain black figure is the rostered hours, worked. Late in or early ' + 'out is not a fault here: unless the review deducted, it is work fulfilled.' + (o.restUnset ? '<br><b>Rest days are not recorded for ' + o.restUnset + ' of these ' + 'instructors, so nothing is highlighted for them.</b>' : '') + '</div>' + '<table><thead>' + '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>' + '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>' + names + '</tr><tr>' + subs + '</tr></thead>' + '<tbody>' + body + '</tbody>' + '<tfoot>' + foot('MONTH &mdash; hours worked', t => t.hours ? d1(t.hours) : '0')
-  // PAID IS NOT ALWAYS WORKED, and the two parting company is exactly what
-  // somebody checking a payslip needs to see. A forgiven absence is paid
-  // and not worked; a deduction is worked and not paid.
-  + foot('MONTH &mdash; hours paid', t => t.credited ? d1(t.credited) : '0') + foot('MONTH &mdash; sessions', t => t.sessions || 0) + foot('MONTH &mdash; days worked', t => t.dWorked || 0) + foot('MONTH &mdash; days on leave', t => t.dLeave || 0) + foot('MONTH &mdash; days off / PH', t => t.dOff || 0) + '</tfoot></table>' + '<table class="sig"><tr>' + '<td>Prepared by<br><span class="ln"></span></td>' + '<td>Checked by<br><span class="ln"></span></td>' + '<td>Approved by<br><span class="ln"></span></td>' + '<td>Date<br><span class="ln"></span></td></tr></table>' + '<div class="ft">This is a computer-generated document.</div>' + '</div></body></html>';
+  + 'td.hr .of{font-weight:400;font-size:5.8pt;opacity:.75}\n' + 'td.vn .ls{display:block;font-weight:400;font-size:5.8pt;color:#5B2C8D}\n' + 'td.hr .off{display:block;font-size:6.5pt}\n' + 'td.hr .pt{display:block;font-weight:400;font-size:5.8pt;color:#444}\n' + '.sig{margin-top:12pt;font-size:7pt}\n' + '.sig td{border:0;padding:12pt 18pt 2pt 0;text-align:left}\n' + '.sig .ln{border-bottom:.5pt solid #000;display:inline-block;width:120pt}\n' + '.ft{margin-top:10pt;text-align:center;font-size:6.5pt;font-style:italic;' + 'color:#333}\n' + '</style></head><body><div class="sheet">' + '<div class="top"><div class="ttl">WORKING HOURS &mdash; ' + esc(rangeLabel.toUpperCase()) + '</div>' + '<div class="gen">Date Generated : ' + esc(printed) + '</div></div>' + '<div class="leg"><b>STAR SWIM SDN. BHD.</b> (202501001260) &nbsp;&middot;&nbsp; ' + esc(fromTo) + '<br>' + 'Hours are <b>SCHEDULED</b> hours, from the roster, and that is what pay is ' + 'worked out from. &nbsp;OFF = not rostered &nbsp;&middot;&nbsp; PH = public ' + 'holiday &nbsp;&middot;&nbsp; AL / MC / NPL = approved leave &nbsp;&middot;&nbsp; ' + 'IN = instructors in that day' + '<span class="sw y"></span>worked on a rest day' + '<span class="sw p"></span>session paid as a lump sum' + '<span class="sw bad"></span>not worked, not yet settled (0 / rostered)' + '<span class="sw lv"></span>settled as leave (MC / AL / UL)' + '<span class="sw half"></span>deducted in part' + '<br>A plain black figure is the rostered hours, worked. Late in or early ' + 'out is not a fault here: unless the review deducted, it is work fulfilled.' + (o.restUnset ? '<br><b>Rest days are not recorded for ' + o.restUnset + ' of these ' + 'instructors, so nothing is highlighted for them.</b>' : '') + '</div>' + tables + '<table class="sig"><tr>' + '<td>Prepared by<br><span class="ln"></span></td>' + '<td>Checked by<br><span class="ln"></span></td>' + '<td>Approved by<br><span class="ln"></span></td>' + '<td>Date<br><span class="ln"></span></td></tr></table>' + '<div class="ft">This is a computer-generated document.</div>' + '</div></body></html>';
   w.document.write(html);
   w.document.close();
   w.focus();
@@ -33489,7 +33507,25 @@ function AttendanceReportView({
   // the per-worker sheets beside it. A grid that quietly carried clocked
   // hours would be the one place in the system where leaving four
   // minutes early cost somebody money.
-  const masterfile = useMemo(() => {
+  // ── ONE GRID PER KIND OF HOUR ───────────────────────────────────────
+  //
+  // The category on a session is the organising principle of every
+  // timesheet, because it is the thing that decides how an hour is paid.
+  // A full-time instructor who picks up a part-time session in their off
+  // hours is paid the part-time flat rate for it -- they do not go onto
+  // overtime -- so those hours cannot sit in the same column as their
+  // salaried ones, and a single grid could never show that.
+  //
+  // So this builds the SAME grid for one category at a time, and the
+  // sheet carries one section per category. Passing null builds the
+  // all-categories grid, which is what the per-person sheets still use.
+  //
+  // The sections are built from whatever rows are in shift_categories,
+  // in sort_order. Nothing matches on a name: renaming a category in
+  // Manage renames its section, and adding one gives it a section of its
+  // own with no deploy.
+  function buildMasterfile(onlyCat) {
+    const src = onlyCat ? (shifts || []).filter(sh => ((catById[sh.category_id] || {}).name || 'Uncategorised') === onlyCat) : shifts || [];
     const days = [];
     for (let k = from; k <= to; k = addDays(k, 1)) days.push(k);
     const DOW3 = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -33513,10 +33549,14 @@ function AttendanceReportView({
     // on the books and idle. An instructor who was off all month is a
     // row of OFF, which is information -- a missing row is a question.
     const people = {};
-    (shifts || []).forEach(sh => {
+    src.forEach(sh => {
       people[sh.crew_id] = true;
     });
-    Object.keys(leaveByDay).forEach(k => {
+    // Leave and idle days belong to the person's whole month, not to one
+    // kind of hour. They pad the all-categories grid, where they are
+    // information; in an MSN section they would list everybody who never
+    // went near an MSN session.
+    if (!onlyCat) Object.keys(leaveByDay).forEach(k => {
       people[k.split('|')[0]] = true;
     });
     const staff = Object.keys(people).map(id => Object.assign({
@@ -33530,7 +33570,7 @@ function AttendanceReportView({
 
     // crew|date -> the sessions rostered, in the order they run.
     const byCrewDay = {};
-    (shifts || []).forEach(sh => {
+    src.forEach(sh => {
       const k = sh.crew_id + '|' + sh.shift_date;
       (byCrewDay[k] = byCrewDay[k] || []).push(sh);
     });
@@ -33755,9 +33795,38 @@ function AttendanceReportView({
       rows,
       totals,
       restUnset,
-      gridCats
+      gridCats,
+      cat: onlyCat || null
     };
-  }, [shifts, employees, empById, locById, leaveByDay, leaveTypeById, holidayByDate, alertsByShift, catById, categories, from, to]);
+  }
+  const MF_DEPS = [shifts, employees, empById, locById, leaveByDay, leaveTypeById, holidayByDate, alertsByShift, catById, categories, from, to];
+  const masterfile = useMemo(() => buildMasterfile(null), MF_DEPS); // eslint-disable-line
+
+  // One section per category that actually has a session in this period,
+  // in the roster's own order. A category nobody worked gets no section,
+  // because an empty grid of thirty days reads as a fault.
+  const masterfileSections = useMemo(() => {
+    const present = {};
+    (shifts || []).forEach(sh => {
+      present[(catById[sh.category_id] || {}).name || 'Uncategorised'] = true;
+    });
+    const order = {};
+    (categories || []).forEach((c, i) => {
+      order[c.name] = c.sort_order != null ? c.sort_order : i;
+    });
+    return Object.keys(present).sort((a, b) => {
+      const x = order[a],
+        y = order[b];
+      if (x != null && y != null) return x - y || a.localeCompare(b);
+      if (x != null) return -1;
+      if (y != null) return 1;
+      return a.localeCompare(b);
+    }).map(name => ({
+      name,
+      M: buildMasterfile(name)
+    })).filter(sec => sec.M.staff.length);
+  }, MF_DEPS); // eslint-disable-line
+
   const sheet = useMemo(() => {
     const days = [];
     for (let k = from; k <= to; k = addDays(k, 1)) days.push(fromDateStr(k));
@@ -33879,213 +33948,228 @@ function AttendanceReportView({
     // Days down, instructors across, venue and hours in each cell. The
     // letter grid this replaces said a day happened; this says how long
     // it was and where, which is the question payroll is asking.
-    const M = masterfile;
-    const COLS_FIXED = 4; // DATE · DAY · IN · NOTE
-    const mWidth = COLS_FIXED + M.staff.length * 2;
-    const mRow = () => new Array(mWidth).fill('');
-    const aoa = [];
-    aoa.push(['STAR SWIM SDN. BHD. (202501001260)']);
-    aoa.push(['Working hours — ' + rangeLabel]);
-    aoa.push([from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    })]);
-    aoa.push([]);
-    aoa.push(['Hours here are SCHEDULED hours, from the roster, and that is what pay ' + 'is worked out from. ACTUAL hours — the clock — are on each ' + 'person’s own sheet, for checking only.']);
-    aoa.push(['OFF = not rostered  ·  PH = public holiday  ·  AL / MC / NPL = approved ' + 'leave, by its own code  \u00b7  IN = how many instructors were in that day']);
-    aoa.push(['An hours cell reads the rostered figure when it was worked. ' + '"0/2" = nobody came and nothing has been settled. "MC/2" = settled as ' + 'leave. "1/2" = deducted in part. Late in or early out is work ' + 'fulfilled unless the review deducted.']);
-    aoa.push([]);
+    // ── ONE TAB PER KIND OF HOUR ───────────────────────────────────
+    // The category decides how an hour is paid, so each one gets its own
+    // sheet rather than its own column in a shared grid: a full-timer's
+    // salaried sessions and the part-time ones they picked up in their
+    // off hours are different money and are not added together anywhere.
+    //
+    // Tab names come from shift_categories, so renaming a category in
+    // Manage renames its tab, and a new one gets a tab with no deploy.
+    // Excel refuses a few characters in a sheet name and caps it at 31.
+    const wb = XLSX.utils.book_new();
+    const tabFor = name => String(name || 'Masterfile').replace(/[\[\]:*?\/\\]/g, '-').slice(0, 31) || 'Masterfile';
+    (masterfileSections.length ? masterfileSections : [{
+      name: null,
+      M: masterfile
+    }]).forEach(sec => {
+      const M = sec.M;
+      const COLS_FIXED = 4; // DATE · DAY · IN · NOTE
+      const mWidth = COLS_FIXED + M.staff.length * 2;
+      const mRow = () => new Array(mWidth).fill('');
+      const aoa = [];
+      aoa.push(['STAR SWIM SDN. BHD. (202501001260)']);
+      aoa.push(['Working hours — ' + rangeLabel + (sec.name ? '  ·  ' + sec.name + ' sessions only' : '')]);
+      aoa.push([from + ' to ' + to + '  ·  prepared ' + new Date().toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      })]);
+      aoa.push([]);
+      aoa.push(['Hours here are SCHEDULED hours, from the roster, and that is what pay ' + 'is worked out from. ACTUAL hours — the clock — are on each ' + 'person’s own sheet, for checking only.']);
+      aoa.push(['OFF = not rostered  ·  PH = public holiday  ·  AL / MC / NPL = approved ' + 'leave, by its own code  \u00b7  IN = how many instructors were in that day']);
+      aoa.push(['An hours cell reads the rostered figure when it was worked. ' + '"0/2" = nobody came and nothing has been settled. "MC/2" = settled as ' + 'leave. "1/2" = deducted in part. Late in or early out is work ' + 'fulfilled unless the review deducted.']);
+      aoa.push([]);
 
-    // Two header rows: the names across the pairs, then Venue / Hrs.
-    const head1 = mRow();
-    head1[0] = 'DATE';
-    head1[1] = 'DAY';
-    head1[2] = 'IN';
-    head1[3] = 'NOTE';
-    const head2 = mRow();
-    head2[2] = 'count';
-    M.staff.forEach((e, i) => {
-      head1[COLS_FIXED + i * 2] = e.name.toUpperCase();
-      head2[COLS_FIXED + i * 2] = 'Venue';
-      head2[COLS_FIXED + i * 2 + 1] = 'Hrs';
-    });
-    const headAt = aoa.length;
-    aoa.push(head1);
-    aoa.push(head2);
-    const merges = [{
-      s: {
-        r: 0,
-        c: 0
-      },
-      e: {
-        r: 0,
-        c: Math.min(mWidth - 1, 9)
-      }
-    }, {
-      s: {
-        r: 1,
-        c: 0
-      },
-      e: {
-        r: 1,
-        c: Math.min(mWidth - 1, 9)
-      }
-    }, {
-      s: {
-        r: 2,
-        c: 0
-      },
-      e: {
-        r: 2,
-        c: Math.min(mWidth - 1, 9)
-      }
-    }, {
-      s: {
-        r: 4,
-        c: 0
-      },
-      e: {
-        r: 4,
-        c: Math.min(mWidth - 1, 11)
-      }
-    }, {
-      s: {
-        r: 5,
-        c: 0
-      },
-      e: {
-        r: 5,
-        c: Math.min(mWidth - 1, 11)
-      }
-    }];
-    // A name sits over its own pair.
-    M.staff.forEach((e, i) => merges.push({
-      s: {
-        r: headAt,
-        c: COLS_FIXED + i * 2
-      },
-      e: {
-        r: headAt,
-        c: COLS_FIXED + i * 2 + 1
-      }
-    }));
-    M.rows.forEach(day => {
-      const first = aoa.length;
-      // One line per session the busiest person has, then a total line.
-      for (let k = 0; k < day.depth; k++) {
-        const r = mRow();
-        if (k === 0) {
-          r[0] = day.pretty;
-          r[1] = day.dow;
-          // HOW MANY WERE IN THAT DAY. With days down the side this is a
-          // column, not a footer row, and it answers "who was short on
-          // the 14th" without reading across. Counted off sessions
-          // rostered, never off the cell's text: a leave code sharing a
-          // first letter with a venue would otherwise read as present.
-          // A LEAVE DAY IS NOT A DAY IN. The leave sits in this cell as
-          // a session so the grid can print its code, so counting rows
-          // would count somebody on MC as present.
-          r[2] = day.cells.filter(c => c.sessions.some(x => x.kind !== 'leave')).length || '';
-          r[3] = day.holiday || '';
+      // Two header rows: the names across the pairs, then Venue / Hrs.
+      const head1 = mRow();
+      head1[0] = 'DATE';
+      head1[1] = 'DAY';
+      head1[2] = 'IN';
+      head1[3] = 'NOTE';
+      const head2 = mRow();
+      head2[2] = 'count';
+      M.staff.forEach((e, i) => {
+        head1[COLS_FIXED + i * 2] = e.name.toUpperCase();
+        head2[COLS_FIXED + i * 2] = 'Venue';
+        head2[COLS_FIXED + i * 2 + 1] = 'Hrs';
+      });
+      const headAt = aoa.length;
+      aoa.push(head1);
+      aoa.push(head2);
+      const merges = [{
+        s: {
+          r: 0,
+          c: 0
+        },
+        e: {
+          r: 0,
+          c: Math.min(mWidth - 1, 9)
         }
+      }, {
+        s: {
+          r: 1,
+          c: 0
+        },
+        e: {
+          r: 1,
+          c: Math.min(mWidth - 1, 9)
+        }
+      }, {
+        s: {
+          r: 2,
+          c: 0
+        },
+        e: {
+          r: 2,
+          c: Math.min(mWidth - 1, 9)
+        }
+      }, {
+        s: {
+          r: 4,
+          c: 0
+        },
+        e: {
+          r: 4,
+          c: Math.min(mWidth - 1, 11)
+        }
+      }, {
+        s: {
+          r: 5,
+          c: 0
+        },
+        e: {
+          r: 5,
+          c: Math.min(mWidth - 1, 11)
+        }
+      }];
+      // A name sits over its own pair.
+      M.staff.forEach((e, i) => merges.push({
+        s: {
+          r: headAt,
+          c: COLS_FIXED + i * 2
+        },
+        e: {
+          r: headAt,
+          c: COLS_FIXED + i * 2 + 1
+        }
+      }));
+      M.rows.forEach(day => {
+        const first = aoa.length;
+        // One line per session the busiest person has, then a total line.
+        for (let k = 0; k < day.depth; k++) {
+          const r = mRow();
+          if (k === 0) {
+            r[0] = day.pretty;
+            r[1] = day.dow;
+            // HOW MANY WERE IN THAT DAY. With days down the side this is a
+            // column, not a footer row, and it answers "who was short on
+            // the 14th" without reading across. Counted off sessions
+            // rostered, never off the cell's text: a leave code sharing a
+            // first letter with a venue would otherwise read as present.
+            // A LEAVE DAY IS NOT A DAY IN. The leave sits in this cell as
+            // a session so the grid can print its code, so counting rows
+            // would count somebody on MC as present.
+            r[2] = day.cells.filter(c => c.sessions.some(x => x.kind !== 'leave')).length || '';
+            r[3] = day.holiday || '';
+          }
+          day.cells.forEach((c, i) => {
+            const col = COLS_FIXED + i * 2;
+            if (c.sessions.length > k) {
+              const x = c.sessions[k];
+              r[col] = x.venue;
+              // THE SHEET CANNOT CARRY THE COLOUR, so it carries the words.
+              // SheetJS drops every fill on write, and a spreadsheet that
+              // printed 2 for a session nobody turned up to would be the
+              // one copy of this grid that lies.
+              r[col + 1] = x.outcome === 'absent' ? '0/' + Number(x.hours.toFixed(2)) : x.outcome === 'leave' ? (x.code || 'LV') + '/' + Number(x.hours.toFixed(2)) : x.outcome === 'part' ? Number(x.credited.toFixed(2)) + '/' + Number(x.hours.toFixed(2)) : x.hours == null ? '' : Number(x.hours.toFixed(2));
+            } else if (k === 0 && c.empty) {
+              r[col] = c.empty;
+            }
+          });
+          aoa.push(r);
+        }
+        // THE DAY'S TOTAL ON ITS OWN LINE. Tucked into the last session
+        // row it reads as that session's hours, which on a three-session
+        // day is wrong by a factor of three.
+        const t = mRow();
+        t[3] = 'day total';
         day.cells.forEach((c, i) => {
           const col = COLS_FIXED + i * 2;
-          if (c.sessions.length > k) {
-            const x = c.sessions[k];
-            r[col] = x.venue;
-            // THE SHEET CANNOT CARRY THE COLOUR, so it carries the words.
-            // SheetJS drops every fill on write, and a spreadsheet that
-            // printed 2 for a session nobody turned up to would be the
-            // one copy of this grid that lies.
-            r[col + 1] = x.outcome === 'absent' ? '0/' + Number(x.hours.toFixed(2)) : x.outcome === 'leave' ? (x.code || 'LV') + '/' + Number(x.hours.toFixed(2)) : x.outcome === 'part' ? Number(x.credited.toFixed(2)) + '/' + Number(x.hours.toFixed(2)) : x.hours == null ? '' : Number(x.hours.toFixed(2));
-          } else if (k === 0 && c.empty) {
-            r[col] = c.empty;
-          }
+          t[col + 1] = c.hours ? Number(c.hours.toFixed(2)) : '';
+        });
+        aoa.push(t);
+        // The date spans its own block, the way the hand-kept sheet does.
+        if (day.depth + 1 > 1) {
+          merges.push({
+            s: {
+              r: first,
+              c: 0
+            },
+            e: {
+              r: first + day.depth,
+              c: 0
+            }
+          });
+          merges.push({
+            s: {
+              r: first,
+              c: 1
+            },
+            e: {
+              r: first + day.depth,
+              c: 1
+            }
+          });
+        }
+      });
+      aoa.push([]);
+      const foot = (label, pick) => {
+        const r = mRow();
+        r[3] = label;
+        M.staff.forEach((e, i) => {
+          const tt = M.totals.find(x => x.id === e.id) || {};
+          r[COLS_FIXED + i * 2 + 1] = pick(tt);
         });
         aoa.push(r);
-      }
-      // THE DAY'S TOTAL ON ITS OWN LINE. Tucked into the last session
-      // row it reads as that session's hours, which on a three-session
-      // day is wrong by a factor of three.
-      const t = mRow();
-      t[3] = 'day total';
-      day.cells.forEach((c, i) => {
-        const col = COLS_FIXED + i * 2;
-        t[col + 1] = c.hours ? Number(c.hours.toFixed(2)) : '';
-      });
-      aoa.push(t);
-      // The date spans its own block, the way the hand-kept sheet does.
-      if (day.depth + 1 > 1) {
-        merges.push({
-          s: {
-            r: first,
-            c: 0
-          },
-          e: {
-            r: first + day.depth,
-            c: 0
-          }
-        });
-        merges.push({
-          s: {
-            r: first,
-            c: 1
-          },
-          e: {
-            r: first + day.depth,
-            c: 1
-          }
-        });
-      }
+      };
+      foot('MONTH — hours worked', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
+      // SPLIT BEFORE THE TOTAL, because the total is the one line on this
+      // sheet somebody could be paid from and a blended one should not be.
+      // Only where there is more than one kind on the grid: a full-time
+      // month does not need a row repeating its own total.
+      if ((M.gridCats || []).length > 1) M.gridCats.forEach(c => foot('MONTH — ' + c + ' hours', t => t.byCat && t.byCat[c] ? Number(t.byCat[c].actual.toFixed(2)) : 0));
+      foot('MONTH — hours paid', t => t.credited ? Number(t.credited.toFixed(2)) : 0);
+      foot('MONTH — sessions', t => t.sessions || 0);
+      foot('MONTH — days worked', t => t.dWorked || 0);
+      foot('MONTH — days on leave', t => t.dLeave || 0);
+      foot('MONTH — days off / PH', t => t.dOff || 0);
+      aoa.push([]);
+      aoa.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
+      aoa.push(['Date', '', '', 'Date', '', '', 'Date']);
+      aoa.push([]);
+      aoa.push(['This is a computer-generated document. No signature is required unless ' + 'the boxes above are used.']);
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = [{
+        wch: 10
+      }, {
+        wch: 5
+      }, {
+        wch: 5
+      }, {
+        wch: 24
+      }].concat([].concat.apply([], M.staff.map(() => [{
+        wch: 11
+      }, {
+        wch: 6
+      }])));
+      ws['!merges'] = merges;
+      ws['!freeze'] = {
+        xSplit: COLS_FIXED,
+        ySplit: headAt + 2
+      };
+      XLSX.utils.book_append_sheet(wb, ws, tabFor(sec.name));
     });
-    aoa.push([]);
-    const foot = (label, pick) => {
-      const r = mRow();
-      r[3] = label;
-      M.staff.forEach((e, i) => {
-        const tt = M.totals.find(x => x.id === e.id) || {};
-        r[COLS_FIXED + i * 2 + 1] = pick(tt);
-      });
-      aoa.push(r);
-    };
-    foot('MONTH — hours worked', t => t.hours ? Number(t.hours.toFixed(2)) : 0);
-    // SPLIT BEFORE THE TOTAL, because the total is the one line on this
-    // sheet somebody could be paid from and a blended one should not be.
-    // Only where there is more than one kind on the grid: a full-time
-    // month does not need a row repeating its own total.
-    if ((M.gridCats || []).length > 1) M.gridCats.forEach(c => foot('MONTH — ' + c + ' hours', t => t.byCat && t.byCat[c] ? Number(t.byCat[c].actual.toFixed(2)) : 0));
-    foot('MONTH — hours paid', t => t.credited ? Number(t.credited.toFixed(2)) : 0);
-    foot('MONTH — sessions', t => t.sessions || 0);
-    foot('MONTH — days worked', t => t.dWorked || 0);
-    foot('MONTH — days on leave', t => t.dLeave || 0);
-    foot('MONTH — days off / PH', t => t.dOff || 0);
-    aoa.push([]);
-    aoa.push(['Prepared by', '', '', 'Checked by', '', '', 'Approved by']);
-    aoa.push(['Date', '', '', 'Date', '', '', 'Date']);
-    aoa.push([]);
-    aoa.push(['This is a computer-generated document. No signature is required unless ' + 'the boxes above are used.']);
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{
-      wch: 10
-    }, {
-      wch: 5
-    }, {
-      wch: 5
-    }, {
-      wch: 24
-    }].concat([].concat.apply([], M.staff.map(() => [{
-      wch: 11
-    }, {
-      wch: 6
-    }])));
-    ws['!merges'] = merges;
-    ws['!freeze'] = {
-      xSplit: COLS_FIXED,
-      ySplit: headAt + 2
-    };
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Masterfile');
 
     // ══ SHEET 2 — SUMMARY AND DAYS, ON ONE PAGE ════════════════════════
     // Four tabs became one. Month total, the per-category split, the
@@ -34513,7 +34597,7 @@ function AttendanceReportView({
     className: "btn btn-ghost small",
     disabled: !masterfile.rows.length,
     title: "The month grid, in the office's own layout — print or save as PDF",
-    onClick: () => printMasterfileGrid(masterfile, rangeLabel, from + ' to ' + to, {
+    onClick: () => printMasterfileGrid(masterfileSections, rangeLabel, from + ' to ' + to, {
       restUnset: masterfile.restUnset
     })
   }, "⎙ Masterfile"), /*#__PURE__*/React.createElement("button", {

@@ -10507,7 +10507,7 @@ function UnpaidClassesReport(){
 // for them. An uncoloured cell says "not known"; colouring every Sunday
 // on a guess would say something false in a document somebody is paid
 // from.
-function printMasterfileGrid(M, rangeLabel, fromTo, opts){
+function printMasterfileGrid(sections, rangeLabel, fromTo, opts){
   const w = window.open('', '_blank');
   if(!w){ alert('Allow popups from this site to print.'); return; }
   const esc = adminEsc;
@@ -10516,6 +10516,12 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts){
     { day:'2-digit', month:'2-digit', year:'numeric' });
   const d1 = n => (Math.round(n*10)/10).toFixed(1).replace(/\.0$/, '');
 
+  // ONE GRID PER KIND OF HOUR. The category on a session decides how
+  // that hour is paid, so a full-timer's salaried sessions and the
+  // part-time ones they picked up in their off hours cannot share a
+  // column. Each section is the same grid over one category, with only
+  // the people who worked it and only that category's totals.
+  function gridFor(M, heading){
   const names = M.staff.map(e =>
     '<th class="nm" colspan="2">' + esc(e.name.toUpperCase()) + '</th>').join('');
   const subs  = M.staff.map(() =>
@@ -10600,6 +10606,34 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts){
         return '<td class="vn"></td><td class="hr"><b>' + pick(t) + '</b></td>'; }).join('')
     + '</tr>';
 
+  return (heading
+      ? '<div class="cat">' + esc(heading) + '<span>'
+        + M.staff.length + (M.staff.length === 1 ? ' person' : ' people') + '</span></div>'
+      : '')
++ '<table><thead>'
++ '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>'
++ '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>'
++ names + '</tr><tr>' + subs + '</tr></thead>'
++ '<tbody>' + body + '</tbody>'
++ '<tfoot>'
++ foot('MONTH &mdash; hours worked', t => t.hours ? d1(t.hours) : '0')
+// PAID IS NOT ALWAYS WORKED, and the two parting company is exactly what
+// somebody checking a payslip needs to see. A forgiven absence is paid
+// and not worked; a deduction is worked and not paid.
++ foot('MONTH &mdash; hours paid',   t => t.credited ? d1(t.credited) : '0')
++ foot('MONTH &mdash; sessions',    t => t.sessions || 0)
++ foot('MONTH &mdash; days worked', t => t.dWorked || 0)
++ foot('MONTH &mdash; days on leave', t => t.dLeave || 0)
++ foot('MONTH &mdash; days off / PH', t => t.dOff || 0)
++ '</tfoot></table>'
+  ;
+  }
+
+  // The sections, in the roster's own order. A single grid is still a
+  // single grid: passing one section with no name prints exactly what
+  // this sheet printed before.
+  const tables = (sections||[]).map(x => gridFor(x.M, x.name)).join('');
+
   const html = '<!DOCTYPE html><html><head><meta charset="UTF-8">'
 + '<title>Working hours ' + esc(rangeLabel) + '</title>\n'
 + '<style>\n'
@@ -10614,6 +10648,15 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts){
 + '.top{display:flex;justify-content:space-between;align-items:baseline;'
 + 'margin-bottom:6pt}\n'
 + '.ttl{font-size:10pt;font-weight:700}\n'
+// Each category is its own sheet. A page break before every one but
+// the first, so a section is never split across two sheets of A3 --
+// half a grid on a page is the thing nobody can read.
++ '.cat{font-size:9pt;font-weight:700;margin:10pt 0 4pt;padding:3pt 6pt;'
++ 'background:#1F3B54;color:#fff;display:flex;justify-content:space-between}\n'
++ '.cat span{font-weight:400;font-size:7pt}\n'
++ '.cat + table{margin-bottom:4pt}\n'
++ '@media print{.cat{break-before:page;page-break-before:always}'
++ '.cat:first-of-type{break-before:auto;page-break-before:auto}}\n'
 + '.gen{font-size:7.5pt;font-weight:700}\n'
 + '.leg{font-size:6.5pt;color:#333;margin-bottom:7pt;line-height:1.6}\n'
 + '.leg b{color:#000}\n'
@@ -10687,22 +10730,7 @@ function printMasterfileGrid(M, rangeLabel, fromTo, opts){
       + 'instructors, so nothing is highlighted for them.</b>'
     : '')
 + '</div>'
-+ '<table><thead>'
-+ '<tr><th class="hd" rowspan="2">DATE</th><th class="hd" rowspan="2">DAY</th>'
-+ '<th class="hd" rowspan="2">IN</th><th class="hd" rowspan="2">NOTE</th>'
-+ names + '</tr><tr>' + subs + '</tr></thead>'
-+ '<tbody>' + body + '</tbody>'
-+ '<tfoot>'
-+ foot('MONTH &mdash; hours worked', t => t.hours ? d1(t.hours) : '0')
-// PAID IS NOT ALWAYS WORKED, and the two parting company is exactly what
-// somebody checking a payslip needs to see. A forgiven absence is paid
-// and not worked; a deduction is worked and not paid.
-+ foot('MONTH &mdash; hours paid',   t => t.credited ? d1(t.credited) : '0')
-+ foot('MONTH &mdash; sessions',    t => t.sessions || 0)
-+ foot('MONTH &mdash; days worked', t => t.dWorked || 0)
-+ foot('MONTH &mdash; days on leave', t => t.dLeave || 0)
-+ foot('MONTH &mdash; days off / PH', t => t.dOff || 0)
-+ '</tfoot></table>'
++ tables
 + '<table class="sig"><tr>'
 + '<td>Prepared by<br><span class="ln"></span></td>'
 + '<td>Checked by<br><span class="ln"></span></td>'
@@ -19989,7 +20017,27 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
   // the per-worker sheets beside it. A grid that quietly carried clocked
   // hours would be the one place in the system where leaving four
   // minutes early cost somebody money.
-  const masterfile = useMemo(()=>{
+  // ── ONE GRID PER KIND OF HOUR ───────────────────────────────────────
+  //
+  // The category on a session is the organising principle of every
+  // timesheet, because it is the thing that decides how an hour is paid.
+  // A full-time instructor who picks up a part-time session in their off
+  // hours is paid the part-time flat rate for it -- they do not go onto
+  // overtime -- so those hours cannot sit in the same column as their
+  // salaried ones, and a single grid could never show that.
+  //
+  // So this builds the SAME grid for one category at a time, and the
+  // sheet carries one section per category. Passing null builds the
+  // all-categories grid, which is what the per-person sheets still use.
+  //
+  // The sections are built from whatever rows are in shift_categories,
+  // in sort_order. Nothing matches on a name: renaming a category in
+  // Manage renames its section, and adding one gives it a section of its
+  // own with no deploy.
+  function buildMasterfile(onlyCat){
+    const src = onlyCat
+      ? (shifts||[]).filter(sh => ((catById[sh.category_id]||{}).name || 'Uncategorised') === onlyCat)
+      : (shifts||[]);
     const days = [];
     for(let k = from; k <= to; k = addDays(k, 1)) days.push(k);
     const DOW3 = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
@@ -20014,8 +20062,13 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     // on the books and idle. An instructor who was off all month is a
     // row of OFF, which is information -- a missing row is a question.
     const people = {};
-    (shifts||[]).forEach(sh=>{ people[sh.crew_id] = true; });
-    Object.keys(leaveByDay).forEach(k=>{ people[k.split('|')[0]] = true; });
+    src.forEach(sh=>{ people[sh.crew_id] = true; });
+    // Leave and idle days belong to the person's whole month, not to one
+    // kind of hour. They pad the all-categories grid, where they are
+    // information; in an MSN section they would list everybody who never
+    // went near an MSN session.
+    if(!onlyCat)
+      Object.keys(leaveByDay).forEach(k=>{ people[k.split('|')[0]] = true; });
     const staff = Object.keys(people)
       .map(id=>Object.assign({ id }, empById[id] || {}))
       .map(e=>({ id:e.id, name:e.full_name || 'Unknown worker',
@@ -20024,7 +20077,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
 
     // crew|date -> the sessions rostered, in the order they run.
     const byCrewDay = {};
-    (shifts||[]).forEach(sh=>{
+    src.forEach(sh=>{
       const k = sh.crew_id + '|' + sh.shift_date;
       (byCrewDay[k] = byCrewDay[k] || []).push(sh);
     });
@@ -20222,9 +20275,34 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       });
     })();
 
-    return { days, staff, rows, totals, restUnset, gridCats };
-  }, [shifts, employees, empById, locById, leaveByDay, leaveTypeById,
-      holidayByDate, alertsByShift, catById, categories, from, to]);
+    return { days, staff, rows, totals, restUnset, gridCats, cat: onlyCat || null };
+  }
+
+  const MF_DEPS = [shifts, employees, empById, locById, leaveByDay, leaveTypeById,
+                   holidayByDate, alertsByShift, catById, categories, from, to];
+  const masterfile = useMemo(()=>buildMasterfile(null), MF_DEPS); // eslint-disable-line
+
+  // One section per category that actually has a session in this period,
+  // in the roster's own order. A category nobody worked gets no section,
+  // because an empty grid of thirty days reads as a fault.
+  const masterfileSections = useMemo(()=>{
+    const present = {};
+    (shifts||[]).forEach(sh=>{
+      present[(catById[sh.category_id]||{}).name || 'Uncategorised'] = true;
+    });
+    const order = {};
+    (categories||[]).forEach((c,i)=>{ order[c.name] = c.sort_order != null ? c.sort_order : i; });
+    return Object.keys(present)
+      .sort((a,b)=>{
+        const x = order[a], y = order[b];
+        if(x != null && y != null) return x - y || a.localeCompare(b);
+        if(x != null) return -1;
+        if(y != null) return 1;
+        return a.localeCompare(b);
+      })
+      .map(name=>({ name, M: buildMasterfile(name) }))
+      .filter(sec=>sec.M.staff.length);
+  }, MF_DEPS); // eslint-disable-line
 
   const sheet = useMemo(()=>{
     const days = [];
@@ -20311,14 +20389,30 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     // Days down, instructors across, venue and hours in each cell. The
     // letter grid this replaces said a day happened; this says how long
     // it was and where, which is the question payroll is asking.
-    const M = masterfile;
+    // ── ONE TAB PER KIND OF HOUR ───────────────────────────────────
+    // The category decides how an hour is paid, so each one gets its own
+    // sheet rather than its own column in a shared grid: a full-timer's
+    // salaried sessions and the part-time ones they picked up in their
+    // off hours are different money and are not added together anywhere.
+    //
+    // Tab names come from shift_categories, so renaming a category in
+    // Manage renames its tab, and a new one gets a tab with no deploy.
+    // Excel refuses a few characters in a sheet name and caps it at 31.
+    const wb = XLSX.utils.book_new();
+    const tabFor = (name) => String(name || 'Masterfile')
+      .replace(/[\[\]:*?\/\\]/g, '-').slice(0, 31) || 'Masterfile';
+
+    (masterfileSections.length ? masterfileSections
+                               : [{ name: null, M: masterfile }]).forEach(sec => {
+    const M = sec.M;
     const COLS_FIXED = 4;                       // DATE · DAY · IN · NOTE
     const mWidth = COLS_FIXED + M.staff.length * 2;
     const mRow = () => new Array(mWidth).fill('');
 
     const aoa = [];
     aoa.push(['STAR SWIM SDN. BHD. (202501001260)']);
-    aoa.push(['Working hours — ' + rangeLabel]);
+    aoa.push(['Working hours — ' + rangeLabel
+              + (sec.name ? '  ·  ' + sec.name + ' sessions only' : '')]);
     aoa.push([from + ' to ' + to
               + '  ·  prepared ' + new Date().toLocaleDateString('en-GB',
                   { day:'numeric', month:'short', year:'numeric' })]);
@@ -20449,8 +20543,8 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     ws['!merges'] = merges;
     ws['!freeze'] = { xSplit: COLS_FIXED, ySplit: headAt + 2 };
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Masterfile');
+    XLSX.utils.book_append_sheet(wb, ws, tabFor(sec.name));
+    });
 
     // ══ SHEET 2 — SUMMARY AND DAYS, ON ONE PAGE ════════════════════════
     // Four tabs became one. Month total, the per-category split, the
@@ -20841,7 +20935,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
             documents; the Excel button is the same figures as data. */}
         <button className="btn btn-ghost small" disabled={!masterfile.rows.length}
           title="The month grid, in the office's own layout — print or save as PDF"
-          onClick={()=>printMasterfileGrid(masterfile, rangeLabel, from + ' to ' + to,
+          onClick={()=>printMasterfileGrid(masterfileSections, rangeLabel, from + ' to ' + to,
                      { restUnset: masterfile.restUnset })}>⎙ Masterfile</button>
         <button className="btn btn-ghost small" disabled={!posting.length}
           title="One timesheet per instructor, in the printed layout — print or save as PDF"
