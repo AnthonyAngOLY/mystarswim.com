@@ -36954,6 +36954,48 @@ function AttendanceRestDaysView({
   const current = everyone.filter(crewIsOnTheBooks);
   const staff = showPast ? everyone : current;
   const hidden = everyone.length - current.length;
+
+  // ── A REST DAY IS A FULL-TIMER'S THING ──────────────────────────────
+  //
+  // Three different things were being read off one list, and only one of
+  // them belongs to this screen:
+  //
+  //   employment_type   on the PERSON. Full-time or Part-time. What they
+  //                     are owed: salary, leave entitlement, a rest day.
+  //   category          on the SESSION. Regular, Part-time, MSN. How that
+  //                     hour is paid. A full-timer picking up an MSN
+  //                     session is ordinary, which is why hours are
+  //                     itemised by category and not by person.
+  //   rest_days         on the PERSON. The weekday they are normally off.
+  //                     Only meaningful with a standing week behind it.
+  //
+  // A part-timer is rostered session by session. The days they are not
+  // rostered are simply not worked -- they are not a rest day in the
+  // Employment Act's sense, and there is nothing to record. Showing them
+  // the amber "not set" nag asks for something that does not exist, and
+  // the cost is not just noise: with four false warnings on the screen,
+  // the one that is REAL -- a full-timer with no rest day, which is a
+  // s.59 gap -- reads as more of the same and gets scrolled past.
+  //
+  // They stay on this screen, and in every timesheet, because they are
+  // paid for their hours like everybody else. They are simply not asked
+  // a question that does not apply to them.
+  const isPartTime = e => /part\s*-?\s*time/i.test(String(e.employment_type || ''));
+  const groups = [{
+    key: 'full',
+    label: 'Full-time',
+    note: 'A rest day is expected: one a week, under s.59 of the Employment Act.',
+    list: staff.filter(e => !isPartTime(e))
+  }, {
+    key: 'part',
+    label: 'Part-time',
+    note: 'Paid by the session. No standing week, so no rest day to record — ' + 'set one only where somebody genuinely has a fixed day off.',
+    list: staff.filter(isPartTime)
+  }].filter(g => g.list.length);
+
+  // The warning that is worth printing, because it is the only one here
+  // that is a real gap rather than a question that does not apply.
+  const fullTimeNoRest = staff.filter(e => !isPartTime(e) && crewIsOnTheBooks(e) && !(Array.isArray(e.rest_days) && e.rest_days.length));
   // What to call somebody who is on the list but not on the books.
   const standing = e => e.archived_at ? 'archived' : String(e.status || 'Active').toLowerCase() === 'inactive' ? 'inactive' : '';
   async function toggleDay(e, d) {
@@ -37013,7 +37055,14 @@ function AttendanceRestDaysView({
     },
     title: showPast ? 'List only the crew currently on the books' : 'Also list inactive crew and past leavers',
     onClick: () => setShowPast(v => !v)
-  }, showPast ? 'Hide inactive and past crew' : `Show inactive and past crew (${hidden})`)), /*#__PURE__*/React.createElement("div", {
+  }, showPast ? 'Hide inactive and past crew' : `Show inactive and past crew (${hidden})`)), !!fullTimeNoRest.length && /*#__PURE__*/React.createElement("div", {
+    className: "note warn small",
+    style: {
+      marginBottom: 12,
+      maxWidth: 760,
+      lineHeight: 1.6
+    }
+  }, /*#__PURE__*/React.createElement("b", null, fullTimeNoRest.length, " full-time ", fullTimeNoRest.length === 1 ? 'person has' : 'people have', " no rest day recorded"), " — ", fullTimeNoRest.map(e => e.full_name).join(', '), ". Section 59 of the Employment Act gives a full-time employee one whole rest day a week, and until a day is set here nothing can tell whether they got it. Part-timers are not counted in this: they have no standing week."), /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
       marginBottom: 12,
@@ -37038,7 +37087,29 @@ function AttendanceRestDaysView({
     style: {
       width: 110
     }
-  }))), /*#__PURE__*/React.createElement("tbody", null, staff.map(e => {
+  }))), /*#__PURE__*/React.createElement("tbody", null, groups.map(g => [
+  /*#__PURE__*/
+  // A heading row per group. The part-time half is not a list of
+  // omissions, so it is labelled rather than left to look like one.
+  React.createElement("tr", {
+    key: 'h-' + g.key
+  }, /*#__PURE__*/React.createElement("td", {
+    colSpan: 10,
+    style: {
+      background: '#F1F5F9',
+      borderTop: '2px solid #CBD5E1'
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontWeight: 800,
+      fontSize: 12.5
+    }
+  }, g.label), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle",
+    style: {
+      marginLeft: 8
+    }
+  }, g.note)))].concat(g.list.map(e => {
     const pat = Array.isArray(e.rest_days) ? e.rest_days.map(Number) : null;
     const mine = upcoming.filter(o => o.crew_id === e.id);
     return /*#__PURE__*/React.createElement("tr", {
@@ -37060,13 +37131,15 @@ function AttendanceRestDaysView({
         border: '1px solid #CBD5E1',
         fontWeight: 700
       }
-    }, standing(e))), !pat && !standing(e) && /*#__PURE__*/React.createElement("div", {
+    }, standing(e))), !pat && !standing(e) && !isPartTime(e) && /*#__PURE__*/React.createElement("div", {
       className: "small",
       style: {
         color: '#B45309',
         fontWeight: 600
       }
-    }, "not set — the reports say so rather than assume")), DOW.map(([d, l]) => {
+    }, "not set — the reports say so rather than assume"), !pat && !standing(e) && isPartTime(e) && /*#__PURE__*/React.createElement("div", {
+      className: "small subtle"
+    }, "paid by the session — none to record")), DOW.map(([d, l]) => {
       const on = !!pat && pat.indexOf(d) >= 0;
       return /*#__PURE__*/React.createElement("td", {
         key: d,
@@ -37120,7 +37193,7 @@ function AttendanceRestDaysView({
         reason: ''
       })
     }, "Move a day")));
-  })))), !staff.length && /*#__PURE__*/React.createElement("div", {
+  })))))), !staff.length && /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
       padding: '18px 0'

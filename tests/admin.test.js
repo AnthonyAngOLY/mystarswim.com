@@ -6113,10 +6113,12 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       document.body.appendChild(host);
       ReactDOM.createRoot(host).render(React.createElement(AttendanceRestDaysView, {
         employees: [
-          { id:'e1', full_name:'Sally Lim Sze Nee',  status:'Active' },
+          { id:'e1', full_name:'Sally Lim Sze Nee',  status:'Active',
+            employment_type:'Full-time', rest_days:[3] },
           // No status at all. Older rows predate the column and are
           // current — defaulting these OUT would empty the roster.
-          { id:'e2', full_name:'Zoe Lim Pay Zhi' },
+          { id:'e2', full_name:'Zoe Lim Pay Zhi', employment_type:'Full-time' },
+          { id:'e7', full_name:'Lam Pui Ling', status:'Active', employment_type:'Part-time' },
           { id:'e3', full_name:'SSB Test',           status:'Inactive' },
           { id:'e4', full_name:'Instructor',         status:'inactive' },
           { id:'e5', full_name:'Tham Fook Kit',      status:'Active',
@@ -6133,8 +6135,10 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     });
     await page.waitForTimeout(600);
     const names = await page.evaluate(() =>
-      [...document.querySelectorAll('#rd-host tbody tr td:first-child')]
-        .map(e => e.textContent.replace(/not set.*$/, '').trim()));
+      [...document.querySelectorAll('#rd-host tbody tr')]
+        .filter(tr => !tr.querySelector('td[colspan]'))
+        .map(tr => tr.querySelector('td').textContent
+                     .replace(/not set.*$|paid by the session.*$/, '').trim()));
     const gone = ['SSB Test', 'Instructor', 'Tham Fook Kit', 'Yau Joey']
       .filter(n => names.some(x => x.indexOf(n) === 0));
     if (gone.length)
@@ -6145,8 +6149,8 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       if (!names.some(x => x.indexOf(want) === 0))
         throw new Error(want + ' is on the books and is not on the roster: '
           + JSON.stringify(names));
-    if (names.length !== 2)
-      throw new Error('expected 2 instructors, saw ' + names.length
+    if (names.length !== 3)
+      throw new Error('expected 3 instructors, saw ' + names.length
         + ': ' + JSON.stringify(names));
   });
 
@@ -6154,8 +6158,11 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // a pattern sometimes has to be read or corrected for somebody who has
   // just been stood down.
   await step('and they can be shown again on request', async () => {
+    const dataRows = () => [...document.querySelectorAll('#rd-host tbody tr')]
+      .filter(tr => !tr.querySelector('td[colspan]')).length;
     const before = await page.evaluate(() =>
-      document.querySelectorAll('#rd-host tbody tr').length);
+      [...document.querySelectorAll('#rd-host tbody tr')]
+        .filter(tr => !tr.querySelector('td[colspan]')).length);
     const label = await page.evaluate(() => {
       const b = [...document.querySelectorAll('#rd-host button')]
         .find(x => /Show inactive and past crew/.test(x.textContent));
@@ -6170,17 +6177,67 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       throw new Error('the button does not say how many are hidden: ' + label);
     await page.waitForTimeout(400);
     const after = await page.evaluate(() => ({
-      rows: document.querySelectorAll('#rd-host tbody tr').length,
+      rows: [...document.querySelectorAll('#rd-host tbody tr')]
+        .filter(tr => !tr.querySelector('td[colspan]')).length,
       tags: [...document.querySelectorAll('#rd-host tbody tr .pill')].map(e => e.textContent.trim())
     }));
-    if (after.rows !== 6)
-      throw new Error('showing them gave ' + after.rows + ' rows, not all 6 (was ' + before + ')');
+    if (after.rows !== 7)
+      throw new Error('showing them gave ' + after.rows + ' rows, not all 7 (was ' + before + ')');
     // Marked, so nobody sets a rest day for a leaver by accident.
     const n = { inactive: after.tags.filter(t => t === 'inactive').length,
                 archived: after.tags.filter(t => t === 'archived').length };
     if (n.inactive !== 2 || n.archived !== 2)
       throw new Error('the revealed rows are not labelled for what they are: '
         + JSON.stringify(after.tags));
+  });
+
+  // ── A rest day is a full-timer's thing ──────────────────────────────
+  //
+  // Every row carried the amber "not set" nag, part-timers included. A
+  // part-timer is rostered session by session: the days they are not
+  // rostered are not worked, and they are not a rest day in the Act's
+  // sense either. There is nothing to record, so the nag asked for
+  // something that does not exist — and with four false warnings on
+  // screen, the one that is REAL (a full-timer with no rest day, which
+  // is a s.59 gap) reads as more of the same.
+  await step('part-timers are not nagged for a rest day they cannot have', async () => {
+    const r = await page.evaluate(() => {
+      const host = document.getElementById('rd-host');
+      const rows = [...host.querySelectorAll('tbody tr')];
+      const find = (name) => rows.find(tr => tr.textContent.indexOf(name) === 0
+                                          || tr.textContent.trim().indexOf(name) === 0);
+      const part = find('Lam Pui Ling'), full = find('Zoe Lim Pay Zhi');
+      return {
+        headings: rows.filter(tr => tr.querySelector('td[colspan]'))
+                      .map(tr => tr.textContent.trim().slice(0, 9)),
+        partText: part ? part.textContent : '(no part-time row)',
+        fullText: full ? full.textContent : '(no full-time row)',
+        // The WARNING BOX only. host.textContent is the whole screen,
+        // and every name on the roster is in it -- a check against that
+        // can never fail, which is how the first version of this test
+        // passed while part-timers were being counted in the s.59 gap.
+        warning: (host.querySelector('.note.warn') || {}).textContent || ''
+      };
+    });
+    if (!r.headings.some(h => /Full-time/.test(h)) || !r.headings.some(h => /Part-time/.test(h)))
+      throw new Error('the two kinds of crew are not separated: ' + JSON.stringify(r.headings));
+    if (/not set — the reports/.test(r.partText))
+      throw new Error('a part-timer is still nagged for a rest day: '
+        + JSON.stringify(r.partText.slice(0, 120)));
+    if (!/none to record/.test(r.partText))
+      throw new Error('the part-time row does not say why it is blank: '
+        + JSON.stringify(r.partText.slice(0, 120)));
+    // The full-timer with no pattern must STILL be nagged — that one is real.
+    if (!/not set — the reports/.test(r.fullText))
+      throw new Error('a full-timer with no rest day is no longer flagged, '
+        + 'which is the one warning on this screen that means something: '
+        + JSON.stringify(r.fullText.slice(0, 120)));
+    if (!/no\s+rest day recorded/.test(r.warning) || !/Zoe Lim Pay Zhi/.test(r.warning))
+      throw new Error('the s.59 gap is not called out at the top of the screen');
+    if (/Lam Pui Ling/.test(r.warning))
+      throw new Error('a part-timer is named in the s.59 warning: '
+        + JSON.stringify(r.warning.slice(0, 160))
+        + ' — they have no standing week, so there is no rest day owed');
   });
 
   // ── Hours, split by the kind of session they were ───────────────────
