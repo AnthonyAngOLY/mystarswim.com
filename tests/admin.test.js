@@ -6097,6 +6097,138 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
   // one view on its own. App's own render path, which is where the
   // throw was, is never reached. Until that changes, this reads the
   // source instead -- which costs nothing and catches the whole class.
+  // ── Hours, split by the kind of session they were ───────────────────
+  //
+  // A Part-time or MSN hour is paid on its own terms. Added into one
+  // figure and labelled "Credited h", it reads as full-time hours, and
+  // payroll has no way to pull it apart again -- the category lives on
+  // the session, which the rollup has already thrown away by then.
+  const mountReport = (shifts, categories) => page.evaluate((args) => {
+    let host = document.getElementById('rep-host');
+    if (host) host.remove();
+    host = document.createElement('div'); host.id = 'rep-host';
+    document.body.appendChild(host);
+    ReactDOM.createRoot(host).render(React.createElement(AttendanceReportView, {
+      employees: [{ id:'e1', full_name:'Khor Yong Ein', emp_no:'C002' },
+                  { id:'e2', full_name:'Chuah Wei Tong', emp_no:'C001' }],
+      categories: args.categories,
+      locations: [{ id:'loc1', name:'Main Pool', short_code:'MAIN' }],
+      alerts: [], holidays: [], leaveTypes: [], leaveRequests: [], punches: [],
+      shifts: args.shifts,
+      mode:'month', setMode: () => {}, anchor:'2026-11-01', setAnchor: () => {},
+      rangeLabel:'November 2026', from:'2026-11-01', to:'2026-11-30'
+    }));
+    return true;
+  }, { shifts, categories });
+
+  // The period table is the one under "in total". Found by its heading
+  // rather than by position, so adding a table above it does not quietly
+  // retarget the test at the wrong one.
+  const periodTable = () => page.evaluate(() => {
+    const host = document.getElementById('rep-host');
+    const head = [...host.querySelectorAll('div')]
+      .find(d => /in total/.test(d.textContent) && d.textContent.length < 120);
+    if (!head) return { error: 'no "in total" heading on the Report screen' };
+    let el = head.nextElementSibling;
+    while (el && !el.querySelector('table')) el = el.nextElementSibling;
+    if (!el) return { error: 'no table under the "in total" heading' };
+    const t = el.querySelector('table');
+    const cols = [...t.querySelectorAll('thead th')].map(e => e.textContent.trim());
+    const rows = [...t.querySelectorAll('tbody tr')].map(tr =>
+      [...tr.querySelectorAll('td')].map(e => e.textContent.trim()));
+    return { cols, rows };
+  });
+
+  const SHIFT = (crew, date, cat, start, end) => ({
+    id: crew + date + start + cat, crew_id: crew, category_id: cat, shift_date: date,
+    start_time: start, end_time: end, status: 'on_time', late_min: 0, early_min: 0,
+    is_unpaid_leave: false, is_void: false, location_id: 'loc1'
+  });
+  const CATS = [{ id:'cat1', name:'Regular', sort_order:1 },
+                { id:'cat2', name:'Part-time', sort_order:2 },
+                { id:'cat3', name:'MSN', sort_order:3 }];
+
+  await step('each kind of session gets its own hours column', async () => {
+    await mountReport([
+      SHIFT('e1', '2026-11-02', 'cat1', '09:00', '13:00'),   // Regular   4h
+      SHIFT('e1', '2026-11-03', 'cat2', '14:00', '16:00'),   // Part-time 2h
+      SHIFT('e1', '2026-11-04', 'cat3', '18:00', '19:00')    // MSN       1h
+    ], CATS);
+    await page.waitForTimeout(600);
+    const t = await periodTable();
+    if (t.error) throw new Error(t.error);
+    for (const want of ['Regular h', 'Part-time h', 'MSN h', 'All categories h'])
+      if (!t.cols.includes(want))
+        throw new Error('no "' + want + '" column: ' + JSON.stringify(t.cols));
+    // In the roster's own order, not alphabetical — MSN would come first.
+    const order = ['Regular h', 'Part-time h', 'MSN h'].map(c => t.cols.indexOf(c));
+    if (!(order[0] < order[1] && order[1] < order[2]))
+      throw new Error('the columns are not in the roster\'s order: ' + JSON.stringify(t.cols));
+    const at = (row, name) => row[t.cols.indexOf(name)];
+    const khor = t.rows[0];
+    if (at(khor, 'Regular h') !== '4.0')
+      throw new Error('Regular reads ' + JSON.stringify(at(khor, 'Regular h')) + ', not 4.0');
+    if (at(khor, 'Part-time h') !== '2.0')
+      throw new Error('Part-time reads ' + JSON.stringify(at(khor, 'Part-time h')) + ', not 2.0');
+    if (at(khor, 'MSN h') !== '1.0')
+      throw new Error('MSN reads ' + JSON.stringify(at(khor, 'MSN h')) + ', not 1.0');
+    if (at(khor, 'All categories h') !== '7.0')
+      throw new Error('the total reads ' + JSON.stringify(at(khor, 'All categories h')) + ', not 7.0');
+  });
+
+  await step('two kinds on one day stay apart instead of being summed', async () => {
+    // The case the rollup used to lose: both sessions land in the same
+    // day row, and a day row has one hours figure.
+    // Three sessions, one day: two Regular and one Part-time. The second
+    // Regular is here on purpose — a bag created fresh per session
+    // instead of accumulated keeps the LAST one and silently drops the
+    // first, and with only one session per category nothing would say so.
+    await mountReport([
+      SHIFT('e1', '2026-11-02', 'cat1', '09:00', '12:00'),   // Regular   3h
+      SHIFT('e1', '2026-11-02', 'cat1', '16:00', '18:00'),   // Regular   2h
+      SHIFT('e1', '2026-11-02', 'cat2', '14:00', '15:30')    // Part-time 1.5h
+    ], CATS);
+    await page.waitForTimeout(600);
+    const t = await periodTable();
+    if (t.error) throw new Error(t.error);
+    const at = (row, name) => row[t.cols.indexOf(name)];
+    const r = t.rows[0];
+    if (at(r, 'Regular h') !== '5.0' || at(r, 'Part-time h') !== '1.5')
+      throw new Error('one day with two kinds came out as '
+        + JSON.stringify({ regular: at(r, 'Regular h'), part: at(r, 'Part-time h') })
+        + ' — expected 5.0 and 1.5. Either they were summed into the day '
+        + 'before the split could be made, or the second Regular session '
+        + 'replaced the first instead of adding to it');
+    if (at(r, 'All categories h') !== '6.5')
+      throw new Error('the total reads ' + JSON.stringify(at(r, 'All categories h')));
+  });
+
+  await step('a category nobody worked gets no column at all', async () => {
+    await mountReport([SHIFT('e1', '2026-11-02', 'cat1', '09:00', '11:00')], CATS);
+    await page.waitForTimeout(600);
+    const t = await periodTable();
+    if (t.error) throw new Error(t.error);
+    if (t.cols.includes('MSN h') || t.cols.includes('Part-time h'))
+      throw new Error('it offers columns for kinds nobody worked: ' + JSON.stringify(t.cols));
+    if (!t.cols.includes('Regular h'))
+      throw new Error('the one kind that was worked has no column: ' + JSON.stringify(t.cols));
+  });
+
+  await step('a category the office added later still gets a column', async () => {
+    // NOT a hardcoded list. The office adds and renames these from
+    // Manage, and a column named in the code is the one thing that never
+    // updates.
+    await mountReport([
+      SHIFT('e1', '2026-11-02', 'cat1', '09:00', '11:00'),
+      SHIFT('e1', '2026-11-03', 'cat9', '09:00', '10:00')
+    ], CATS.concat([{ id:'cat9', name:'Squad relief', sort_order:9 }]));
+    await page.waitForTimeout(600);
+    const t = await periodTable();
+    if (t.error) throw new Error(t.error);
+    if (!t.cols.includes('Squad relief h'))
+      throw new Error('a category added from Manage got no column: ' + JSON.stringify(t.cols));
+  });
+
   // ── The Alerts screen, and what it tells you before you open one ────
   // The Session column was one cell holding date, time and location --
   // "12-02 · 16:45–20:45 · PATZ" -- which reads as one blob and cannot be

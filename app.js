@@ -19323,6 +19323,19 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
              kind: factor===1 ? 'settled' : factor===0 ? 'lost' : 'part' };
   }
 
+  // Adds one bag of per-category hours into another. A plain object
+  // spread would replace a category rather than add to it, which reads
+  // correctly on a worker who only ever does one kind of session and
+  // silently loses hours on everybody else.
+  function mergeCats(into, from){
+    Object.keys(from||{}).forEach(k=>{
+      const a = into[k] = into[k] || { rostered:0, credited:0, pending:0 };
+      a.rostered += from[k].rostered;
+      a.credited += from[k].credited;
+      a.pending  += from[k].pending;
+    });
+  }
+
   // One row per worker per DAY.
   const dayRows = useMemo(()=>{
     const acc={};
@@ -19332,9 +19345,21 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
         key, crew_id:s.crew_id, date:s.shift_date,
         worker:(empById[s.crew_id]||{}).full_name || 'Unknown worker',
         sessions:0, done:0, rostered:0, credited:0, pending:0, leaveH:0,
-        leaveSessions:0, pendingSessions:0, lostSessions:0
+        leaveSessions:0, pendingSessions:0, lostSessions:0, byCat:{}
       };
       const f = sessionFacts(s);
+      // WHAT KIND OF HOURS THESE WERE. A Part-time or MSN session is paid
+      // on its own terms and must not disappear into one blended figure
+      // somebody then reads as full-time hours. The split is carried from
+      // the session, where the category actually lives, all the way up to
+      // the period table -- summing first and splitting later is not
+      // possible, which is why it is done here.
+      const catName = (catById[s.category_id]||{}).name || 'Uncategorised';
+      const c = d.byCat[catName] = d.byCat[catName] || { rostered:0, credited:0, pending:0 };
+      if(f.kind!=='leave') c.rostered += f.rostered;
+      c.credited += f.credited;
+      c.pending  += f.pending;
+
       d.sessions += 1;
       d.rostered += f.kind==='leave' ? 0 : f.rostered;
       d.credited += f.credited;
@@ -19369,7 +19394,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
         holidayKind: hol ? hol.kind : null,
         workedHoliday: !!hol && credit > 0 });
     }).sort((a,b)=> a.worker.localeCompare(b.worker) || a.date.localeCompare(b.date));
-  }, [shifts, empById, alertsByShift]);
+  }, [shifts, empById, alertsByShift, catById]);
 
   // One row per worker per WEEK. Monday-start, to match the roster.
   const weekRows = useMemo(()=>{
@@ -19380,9 +19405,10 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       const w = acc[key] = acc[key] || {
         key, crew_id:d.crew_id, worker:d.worker, weekStart:ws,
         daysScheduled:0, daysWorked:0, daysLeave:0, daysPending:0,
-        rostered:0, credited:0, pending:0, overDays:0, daysOnHoliday:0
+        rostered:0, credited:0, pending:0, overDays:0, daysOnHoliday:0, byCat:{}
       };
       if(d.state==='leave'){ w.daysLeave += 1; return; }
+      mergeCats(w.byCat, d.byCat);
       w.daysScheduled += 1;
       w.daysWorked    += d.credit;
       w.rostered      += d.rostered;
@@ -19421,9 +19447,10 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       const m = acc[d.crew_id] = acc[d.crew_id] || {
         crew_id:d.crew_id, worker:d.worker, daysScheduled:0, daysWorked:0,
         daysLeave:0, daysPending:0, rostered:0, credited:0, pending:0,
-        daysOnHolidayRaw:0, workedDates:{}, leaveDates:{}
+        daysOnHolidayRaw:0, workedDates:{}, leaveDates:{}, byCat:{}
       };
       if(d.state==='leave'){ m.daysLeave += 1; m.leaveDates[d.date] = true; return; }
+      mergeCats(m.byCat, d.byCat);
       m.workedDates[d.date] = true;
       if(d.workedHoliday) m.daysOnHolidayRaw += 1;
       m.daysScheduled += 1;
@@ -19453,6 +19480,25 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
       daysRest: Math.max(0, periodDays - m.daysScheduled - m.daysLeave - m.daysHoliday)
     })).sort((a,b)=>a.worker.localeCompare(b.worker));
   }, [dayRows, periodDays, holidaysInPeriod]);
+
+  // The categories that actually occur in this period, in the roster's
+  // own order. NOT a hardcoded list: the office adds and renames these
+  // from Manage, so a column named here would be the one thing that
+  // never updates. A period with nothing but Regular sessions gets one
+  // column, which is right.
+  const catsPresent = useMemo(()=>{
+    const seen = {};
+    monthRows.forEach(m=>Object.keys(m.byCat||{}).forEach(k=>{ seen[k]=true; }));
+    const order = {};
+    (categories||[]).forEach((c,i)=>{ order[c.name] = c.sort_order != null ? c.sort_order : i; });
+    return Object.keys(seen).sort((a,b)=>{
+      const x = order[a], y = order[b];
+      if(x != null && y != null) return x - y || a.localeCompare(b);
+      if(x != null) return -1;
+      if(y != null) return 1;
+      return a.localeCompare(b);
+    });
+  }, [monthRows, categories]);
 
   // 1, ½, ¼ and the like read instantly; 0.5 reads as a measurement.
   const creditText = c =>
@@ -19659,8 +19705,8 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
            + data.map(o=>head.map(h=>esc(o[h])).join(',')).join('\n');
     };
     csv += block('BY DAY', DAY_HEAD, dayExport());
-    csv += block('BY WEEK', WEEK_HEAD, weekExport());
-    csv += block(mode==='week' ? 'WEEK TOTAL' : 'MONTH TOTAL', PERIOD_HEAD, periodExport());
+    csv += block('BY WEEK', weekHead(), weekExport());
+    csv += block(mode==='week' ? 'WEEK TOTAL' : 'MONTH TOTAL', periodHead(), periodExport());
     csv += block('SESSION POSTING — SCHEDULED AGAINST ACTUAL', POST_HEAD, postExport());
     if(exceptions.length){
       csv += '\n\nEXCEPTIONS\n' + EXC_HEAD.join(',') + '\n'
@@ -19694,32 +19740,61 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
     'Public holiday': d.holiday || '',
     'Worked on holiday': d.workedHoliday ? 'YES' : ''
   }));
-  const WEEK_HEAD = ['Week from','Worker','Days worked','Days rostered','Days on leave',
-                     'Rostered hours','Credited hours','Pending hours',
-                     'Days awaiting review','Days over 8h','Over 43h week',
-                     'Days worked on a public holiday'];
+
+  // Every category gets a column on every row, including the ones this
+  // worker never did. A blank column on one row and a missing key on the
+  // next is how a CSV ends up with values under the wrong headings.
+  function catHours(r){
+    const out = {};
+    catsPresent.forEach(c=>{
+      const h = (r.byCat||{})[c];
+      out[c + ' hours'] = h ? Number(h.credited.toFixed(2)) : 0;
+    });
+    return out;
+  }
+
   const weekExport = () => weekRows.map(w=>({
     'Week from':w.weekStart, 'Worker':w.worker,
     'Days worked':Number(w.daysWorked.toFixed(2)), 'Days rostered':w.daysScheduled,
     'Days on leave':w.daysLeave,
     'Rostered hours':Number(w.rostered.toFixed(2)),
+    ...catHours(w),
     'Credited hours':Number(w.credited.toFixed(2)),
     'Pending hours':Number(w.pending.toFixed(2)),
     'Days awaiting review':w.daysPending, 'Days over 8h':w.overDays,
     'Over 43h week': w.overWeek ? 'YES' : '',
     'Days worked on a public holiday': w.daysOnHoliday
   }));
-  const PERIOD_HEAD = ['Worker','Days worked','Days rostered','Days on leave',
-                       'Public holidays','Rest days','Days in period',
-                       'Rostered hours','Credited hours',
-                       'Days worked on a public holiday',
-                       'Days awaiting review','Clear to pay'];
+  // A function, not a const array, for the reason the rest of this view
+  // uses function declarations: it is read from call sites ABOVE its own
+  // line, and a const read before its line throws at render.
+  //
+  // The per-category columns are inserted before the total so that a
+  // spreadsheet reads them in the same order the screen does, and so
+  // that "Credited hours" keeps its position for anybody with a saved
+  // formula pointing at it.
+  function periodHead(){
+    return ['Worker','Days worked','Days rostered','Days on leave',
+            'Public holidays','Rest days','Days in period',
+            'Rostered hours']
+      .concat(catsPresent.map(c=>c + ' hours'))
+      .concat(['Credited hours','Days worked on a public holiday',
+               'Days awaiting review','Clear to pay']);
+  }
+  function weekHead(){
+    return ['Week from','Worker','Days worked','Days rostered','Days on leave',
+            'Rostered hours']
+      .concat(catsPresent.map(c=>c + ' hours'))
+      .concat(['Credited hours','Pending hours','Days awaiting review',
+               'Days over 8h','Over 43h week','Days worked on a public holiday']);
+  }
   const periodExport = () => monthRows.map(m=>({
     'Worker':m.worker, 'Days worked':Number(m.daysWorked.toFixed(2)),
     'Days rostered':m.daysScheduled, 'Days on leave':m.daysLeave,
     'Public holidays':m.daysHoliday, 'Rest days':m.daysRest,
     'Days in period':m.daysInPeriod,
     'Rostered hours':Number(m.rostered.toFixed(2)),
+    ...catHours(m),
     'Credited hours':Number(m.credited.toFixed(2)),
     'Days worked on a public holiday':m.daysOnHoliday,
     'Days awaiting review':m.daysPending,
@@ -20348,7 +20423,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
 
     band(mode==='week' ? 'THE WEEK IN TOTAL' : 'THE MONTH IN TOTAL',
          'What payroll signs. Days worked is the figure salary is calculated from.');
-    table(PERIOD_HEAD, periodExport());
+    table(periodHead(), periodExport());
 
     band('BY CATEGORY',
          'The same people split by how they are paid: monthly staff by unpaid days, '
@@ -20357,7 +20432,7 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
 
     band('BY WEEK', 'Days worked over days rostered, and the hours behind them. '
        + 'The limits are the Employment Act 1955: 8 hours a day, 43 a week.');
-    table(WEEK_HEAD, weekExport());
+    table(weekHead(), weekExport());
 
     band('BY DAY', 'Every rostered day, including the uneventful ones — an export '
        + 'with the quiet rows left out is an argument waiting to happen.');
@@ -20850,7 +20925,14 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
           <th className="num" style={{textAlign:'right'}}>Public holidays</th>
           <th className="num" style={{textAlign:'right'}}>Rest days</th>
           <th className="num" style={{textAlign:'right'}}>Days in period</th>
-          <th className="num" style={{textAlign:'right'}}>Credited h</th>
+          {/* HOURS BY KIND OF SESSION. Part-time and MSN hours are paid on
+              their own terms, so they get their own column and are NOT
+              folded into a single number that reads as full-time hours.
+              One column per category actually present, in the roster's
+              order; the total beside them is named for what it is. */}
+          {catsPresent.map(c=>
+            <th key={c} className="num" style={{textAlign:'right'}}>{c} h</th>)}
+          <th className="num" style={{textAlign:'right'}}>All categories h</th>
           <th style={{width:150}}>Clear to pay?</th>
         </tr></thead>
         <tbody>{monthRows.map(m=>
@@ -20866,12 +20948,27 @@ function AttendanceReportView({ shifts, alerts, punches, locations, categories, 
                 {m.daysOnHoliday} worked</Chip></>}</td>
             <td style={{textAlign:'right'}} className="small subtle">{m.daysRest}</td>
             <td style={{textAlign:'right'}} className="small subtle">{m.daysInPeriod}</td>
-            <td style={{textAlign:'right',fontWeight:700}}>{d1(m.credited)}</td>
+            {catsPresent.map(c=>{
+              const h = (m.byCat||{})[c];
+              return <td key={c} style={{textAlign:'right',fontWeight:700}}>
+                {h && h.credited ? d1(h.credited) : <span className="subtle">—</span>}</td>;
+            })}
+            <td style={{textAlign:'right',fontWeight:800}}>{d1(m.credited)}</td>
             <td className="small">{m.daysPending
               ? <Chip tone="amber">{m.daysPending} day{m.daysPending===1?'':'s'} pending</Chip>
               : <span style={{color:'#047857',fontWeight:700}}>Yes</span>}</td>
           </tr>)}</tbody>
       </table></div>
+
+      {catsPresent.length > 1 && <div className="small subtle"
+           style={{margin:'8px 2px 0',maxWidth:860,lineHeight:1.6}}>
+        <b>Each kind of session is counted on its own.</b> {catsPresent.join(', ')}
+        {' '}— a Part-time or MSN hour is not a full-time hour and is not added
+        into one. <b>All categories</b> is the sum, and it is there because the
+        Employment Act&rsquo;s limits are measured on everything a person was
+        asked to work, whatever the roster called it. Pay from the columns;
+        check the limits against the sum.
+      </div>}
 
       {/* ── The posting: every session, scheduled against actual ────── */}
       {/* The rollups above are summaries. This is what they were summed
