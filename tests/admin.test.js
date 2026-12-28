@@ -7514,6 +7514,254 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         + 'needed, which puts documents on records nobody will ever look at');
   });
 
+  // ══════════════════════════════════════════════════════════════════════
+  // RETIRING A VENUE
+  //
+  // Hiding a pool was one button and no questions, and two things came
+  // out of that. Every class ever taught in that water vanished with it,
+  // back to the first one, whether the venue was a year of lessons or a
+  // line typed in by mistake. And the branch tag — CENTRO — stayed in the
+  // selector at the top of every page after the pool it named was gone,
+  // because hiding a pool and archiving a branch were never connected.
+  //
+  // What is checked here is the derivation and the dialog, because those
+  // are where both answers now live.
+  // ══════════════════════════════════════════════════════════════════════
+
+  // A clean page first. Several steps above leave their own mount, and a
+  // fixed-position dialog rendered under one of them is present, readable
+  // and not clickable -- which comes back as a 30-second timeout on a
+  // button the page can see perfectly well.
+  await page.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(900);
+
+  await step('the rules a retired venue is drawn by are real functions', async () => {
+    const missing = await page.evaluate(() => {
+      const want = { branchIsLive: 'function', liveInBranch: 'function',
+                     poolKeepsHistory: 'function', isFinishedWeek: 'function',
+                     VenueRetireModal: 'function' };
+      const bad = [];
+      for (const [name, kind] of Object.entries(want)) {
+        let got; try { got = typeof eval(name); } catch (e) { got = 'missing'; }
+        if (got !== kind) bad.push(name + ' is ' + got + ', expected ' + kind);
+      }
+      return bad;
+    });
+    if (missing.length) throw new Error(missing.join('; '));
+  });
+
+  await step('an archived tag takes everything carrying it out of the lists', async () => {
+    const got = await page.evaluate(() => {
+      const BR = [{ id: 'b1', code: 'SSGT', is_active: true },
+                  { id: 'b2', code: 'CENTRO', is_active: false }];
+      const ROWS = [
+        { id: 'p1', branch_id: 'b1',   is_active: true  },  // open branch
+        { id: 'p2', branch_id: 'b2',   is_active: true  },  // archived branch
+        { id: 'p3', branch_id: null,   is_active: true  },  // no tag at all
+        { id: 'p4', branch_id: 'b1',   is_active: false },  // switched off itself
+        { id: 'p5', branch_id: 'gone', is_active: true  }   // branch deleted
+      ];
+      return liveInBranch(ROWS, BR).map(r => r.id);
+    });
+    const want = ['p1', 'p3', 'p5'];
+    if (got.join(',') !== want.join(','))
+      throw new Error('expected ' + want.join(',') + ', got ' + got.join(','));
+  });
+
+  await step('a row whose branch was deleted outright stays live', async () => {
+    // Deleting a branch unlinks everything it held rather than taking it
+    // down, and the confirm says so. A row pointing at an id that is no
+    // longer there is therefore unscoped, not hidden — reading it as
+    // hidden would make deleting a branch quietly destroy its pools.
+    const ok = await page.evaluate(() =>
+      branchIsLive('nope', [{ id: 'b1', is_active: true }]) === true
+      && branchIsLive(null,  [{ id: 'b1', is_active: false }]) === true
+      && branchIsLive('b1',  [{ id: 'b1', is_active: false }]) === false);
+    if (!ok) throw new Error('branchIsLive does not treat a missing branch as unscoped');
+  });
+
+  await step('a pool with no history setting behaves the way hiding always did', async () => {
+    // The column is new. Every pool already hidden reaches the browser
+    // without it, and the answer for those has to be the behaviour they
+    // have had all along: hidden means hidden, past weeks included.
+    const got = await page.evaluate(() => [
+      poolKeepsHistory({ is_active: false }),                       // column not there yet
+      poolKeepsHistory({ is_active: false, hide_history: true }),
+      poolKeepsHistory({ is_active: false, hide_history: false }),
+      poolKeepsHistory({ is_active: true,  hide_history: false }),  // still open
+      poolKeepsHistory(null)
+    ]);
+    if (got.join(',') !== 'false,false,true,false,false')
+      throw new Error('got ' + got.join(','));
+  });
+
+  await step('history is whole weeks, not yesterday', async () => {
+    // The weekly grid draws seven days at once. A rule that cut the
+    // current week in half would show Monday's retired class and not
+    // Thursday's, which reads as a bug rather than as a boundary.
+    const got = await page.evaluate(() => [
+      isFinishedWeek('2026-12-21', '2026-12-28'),   // last week
+      isFinishedWeek('2026-12-28', '2026-12-28'),   // this one
+      isFinishedWeek('2027-01-04', '2026-12-28'),   // next
+      isFinishedWeek(null, '2026-12-28')
+    ]);
+    if (got.join(',') !== 'true,false,false,false')
+      throw new Error('got ' + got.join(','));
+  });
+
+  // ── The dialog ────────────────────────────────────────────────────────
+  const mountRetire = (others) => page.evaluate((o) => {
+    let host = document.getElementById('v-host');
+    if (!host) { host = document.createElement('div'); host.id = 'v-host'; document.body.appendChild(host); }
+    const root = window.__vRoot || (window.__vRoot = ReactDOM.createRoot(host));
+    window.__retireChoice = null;
+    root.render(React.createElement(VenueRetireModal, {
+      pool: { id: 'p-centro', name: 'Centro Main Pool', branch_id: 'b-centro', hide_history: true },
+      branch: { id: 'b-centro', name: 'Centro', code: 'CENTRO', is_active: true },
+      otherLivePools: o,
+      onCancel: () => {},
+      onConfirm: (c) => { window.__retireChoice = c; }
+    }));
+  }, others);
+  const vhost = () => page.locator('#v-host');
+
+  await step('hiding the last pool of a branch offers to take the tag down with it', async () => {
+    await mountRetire([]);
+    await page.waitForTimeout(150);
+    const box = vhost().locator('input[type=checkbox]');
+    if (await box.count() !== 1)
+      throw new Error('no offer to archive the branch, so CENTRO stays in the selector '
+        + 'after the only water it names has closed');
+    if (!(await box.isChecked()))
+      throw new Error('the offer is there but switched off, which is the old behaviour '
+        + 'with an extra click in front of it');
+    const t = await vhost().textContent();
+    if (!/Attendance is not touched/i.test(t))
+      throw new Error('the dialog does not say attendance is left alone, which is the '
+        + 'one thing somebody will assume it did');
+  });
+
+  await step('and the default answer about past weeks is what hiding has always done', async () => {
+    await page.locator('#v-host').getByText('Hide this venue').click();
+    await page.waitForTimeout(100);
+    const c = await page.evaluate(() => window.__retireChoice);
+    if (!c) throw new Error('nothing was confirmed');
+    if (c.hideHistory !== true)
+      throw new Error('the untouched dialog changed what hiding a pool does');
+    if (c.archiveBranchId !== 'b-centro')
+      throw new Error('the branch was not archived with it: ' + JSON.stringify(c));
+  });
+
+  await step('the office can keep the weeks that already happened', async () => {
+    await mountRetire([]);
+    await page.waitForTimeout(150);
+    await vhost().locator('input[type=radio]').nth(1).check();
+    await vhost().locator('input[type=checkbox]').uncheck();
+    await page.locator('#v-host').getByText('Hide this venue').click();
+    await page.waitForTimeout(100);
+    const c = await page.evaluate(() => window.__retireChoice);
+    if (c.hideHistory !== false || c.archiveBranchId !== null)
+      throw new Error('the two answers are not independent: ' + JSON.stringify(c));
+  });
+
+  await step('a branch with another pool open keeps its tag, and is not asked about', async () => {
+    await mountRetire([{ id: 'p-other', name: 'Centro Teaching Pool' }]);
+    await page.waitForTimeout(150);
+    if (await vhost().locator('input[type=checkbox]').count() !== 0)
+      throw new Error('it offered to archive a branch that still has water open');
+    const t = await vhost().textContent();
+    if (!/CENTRO tag\s*\n?\s*stays|stays where it is/i.test(t))
+      throw new Error('it does not say the tag stays: ' + t.slice(0, 200));
+    await page.locator('#v-host').getByText('Hide this venue').click();
+    await page.waitForTimeout(100);
+    const c = await page.evaluate(() => window.__retireChoice);
+    if (c.archiveBranchId !== null)
+      throw new Error('it archived the branch anyway: ' + JSON.stringify(c));
+    await page.evaluate(() => { window.__vRoot.render(null); });
+    await page.waitForTimeout(100);
+  });
+
+  // ── The list the decision is changed from ─────────────────────────────
+  const mountPools = () => page.evaluate(() => {
+    // Whether or not the step above got as far as tidying up: a dialog
+    // left mounted is position:fixed over the whole viewport.
+    try { if (window.__vRoot) window.__vRoot.render(null); } catch (_) {}
+    let host = document.getElementById('sp-host');
+    if (!host) { host = document.createElement('div'); host.id = 'sp-host'; document.body.appendChild(host); }
+    const root = window.__spRoot || (window.__spRoot = ReactDOM.createRoot(host));
+    window.__poolCalls = [];
+    const OPTS = {
+      pools: [
+        { id: 'p-a', name: 'SSGT Pool A', capacity_total: 16, branch_id: 'b-ssgt', is_active: true },
+        { id: 'p-c', name: 'Centro Main Pool', capacity_total: 25, branch_id: 'b-centro',
+          is_active: false, hide_history: true }
+      ],
+      branches: [{ id: 'b-ssgt', name: 'SSGT', code: 'SSGT', is_active: true },
+                 { id: 'b-centro', name: 'Centro', code: 'CENTRO', is_active: false }],
+      operatingHours: [], instructors: [], lessonTypes: [], durations: [], packages: []
+    };
+    root.render(React.createElement(SettingsView, {
+      section: 'pools', options: OPTS, currentBranchId: 'b-ssgt',
+      attendanceLocations: [],
+      addOption(){}, deleteOption(){}, deleteInstructor(){}, patchOption(){},
+      reorderOption(){}, moveOption(){}, saveLessonType(){}, deleteLessonType(){},
+      gradingPrograms: [], lessonTypeCounts: {}, codes: [], students: [], packages: [],
+      addCode(){}, updateCode(){}, deleteCode(){}, crewForLinking: [], officeLoginsForLinking: [],
+      toggleOption: (t, r) => { window.__poolCalls.push(['toggle', r.id]); },
+      retirePool: (r, c) => { window.__poolCalls.push(['retire', r.id, c]); },
+      setPoolHistory: (r, hide) => { window.__poolCalls.push(['history', r.id, hide]); }
+    }));
+  });
+
+  await step('an archived tag says so on the pool it is still on', async () => {
+    await mountPools();
+    await page.waitForTimeout(200);
+    const t = await page.locator('#sp-host').textContent();
+    if (!/CENTRO · archived/.test(t))
+      throw new Error('the pools list does not say the CENTRO tag is archived, and it is '
+        + 'the only screen left that can: ' + t.slice(0, 240));
+    if (/SSGT · archived/.test(t))
+      throw new Error('it marked a branch that is open as archived');
+  });
+
+  await step('the past-weeks choice is editable afterwards, and only on a hidden pool', async () => {
+    const sels = page.locator('#sp-host select');
+    const n = await sels.count();
+    if (n !== 1)
+      throw new Error('expected exactly one past-weeks control — one hidden pool — got ' + n);
+    await sels.first().selectOption('show');
+    await page.waitForTimeout(150);
+    const calls = await page.evaluate(() => window.__poolCalls);
+    const h = calls.find(c => c[0] === 'history');
+    if (!h) throw new Error('changing it saved nothing: ' + JSON.stringify(calls));
+    if (h[1] !== 'p-c' || h[2] !== false)
+      throw new Error('it saved the wrong thing: ' + JSON.stringify(h));
+  });
+
+  await step('hiding asks and showing does not', async () => {
+    await page.evaluate(() => { window.__poolCalls = []; });
+    // The open pool: this must open the dialog, not write anything.
+    await page.locator('#sp-host').getByText('Hide', { exact: true }).first().click();
+    await page.waitForTimeout(200);
+    let calls = await page.evaluate(() => window.__poolCalls);
+    if (calls.length)
+      throw new Error('hiding a venue wrote straight to the database without asking: '
+        + JSON.stringify(calls));
+    const dlg = await page.locator('#sp-host .modal-backdrop').count();
+    if (dlg !== 1) throw new Error('no dialog opened');
+    await page.locator('#sp-host').getByText('Cancel', { exact: true }).first().click();
+    await page.waitForTimeout(150);
+
+    // The hidden one: putting a venue back is one unambiguous thing.
+    await page.locator('#sp-host').getByText('Show', { exact: true }).first().click();
+    await page.waitForTimeout(200);
+    calls = await page.evaluate(() => window.__poolCalls);
+    if (!calls.some(c => c[0] === 'toggle' && c[1] === 'p-c'))
+      throw new Error('showing a venue again did not put it back: ' + JSON.stringify(calls));
+    await page.evaluate(() => { window.__spRoot.render(null); });
+    await page.waitForTimeout(100);
+  });
+
   await step('no page errors while filing', async () => {
     if (FILED.pageErrors.length) throw new Error(FILED.pageErrors[0]);
   });

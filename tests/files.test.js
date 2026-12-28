@@ -571,5 +571,66 @@ step('the roster offers Amend to every role the database accepts', () => {
       + 'HR administrator has lost the screen again');
 });
 
+// ── An archived branch has to reach past the selector ──────────────────
+// Archiving CENTRO used to take the tag out of the picker at the top and
+// change nothing else: its pools went on feeding the weekly grid, its
+// programmes went on filling the type chips, its packages went on
+// appearing at enrolment. The office read that as the archive not having
+// worked, which is fair.
+//
+// The fix is derived, not cascaded — no row is written when a branch is
+// archived — so there is nothing in the database to assert it by. The
+// three lists either go through liveInBranch or they do not, and a test
+// that called liveInBranch itself would pass just as happily with every
+// one of them reverted.
+step('every branch-scoped list goes quiet when its branch is archived', () => {
+  const src = read('app.js');
+  for (const fn of ['activePools', 'activeLessonTypes', 'activePackages']) {
+    const m = src.match(new RegExp('function ' + fn + '\\(\\)\\{[\\s\\S]{0,420}?\\n  \\}'));
+    if (!m) throw new Error(fn + ' is gone, or no longer declared where this can find it');
+    if (!/liveInBranch\(/.test(m[0]))
+      throw new Error(fn + '() filters on is_active alone again, so everything tagged to '
+        + 'an archived branch is still live everywhere outside the branch selector — '
+        + 'which is the state the office reported as the archive not working');
+  }
+  // And the thing they all lean on still has to mean what it means: a row
+  // with no tag, and a row whose branch was DELETED (which unlinks rather
+  // than hides), are both live.
+  const h = src.match(/function branchIsLive\(branchId, branches\)\{[\s\S]{0,420}?\n\}/);
+  if (!h) throw new Error('branchIsLive is gone');
+  if (!/if\(!branchId\) return true/.test(h[0]) || !/if\(!b\) return true/.test(h[0]))
+    throw new Error('branchIsLive no longer treats an untagged row, or one whose branch '
+      + 'was deleted, as live — deleting a branch would silently take its pools down');
+});
+
+// ── Hiding a venue asks before it acts ─────────────────────────────────
+step('hiding a pool opens the dialog instead of writing straight away', () => {
+  const src = read('app.js');
+  const m = src.match(/onClick=\{\(\)=>\{ if\(r\.is_active\) (setRetiringPool)\(r\); else toggleOption\('pools',r\); \}\}/);
+  if (!m)
+    throw new Error("the pools list's Hide button no longer opens the dialog, so the two "
+      + 'questions it asks — what happens to the weeks that already happened, and what '
+      + 'happens to the branch tag — are back to having no answer');
+});
+
+// ── The website cannot be fixed from the app ───────────────────────────
+// public_schedule_preview is read with the anon key by the marketing
+// site. There is no scheduler in the way of it, so closing a pool in the
+// admin app did nothing at all to what the homepage advertised.
+step('the public schedule the repo last defined skips a closed venue', () => {
+  const src = read('supabase_venue_retirement.sql');
+  for (const guard of ['coalesce(p.is_active, true)', 'coalesce(b.is_active, true)'])
+    if (!src.includes(guard))
+      throw new Error('the view no longer checks ' + guard + ', so the homepage goes on '
+        + "advertising this week's classes at a venue that has closed");
+  // The column the Hide dialog writes, and the order the two have to be
+  // done in, are both the hand-off. Saying it in the file is what makes
+  // the hand-off repeatable by somebody who is not in this conversation.
+  if (!/add column if not exists hide_history/.test(src))
+    throw new Error('hide_history is not added, so the Hide dialog cannot save its answer');
+  if (!/BEFORE THE SCHEDULER BUILD/.test(src))
+    throw new Error('the file no longer says it has to run before the build that calls it');
+});
+
 console.log(fail ? fail + ' FAILED' : 'all green');
 process.exit(fail ? 1 : 0);

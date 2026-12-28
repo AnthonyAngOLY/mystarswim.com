@@ -467,6 +467,54 @@ function weekBounds(dateStr){ const d = fromDateStr(dateStr); const monday = new
 function weekStartStr(dateStr){ return toDateStr(weekBounds(dateStr).start); }
 function addDays(dateStr, days){ const d = fromDateStr(dateStr); d.setDate(d.getDate()+days); return toDateStr(d); }
 
+// ── Retiring a venue ────────────────────────────────────────────────────
+// A branch is a venue's tag -- CENTRO, SJKCBSB, PATZ -- and archiving one
+// used to take it out of the selector at the top and nowhere else. The
+// pools kept feeding the weekly grid, the programmes kept filling the
+// type chips, the packages kept appearing on the enrolment form. The
+// office read that as the archive not having worked, which is fair: a
+// branch you cannot select is a branch you cannot see the state of.
+//
+// So the rule is DERIVED, NOT CASCADED. A row hung off an archived
+// branch is simply not live, wherever it is read. Nothing is written
+// when a branch is archived, and that is the point -- restoring it puts
+// every pool, programme and package back with no repair step and no
+// second list of what had been switched off on the way down.
+function branchIsLive(branchId, branches){
+  if(!branchId) return true;                 // unscoped — it belongs to every branch
+  const b = (branches||[]).find(x => x.id === branchId);
+  if(!b) return true;                        // the branch was deleted; the row is unscoped now
+  return b.is_active !== false;
+}
+
+// Rows of a branch-scoped list (pools, lesson types, packages) that are
+// switched on themselves AND hang off a branch that is still open.
+function liveInBranch(rows, branches){
+  return (rows||[]).filter(r => r.is_active !== false && branchIsLive(r.branch_id, branches));
+}
+
+// A retired pool normally takes its classes with it, the weeks that have
+// already happened included. `hide_history === false` is the office
+// saying to keep the record browsable instead: finished weeks still draw
+// those classes, and nothing current or future does.
+//
+// WEEKS, NOT DAYS. The weekly grid draws seven days at once. A rule that
+// cut the current week in half would show Monday's retired class and not
+// Thursday's, which reads as a bug rather than as a boundary.
+function poolKeepsHistory(pool){ return !!pool && pool.is_active === false && pool.hide_history === false; }
+function isFinishedWeek(weekStart, currentWeekStart){ return !!weekStart && weekStart < currentWeekStart; }
+const EMPTY_POOL_IDS = new Set();
+
+// PostgREST refuses a whole PATCH when one key in it is not a column —
+// PGRST204, naming the key. The scheduler is published by a merge and the
+// migrations are run by hand afterwards, so there is always a window where
+// a new column is not there yet, and "the button does nothing" is the
+// worst thing to put in it.
+function missingColumn(err, name){
+  const m = String((err && err.message) || '');
+  return (err && err.code === 'PGRST204') || (m.includes(name) && /column/i.test(m));
+}
+
 // M2: dynamic grid bounds from operating_hours rows. Falls back to 8 AM - 9 PM.
 // Uses the widest window across all open days so days that close earlier just
 // show empty cells past their close time.
@@ -1054,13 +1102,20 @@ function App({ currentUser, onLogout }){
   const [publicPricing,setPublicPricing] = useState([]);         // public_pricing rows
 
   useEffect(() => { boot(); }, []);
-  // Default branch on first load: prefer SSGT (HQ), else first active branch.
+  // Which branch the app is pointed at. Two jobs, and the second one is
+  // why this re-runs rather than firing once: the choice is remembered in
+  // localStorage, so a browser parked on CENTRO when CENTRO is archived
+  // would otherwise sit on a branch that is no longer in the selector --
+  // the control draws blank and every list stays scoped to a venue
+  // nobody can see or switch away from.
   useEffect(() => {
-    if(currentBranchId) return;
     if(!options.branches?.length) return;
-    const hq = options.branches.find(b => (b.code||'').toUpperCase() === 'SSGT') || options.branches.find(b => b.is_active !== false) || options.branches[0];
-    if(hq) setCurrentBranchId(hq.id);
-  }, [options.branches]);
+    if(currentBranchId === 'all') return;
+    const live = options.branches.filter(b => b.is_active !== false);
+    if(currentBranchId && live.some(b => b.id === currentBranchId)) return;
+    const hq = live.find(b => (b.code||'').toUpperCase() === 'SSGT') || live[0] || null;
+    setCurrentBranchId(hq ? hq.id : null);
+  }, [options.branches, currentBranchId]);
   useEffect(() => { if(cfg.supabaseUrl && cfg.supabaseAnonKey) loadRemarks(monthCursor).catch(handleErr); }, [monthCursor]);
   useEffect(() => { setRemarkDraft(remarks[selectedDate] || ''); }, [selectedDate, remarks]);
 
@@ -3412,13 +3467,17 @@ function App({ currentUser, onLogout }){
 
   function activeInstructors(){ return options.instructors.filter(x => x.is_active !== false); }
   function activeDurations(){ return options.durations.filter(x => x.is_active !== false); }
+  // liveInBranch, here and in the two lists below, is what makes archiving
+  // a branch reach past the selector: a programme, a pool or a package
+  // tagged CENTRO goes quiet with CENTRO, under "All" as well, and comes
+  // back the moment the branch is restored.
   function activeLessonTypes(){
-    const list = options.lessonTypes.filter(x => x.is_active !== false);
+    const list = liveInBranch(options.lessonTypes, options.branches);
     if(currentBranchId && currentBranchId !== 'all') return list.filter(t => !t.branch_id || t.branch_id === currentBranchId);
     return list;
   }
   function activePools(){
-    let pools = options.pools.filter(x => x.is_active !== false);
+    let pools = liveInBranch(options.pools, options.branches);
     // Branch filter: when a branch is selected, only that branch's pools.
     // 'all' or null falls through to show every pool.
     if(currentBranchId && currentBranchId !== 'all'){
@@ -3426,11 +3485,21 @@ function App({ currentUser, onLogout }){
     }
     return pools;
   }
-  function allActivePools(){ return options.pools.filter(x => x.is_active !== false); }
+  function allActivePools(){ return liveInBranch(options.pools, options.branches); }
+  // Pools retired with their history kept, scoped exactly the way
+  // activePools() scopes live ones. A pool whose branch has been archived
+  // is therefore reachable only from "All", because its tag is no longer
+  // in the selector to narrow to.
+  function historyPoolIds(){
+    let list = (options.pools||[]).filter(poolKeepsHistory);
+    if(currentBranchId && currentBranchId !== 'all')
+      list = list.filter(p => !p.branch_id || p.branch_id === currentBranchId);
+    return new Set(list.map(p => p.id));
+  }
   function activeBranches(){ return (options.branches||[]).filter(x => x.is_active !== false); }
   function branchById(id){ return (options.branches||[]).find(b => b.id === id) || null; }
   function activePackages(){
-    const list = options.packages.filter(x => x.is_active !== false);
+    const list = liveInBranch(options.packages, options.branches);
     if(currentBranchId && currentBranchId !== 'all') return list.filter(p => !p.branch_id || p.branch_id === currentBranchId);
     return list;
   }
@@ -3493,9 +3562,12 @@ function App({ currentUser, onLogout }){
     // pools; sessions without a pool fold into the current branch's first
     // pool. Keeps Daily and Monthly consistent with Weekly.
     const branchPoolIds = new Set(activePools().map(p => p.id));
+    // A retired venue whose history was kept still draws in weeks that
+    // have finished, and only there.
+    const histIds = isFinishedWeek(ws, currentWeekStart) ? historyPoolIds() : EMPTY_POOL_IDS;
     return sessions
       .filter(s => s.weekStartDate === ws && s.day === day)
-      .filter(s => branchPoolIds.size === 0 || !s.poolId || branchPoolIds.has(s.poolId))
+      .filter(s => branchPoolIds.size === 0 || !s.poolId || branchPoolIds.has(s.poolId) || histIds.has(s.poolId))
       .sort((a,b) => a.startMinute - b.startMinute);
   }
 
@@ -3527,12 +3599,16 @@ function App({ currentUser, onLogout }){
     const allActive = activePools(); // already branch-filtered
     const allPoolIds = new Set(allActive.map(p => p.id));
     const fallbackPoolId = allActive[0]?.id || null;
+    // Retired venues that kept their history. The fallback deliberately
+    // does NOT apply to them: a class with no pool at all was never at
+    // the venue that closed.
+    const histIds = isFinishedWeek(selectedWeekStart, currentWeekStart) ? historyPoolIds() : EMPTY_POOL_IDS;
     return Array.from({length:7}, (_, day) => {
       let items = weekSessions.filter(s => s.day === day);
       if(!selectedPoolId){
         // Default: show all pools that belong to the current branch
         if(allPoolIds.size > 0)
-          items = items.filter(s => allPoolIds.has(s.poolId || fallbackPoolId));
+          items = items.filter(s => allPoolIds.has(s.poolId || fallbackPoolId) || histIds.has(s.poolId));
       } else {
         // Specific pool selected
         items = items.filter(s => (s.poolId || fallbackPoolId) === selectedPoolId);
@@ -3542,7 +3618,7 @@ function App({ currentUser, onLogout }){
       const peak = packed.length ? packed[0]._total : 1;
       return { packed, peak: Math.max(1, peak) };
     });
-  }, [weekSessions, selectedPoolId, enabledTypes, selectedInstructors, options.pools, currentBranchId]);
+  }, [weekSessions, selectedPoolId, enabledTypes, selectedInstructors, options.pools, options.branches, currentBranchId, selectedWeekStart, currentWeekStart]);
 
   // ── Lesson-type legend filters ──
   const allTypesShown = useMemo(() => {
@@ -4179,6 +4255,50 @@ function App({ currentUser, onLogout }){
   async function toggleOption(table, row){
     try{ await patchRows(table, { id: row.id }, { is_active: !row.is_active }); await loadOptions(); }
     catch(err){ handleErr(err); alert(err.message || 'Failed to update option'); }
+  }
+  // Hiding a venue, with the two decisions that go with it. Both are
+  // one PATCH each and neither is a cascade of writes: the branch flag is
+  // what every other list derives from, so archiving it here is the whole
+  // of "switch CENTRO off everywhere", and restoring it is the whole of
+  // the undo.
+  //
+  // The pool's attendance location is deliberately left alone. It is a
+  // separate row with its own geofence and its own shift history, and
+  // Anthony retires those himself.
+  async function retirePool(pool, { hideHistory, archiveBranchId }){
+    try{
+      try{
+        await patchRows('pools', { id: pool.id }, { is_active: false, hide_history: !!hideHistory });
+      } catch(e){
+        // A merge publishes this bundle the moment it lands; the column it
+        // writes arrives separately, by hand, in the SQL editor. In the gap
+        // between the two PostgREST refuses the WHOLE patch, so a Hide that
+        // did nothing would be the first thing anybody saw of this change.
+        // The venue closes anyway and only the answer about past weeks is
+        // lost — and that answer is what the column defaults to.
+        if(!missingColumn(e, 'hide_history')) throw e;
+        await patchRows('pools', { id: pool.id }, { is_active: false });
+        alert(`${pool.name} is hidden, and the weeks that already happened are hidden `
+            + `with it.\n\nThe choice about those weeks could not be saved: `
+            + `supabase_venue_retirement.sql has not been run on this database yet. `
+            + `Run it, then set "Past weeks" on this pool in the list.`);
+      }
+      if(archiveBranchId) await patchRows('branches', { id: archiveBranchId }, { is_active: false });
+      await loadOptions();
+    } catch(err){ handleErr(err); alert(err.message || 'Failed to hide the venue'); }
+  }
+  // The same decision, changed afterwards, from the pool's row.
+  async function setPoolHistory(pool, hideHistory){
+    try{
+      await patchRows('pools', { id: pool.id }, { hide_history: !!hideHistory });
+      await loadOptions();
+    } catch(err){
+      handleErr(err);
+      alert(missingColumn(err, 'hide_history')
+        ? 'Nothing was saved. supabase_venue_retirement.sql has not been run on this '
+          + 'database yet — until it is, a hidden venue takes its past weeks with it.'
+        : (err.message || 'Failed to update the venue'));
+    }
   }
   async function deleteOption(table, row, label){
     if(!confirm(`Delete "${label}" from this dropdown list? Existing schedule rows will stay unchanged.`)) return;
@@ -6178,6 +6298,9 @@ function App({ currentUser, onLogout }){
           {adminSection==='summary' && <SummaryView summary={summary} pools={activePools()} />}
           {adminSection==='branches' && <BranchesAdminView
             branches={options.branches||[]}
+            pools={options.pools||[]}
+            lessonTypes={options.lessonTypes||[]}
+            packages={options.packages||[]}
             addBranch={addBranch}
             updateBranch={updateBranch}
             deleteBranch={deleteBranch}
@@ -6281,6 +6404,8 @@ function App({ currentUser, onLogout }){
             deleteCode={deleteCode}
             pools={activePools()}
             onUpdatePool={updatePool}
+            retirePool={retirePool}
+            setPoolHistory={setPoolHistory}
           />}
         </div>
       </div>}
@@ -6949,7 +7074,7 @@ function MonthView({ monthCursor, setMonthCursor, selectedDate, setSelectedDate,
 // SummaryView (M2: by-pool breakdown added)
 // ============================================================================
 
-function BranchesAdminView({ branches, addBranch, updateBranch, deleteBranch }){
+function BranchesAdminView({ branches, pools, lessonTypes, packages, addBranch, updateBranch, deleteBranch }){
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [color, setColor] = useState('#0EA5E9');
@@ -6966,10 +7091,42 @@ function BranchesAdminView({ branches, addBranch, updateBranch, deleteBranch }){
     setEditingId(null);
   }
 
+  // What the tag is actually on. Archiving a branch is derived, not
+  // cascaded — nothing is written to these rows — so this is the only
+  // place that can say how far the switch reaches before it is thrown.
+  function carries(id){
+    const n = (rows) => (rows||[]).filter(r => r.branch_id === id && r.is_active !== false).length;
+    return { pools: n(pools), types: n(lessonTypes), packages: n(packages) };
+  }
+  function carriesText(id){
+    const c = carries(id);
+    const bits = [];
+    if(c.pools)    bits.push(`${c.pools} pool${c.pools===1?'':'s'}`);
+    if(c.types)    bits.push(`${c.types} programme${c.types===1?'':'s'}`);
+    if(c.packages) bits.push(`${c.packages} package${c.packages===1?'':'s'}`);
+    return bits.join(' · ');
+  }
+  async function toggleArchive(b){
+    if(b.is_active === false){ await updateBranch(b.id, { is_active: true }); return; }
+    const tag = b.code || b.name;
+    const what = carriesText(b.id);
+    const msg = what
+      ? `Archive ${b.name}?\n\n${what} are tagged ${tag}. Archiving the branch takes `
+        + `all of it out of the app — the branch selector at the top, the schedule, `
+        + `the lesson-type filters, the enrolment form.\n\nNothing is deleted and `
+        + `nothing is written to those rows: restoring ${b.name} brings every one of `
+        + `them back exactly as it is now.`
+      : `Archive ${b.name}?\n\nNothing is tagged ${tag} yet, so this only takes it `
+        + `out of the branch selector. Restoring it puts it back.`;
+    if(!confirm(msg)) return;
+    await updateBranch(b.id, { is_active: false });
+  }
+
   return <>
     <div className="card" style={{marginBottom:12}}>
       <div style={{fontSize:18,fontWeight:800,marginBottom:4}}>🏢 Branches</div>
-      <div className="small subtle" style={{marginBottom:14}}>Branches are administrative locations (HQ + rented pool sites). They filter Accounts, Pools, and Invoices throughout the app. Instructors, lesson types, packages, and invoice numbering are shared across all branches.</div>
+      <div className="small subtle" style={{marginBottom:14}}>Branches are administrative locations (HQ + rented pool sites). They filter Accounts, Pools, and Invoices throughout the app. Instructors and invoice numbering are shared across all branches.<br />
+        <b>Archiving a branch switches off everything tagged with it</b> — its pools, its programmes, its packages — across the whole app, and takes the tag out of the branch selector. Nothing is deleted: restoring the branch brings all of it back.</div>
       <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
         <input className="input" style={{flex:'1 1 200px',maxWidth:240}} placeholder="Branch name (e.g. Ipoh)" value={name} onChange={e=>setName(e.target.value)} />
         <input className="input" style={{width:120}} placeholder="Code (e.g. IPH)" value={code} onChange={e=>setCode(e.target.value)} maxLength={8} />
@@ -7007,13 +7164,16 @@ function BranchesAdminView({ branches, addBranch, updateBranch, deleteBranch }){
               </tr>
             ) : (
               <tr key={b.id}>
-                <td style={{fontWeight:600}}>{b.name}</td>
+                <td style={{fontWeight:600}}>{b.name}
+                  {(()=>{ const t = carriesText(b.id); return t
+                    ? <div className="small subtle" style={{fontWeight:400,marginTop:2}}>{t}</div>
+                    : null; })()}</td>
                 <td><span style={{fontFamily:'monospace',fontSize:12,fontWeight:600,color:'var(--text-2)'}}>{b.code||'—'}</span></td>
                 <td>{b.color ? <span style={{display:'inline-block',width:24,height:24,borderRadius:6,background:b.color,border:'1px solid var(--border)'}} /> : <span className="subtle">—</span>}</td>
                 <td>{b.is_active===false ? <span className="pill" style={{background:'#FEF3C7',color:'#92400E'}}>Archived</span> : <span className="pill" style={{background:'#D1FAE5',color:'#065F46'}}>Active</span>}</td>
                 <td style={{textAlign:'right'}}>
                   <button className="btn btn-ghost small" onClick={()=>startEdit(b)} style={{marginRight:6}}>✎ Edit</button>
-                  <button className="btn btn-ghost small" onClick={()=>updateBranch(b.id, { is_active: b.is_active === false })} style={{marginRight:6}}>{b.is_active===false ? 'Restore' : 'Archive'}</button>
+                  <button className="btn btn-ghost small" onClick={()=>toggleArchive(b)} style={{marginRight:6}}>{b.is_active===false ? 'Restore' : 'Archive'}</button>
                   <button className="btn btn-danger small" onClick={()=>deleteBranch(b.id)}>🗑 Delete</button>
                 </td>
               </tr>
@@ -8595,7 +8755,99 @@ function GradingAdminView({ programs, milestones, tasks, lessonTypes, packages, 
   </div>;
 }
 
-function SettingsView({ section, options, currentBranchId, status, addOption, toggleOption, deleteOption, deleteInstructor, patchOption, reorderOption, moveOption, saveLessonType, deleteLessonType, gradingPrograms, lessonTypeCounts, codes, students, packages, addCode, updateCode, deleteCode, crewForLinking, attendanceLocations, officeLoginsForLinking }){
+// ── Retiring a venue ────────────────────────────────────────────────────
+// Hiding a pool used to be one button and no questions, and it left two
+// things undone that the office then had to notice for itself.
+//
+// THE WEEKS THAT ALREADY HAPPENED. Hiding the water hid every class ever
+// taught in it, back to the first one. That is right when a venue was
+// typed in by mistake and wrong when it was a year of lessons, and
+// nothing asked which of the two this was.
+//
+// THE TAG. A branch is a venue's tag — CENTRO — and it stayed in the
+// selector at the top of every page after the water it named had gone,
+// because hiding a pool and archiving a branch were never connected.
+//
+// ATTENDANCE IS DELIBERATELY NOT HERE. A pool's attendance location is a
+// separate row with its own geofence and its own shift history, and it
+// is retired on its own. This screen does not reach into the coaches'
+// app, and the dialog says so rather than leaving it to be discovered.
+function VenueRetireModal({ pool, branch, otherLivePools, onCancel, onConfirm }){
+  const esc = useEscapeClose(onCancel);
+  const [hideHistory, setHideHistory] = useState(pool.hide_history !== false);
+  // The tag only comes down with the last of its water. A branch that
+  // still has another pool open is still a branch, so the question is
+  // not even asked.
+  const lastOfBranch = !!branch && branch.is_active !== false && (otherLivePools||[]).length === 0;
+  const [archiveBranch, setArchiveBranch] = useState(lastOfBranch);
+  const tag = branch ? (branch.code || branch.name) : '';
+  return <div className="modal-backdrop"
+    onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
+    <div className="modal-card" style={{maxWidth:580}} onMouseDown={(e)=>e.stopPropagation()}>
+      <div className="modal-head">
+        <div style={{fontSize:14,fontWeight:800}}>Hide {pool.name}</div>
+        <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
+      </div>
+      <div className="modal-body">
+        <div className="small" style={{marginBottom:12}}>
+          It comes off the pool tabs and out of every dropdown, and nothing
+          current or future is scheduled there again. Nothing is deleted:
+          showing it again puts it back exactly as it was.
+        </div>
+
+        <div className="field" style={{margin:'0 0 12px'}}>
+          <label>The weeks that have already happened</label>
+          <label className="small" style={{display:'flex',gap:8,alignItems:'flex-start',marginTop:6}}>
+            <input type="radio" name="venue-history" checked={hideHistory}
+                   onChange={()=>setHideHistory(true)} />
+            <span><b>Hide them too.</b> {pool.name} disappears from past weeks as
+              well, as if the schedule had never used it.</span>
+          </label>
+          <label className="small" style={{display:'flex',gap:8,alignItems:'flex-start',marginTop:8}}>
+            <input type="radio" name="venue-history" checked={!hideHistory}
+                   onChange={()=>setHideHistory(false)} />
+            <span><b>Keep them visible.</b> Weeks that have finished still show
+              those classes. This week and anything ahead of it do not.</span>
+          </label>
+          <div className="hint">You can change this afterwards — the choice sits
+            on the pool in this list.</div>
+        </div>
+
+        {lastOfBranch && <div className="field" style={{margin:'0 0 12px'}}>
+          <label>The {tag} tag</label>
+          <label className="small" style={{display:'flex',gap:8,alignItems:'flex-start',marginTop:6}}>
+            <input type="checkbox" checked={archiveBranch}
+                   onChange={(e)=>setArchiveBranch(e.target.checked)} />
+            <span>Archive <b>{branch.name}</b> as well. This is its last open
+              pool, so the tag goes out of the branch selector, and the
+              programmes, packages and pools still carrying it go quiet with
+              it. Restoring the branch brings all of it back.</span>
+          </label>
+        </div>}
+
+        {!lastOfBranch && branch && branch.is_active !== false && <div className="small subtle" style={{marginBottom:12}}>
+          {branch.name} keeps {(otherLivePools||[]).length === 1 ? 'another open pool'
+            : `${(otherLivePools||[]).length} other open pools`}, so the {tag} tag
+          stays where it is.
+        </div>}
+
+        <div className="small subtle">
+          <b>Attendance is not touched.</b> The geofenced location, its shifts and
+          its history are a separate record — retire that one on the attendance
+          side when you are ready.
+        </div>
+      </div>
+      <div className="modal-foot">
+        <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
+        <button className="btn btn-primary" onClick={()=>onConfirm({
+          hideHistory, archiveBranchId: (lastOfBranch && archiveBranch) ? branch.id : null
+        })}>Hide this venue</button>
+      </div>
+    </div>
+  </div>;
+}
+
+function SettingsView({ section, options, currentBranchId, status, addOption, toggleOption, deleteOption, deleteInstructor, patchOption, reorderOption, moveOption, saveLessonType, deleteLessonType, gradingPrograms, lessonTypeCounts, codes, students, packages, addCode, updateCode, deleteCode, crewForLinking, attendanceLocations, officeLoginsForLinking, retirePool, setPoolHistory }){
   const dragRef = React.useRef({ canDrag:false });
   const [drag, setDrag] = useState({ key:null, idx:null });
   const [over, setOver] = useState(null);
@@ -8638,6 +8890,8 @@ function SettingsView({ section, options, currentBranchId, status, addOption, to
   const [newPoolName, setNewPoolName] = useState('');
   const [newPoolCap, setNewPoolCap] = useState(16);
   const [editingPoolId, setEditingPoolId] = useState(null);
+  // The pool whose hide dialog is open, if any.
+  const [retiringPool, setRetiringPool] = useState(null);
   const [editPoolForm, setEditPoolForm] = useState({ name:'', capacity_total:16 });
   const [newPkgName, setNewPkgName] = useState('');
   const [newPkgPax, setNewPkgPax] = useState('');
@@ -8699,11 +8953,34 @@ function SettingsView({ section, options, currentBranchId, status, addOption, to
                   <span className="pill" style={{background:r.is_active?'var(--primary-soft)':'#F0F0F5',color:r.is_active?'var(--primary-on-soft)':'#9C9CAD'}}>{r.is_active?'Active':'Hidden'}</span>
                   <div style={{fontWeight:600}}>{r.name}</div>
                   <span className="small subtle">cap {r.capacity_total}</span>
-                  {(()=>{ const b=(options.branches||[]).find(x=>x.id===r.branch_id); return b?<span className="pill" style={{fontSize:10,background:'var(--surface-2)',color:'var(--text-3)'}}>{b.code||b.name}</span>:null; })()}
+                  {(()=>{
+                    const b=(options.branches||[]).find(x=>x.id===r.branch_id);
+                    if(!b) return null;
+                    // An archived tag is said out loud here, because every
+                    // other screen simply stops showing what carries it and
+                    // this list is the only place left to see why.
+                    const off = b.is_active === false;
+                    return <span className="pill" style={{fontSize:10,background:off?'#FEF3C7':'var(--surface-2)',color:off?'#92400E':'var(--text-3)'}}
+                      title={off?`${b.name} is archived — every pool, programme and package tagged ${b.code||b.name} is switched off until the branch is restored`:b.name}>
+                      {b.code||b.name}{off?' · archived':''}</span>;
+                  })()}
+                  {r.is_active===false && <label className="small subtle" style={{display:'inline-flex',alignItems:'center',gap:6}}
+                    title="Whether the weeks that have already finished still show this venue's classes">
+                    Past weeks
+                    <select className="select" style={{padding:'3px 6px',fontSize:12,width:'auto'}}
+                      value={r.hide_history === false ? 'show' : 'hide'}
+                      onChange={(e)=>setPoolHistory(r, e.target.value === 'hide')}>
+                      <option value="hide">hidden</option>
+                      <option value="show">still visible</option>
+                    </select>
+                  </label>}
                 </div>
                 <div style={{display:'flex',gap:6}}>
                   <button className="btn btn-ghost small" style={{background:'#EAB308',color:'#000',border:'1px solid #CA8A04'}} onClick={()=>{ setEditPoolForm({name:r.name,capacity_total:r.capacity_total,branch_id:r.branch_id||'',location_id:r.location_id||''}); setEditingPoolId(r.id); }}>✎ Edit</button>
-                  <button className="btn btn-ghost small" onClick={()=>toggleOption('pools',r)}>{r.is_active?'Hide':'Show'}</button>
+                  {/* Hiding asks; showing does not. Putting a venue back is
+                      one unambiguous thing, and the history choice it was
+                      hidden with is kept so re-hiding it remembers. */}
+                  <button className="btn btn-ghost small" onClick={()=>{ if(r.is_active) setRetiringPool(r); else toggleOption('pools',r); }}>{r.is_active?'Hide':'Show'}</button>
                   <button className="btn btn-danger small" onClick={()=>deleteOption('pools',r,r.name)}>Delete</button>
                 </div>
               </>}
@@ -8736,6 +9013,15 @@ function SettingsView({ section, options, currentBranchId, status, addOption, to
         </div>
       </div>
     </div>}
+
+    {section === 'pools' && retiringPool && <VenueRetireModal
+      pool={retiringPool}
+      branch={(options.branches||[]).find(b => b.id === retiringPool.branch_id) || null}
+      otherLivePools={(options.pools||[]).filter(p => p.id !== retiringPool.id
+        && p.is_active !== false && p.branch_id === retiringPool.branch_id)}
+      onCancel={()=>setRetiringPool(null)}
+      onConfirm={(choice)=>{ const row = retiringPool; setRetiringPool(null); retirePool(row, choice); }}
+    />}
 
     {/* ── Instructors ──────────────────────────────────────────────── */}
     {section === 'instructors' && <div className="card">

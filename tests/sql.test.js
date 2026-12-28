@@ -5600,6 +5600,118 @@ const FILES = [
         throw new Error('an amendment with a blank reason was accepted');
     } },
 
+  // ── The public website's own view of the timetable ──────────────────
+  //
+  // Here as the two files that build what the next one changes. The
+  // marketing site reads public_schedule_preview with the anon key and
+  // nothing else stands between it and a visitor, so a replace that does
+  // not install — or installs with a different column list, which
+  // `create or replace view` refuses outright — takes the homepage's
+  // class list down.
+  { file: 'supabase_public_website_migration.sql',
+    probe: () => {
+      if (q(`select count(*) from public_schedule_settings where id = 1`) !== '1')
+        throw new Error('the switchboard row is missing, so the view can never return anything');
+      q(`select * from public_schedule_preview`);   // it has to be runnable, not just creatable
+      if (q(`select has_table_privilege('anon', 'public_schedule_preview', 'select')`) !== 't')
+        throw new Error('anon cannot read the public schedule — the website shows nothing');
+    } },
+  { file: 'supabase_marked_full_migration.sql',
+    probe: () => {
+      if (q(`select count(*) from information_schema.columns
+              where table_name = 'weekly_sessions' and column_name = 'marked_full'`) !== '1')
+        throw new Error('marked_full is missing');
+      q(`select * from public_schedule_preview`);
+    } },
+
+  // ── Hiding a venue ──────────────────────────────────────────────────
+  //
+  // Two things, and the second is the one that could not be fixed in the
+  // app. The scheduler can decide for itself not to draw a closed pool;
+  // the marketing site cannot, because it reads this view with the anon
+  // key and there is no scheduler in the way. Before this file, closing
+  // CENTRO left the homepage advertising this week's CENTRO classes.
+  //
+  // So the probe drives the real sequence against real rows: a class is
+  // public, the pool closes, the class is gone; the pool reopens under
+  // an archived branch, the class is gone again; the branch is restored
+  // and it comes back. Reading the view definition would prove none of
+  // it — `coalesce(p.is_active, true)` and `coalesce(p.is_active, false)`
+  // read the same at a glance and differ on every pool with no branch.
+  { file: 'supabase_venue_retirement.sql',
+    probe: () => {
+      const col = (c) => q(`select ${c} from information_schema.columns
+                             where table_name = 'pools' and column_name = 'hide_history'`);
+      if (col('count(*)') !== '1') throw new Error('pools.hide_history was not added');
+      if (col('is_nullable') !== 'NO' || !/true/.test(col('column_default')))
+        throw new Error('hide_history must default to true and never be null — anything '
+          + 'else silently changes what every pool already hidden does');
+
+      // The office's own words for the two states, stored where the
+      // scheduler reads them back.
+      q(`insert into branches (id, name, code) values
+           ('bb000000-0000-0000-0000-000000000001', 'Centro', 'CENTRO');
+         insert into pools (id, name, branch_id) values
+           ('cc000000-0000-0000-0000-000000000001', 'Centro Main Pool',
+            'bb000000-0000-0000-0000-000000000001');`);
+      if (q(`select hide_history from pools
+              where id = 'cc000000-0000-0000-0000-000000000001'`) !== 't')
+        throw new Error('a new pool did not come out with hide_history true');
+
+      // ── what the website is allowed to advertise ──
+      const lt = q(`insert into scheduler_lesson_types (name, students_per_instructor)
+                      values ('LTS Group', 6) returning id`);
+      q(`update public_schedule_settings
+            set enabled = true, visible_lesson_type_ids = array['${lt}']::uuid[],
+                visible_branch_ids = '{}'
+          where id = 1;
+         insert into weekly_sessions
+           (id, week_start_date, weekday, start_minute, duration_minutes, pool_id, lesson_type_id)
+           values ('dd000000-0000-0000-0000-000000000001',
+                   date_trunc('week',(now() at time zone 'Asia/Kuala_Lumpur'))::date,
+                   2, 600, 50, 'cc000000-0000-0000-0000-000000000001', '${lt}');`);
+      const onOffer = () => q(`select count(*) from public_schedule_preview
+                                where lesson_type = 'LTS Group'`);
+      if (onOffer() !== '1')
+        throw new Error('an open venue\'s class is not on the public schedule at all — '
+          + 'the fixture is wrong and the rest of this probe proves nothing');
+
+      q(`update pools set is_active = false where id = 'cc000000-0000-0000-0000-000000000001'`);
+      if (onOffer() !== '0')
+        throw new Error('the website is still advertising this week at a pool that is closed');
+
+      q(`update pools set is_active = true where id = 'cc000000-0000-0000-0000-000000000001';
+         update branches set is_active = false where id = 'bb000000-0000-0000-0000-000000000001';`);
+      if (onOffer() !== '0')
+        throw new Error('the website is still advertising a branch that has been archived');
+
+      q(`update branches set is_active = true where id = 'bb000000-0000-0000-0000-000000000001'`);
+      if (onOffer() !== '1')
+        throw new Error('restoring the branch did not put its classes back — the guard is '
+          + 'not reading the flag, it is dropping the rows for some other reason');
+
+      // A class in water that belongs to nobody must stay public. Both
+      // joins are LEFT joins and both flags are therefore nullable, which
+      // is the whole reason for the coalesce.
+      q(`insert into weekly_sessions
+           (id, week_start_date, weekday, start_minute, duration_minutes, pool_id, lesson_type_id)
+           values ('dd000000-0000-0000-0000-000000000002',
+                   date_trunc('week',(now() at time zone 'Asia/Kuala_Lumpur'))::date,
+                   3, 660, 50, null, '${lt}')`);
+      if (q(`select count(*) from public_schedule_preview
+              where lesson_type = 'LTS Group'`) !== '2')
+        throw new Error('a class with no pool at all fell off the public schedule');
+
+      // Leave nothing behind: the suite's later files read these tables.
+      q(`delete from weekly_sessions where id in
+           ('dd000000-0000-0000-0000-000000000001','dd000000-0000-0000-0000-000000000002');
+         delete from scheduler_lesson_types where id = '${lt}';
+         delete from pools where id = 'cc000000-0000-0000-0000-000000000001';
+         delete from branches where id = 'bb000000-0000-0000-0000-000000000001';
+         update public_schedule_settings
+            set enabled = false, visible_lesson_type_ids = '{}' where id = 1;`);
+    } },
+
   { file: 'supabase_migration_check.sql',
     probe: () => {
       // Read-only, so running it again costs nothing. The install step

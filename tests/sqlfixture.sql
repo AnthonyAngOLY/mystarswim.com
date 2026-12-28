@@ -388,6 +388,9 @@ alter table scheduler_lesson_types add column if not exists default_pool_id uuid
 
 alter table weekly_sessions add column if not exists lesson_type_id uuid;
 alter table weekly_sessions add column if not exists pool_id uuid;
+-- The public schedule projection joins the lesson type off the session
+-- itself, not off the enrolment rows.
+alter table weekly_sessions add column if not exists lesson_type_id uuid;
 alter table weekly_sessions add column if not exists cancelled_at timestamptz;
 alter table weekly_sessions add column if not exists cancelled_reason text;
 

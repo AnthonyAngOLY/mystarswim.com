@@ -690,6 +690,18 @@ chk (ord, file, adds, state) as (values
   -- A storage policy, not a function: HR may put a file in leave-docs.
   -- Until it is in, the Attach button on the Leave screen refuses with a
   -- row-security error and the chase list can never be cleared.
+  (128, 'supabase_venue_retirement.sql',
+         'hiding a pool asks what happens to the weeks that already '
+      || 'happened, archiving a branch switches off everything tagged '
+      || 'with it, and the public website stops advertising classes at a '
+      || 'venue that has closed. Run it BEFORE the scheduler build that '
+      || 'goes with it: without the column the Hide dialog cannot save.',
+      -- Marked on the column, because that is the half the app calls.
+      -- The view half is checked by the file's own confirm block.
+      case when exists (select 1 from information_schema.columns
+                         where table_schema = 'public' and table_name = 'pools'
+                           and column_name = 'hide_history')
+           then 'IN' else 'NOT IN' end),
   (127, 'supabase_shift_amendments.sql',
          'an admin can correct a session after it has happened — the wrong '
       || 'category, the wrong times — and every correction is written down '

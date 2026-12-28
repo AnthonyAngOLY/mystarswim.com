@@ -65,6 +65,56 @@ A clean rebuild shows only the lines you changed. If the diff is larger
 than your edit, the Babel settings are wrong — fix them rather than
 committing the noise.
 
+## Closing a venue
+
+A pool is water. A branch is its **tag** — CENTRO, SJKCBSB, PATZ — and
+the tag is what the selector at the top of every page switches between.
+They were two unconnected switches: hiding Centro Main Pool left CENTRO
+in the selector, and archiving CENTRO left its pools feeding the weekly
+grid, its programmes filling the type chips and its packages on the
+enrolment form. The office read both as the switch not having worked.
+
+**Archiving a branch is derived, not cascaded.** Nothing is written to
+the rows that carry the tag. `liveInBranch()` is what `activePools()`,
+`activeLessonTypes()` and `activePackages()` all go through, so a row
+tagged to an archived branch is not live wherever it is read — under
+"All" as well — and restoring the branch puts every one of them back
+with no repair step and no second list of what went down on the way.
+
+A row whose branch was **deleted** stays live. Deleting a branch unlinks
+what it held, and its confirm says so; reading a dangling id as archived
+would make deleting a branch quietly destroy its pools.
+
+**Hiding a pool asks two questions.** `pools.hide_history` holds the
+first. `true`, the default, is what hiding a pool has always done — the
+classes go, back to the first one ever taught there. `false` keeps the
+weeks that have **finished** browsable and nothing else. Weeks, not
+days: the grid draws seven at a time, and a rule that cut the current
+week in half would show Monday's retired class and not Thursday's. The
+answer is editable afterwards from the pool's own row.
+
+The second question is the tag, and it is asked only when this is the
+branch's last open pool.
+
+**Attendance is not touched, on purpose.** The pool's attendance
+location is a separate row with its own geofence and its own shift
+history, and Anthony retires those himself. The dialog says so, because
+otherwise somebody assumes it did.
+
+**The website could not be fixed from the app.**
+`public_schedule_preview` is read with the anon key by the marketing
+site, and it joined pools and branches only to print a branch name — so
+closing Centro went on advertising this week's Centro classes to the
+public. `supabase_venue_retirement.sql` adds both guards, and
+`tests/sql.test.js` drives the sequence against real rows — open,
+closed, archived, restored — because `coalesce(p.is_active, true)` and
+`coalesce(p.is_active, false)` read the same at a glance.
+
+The scheduler is published by a merge and that file is run by hand
+afterwards, so there is always a window where the column is not there.
+`missingColumn()` covers it: the venue closes anyway, and the only thing
+lost is the answer the column defaults to.
+
 ## The SQL is run, not read
 
 `bash tests/run.sh sql` installs every migration in `tests/sql.test.js`'s
