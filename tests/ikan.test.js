@@ -727,6 +727,26 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.close();
   });
 
+  await step('the logo at the top of the portal goes back to the meet page', async () => {
+    // A logo at the top of a page is read as the way home whether or not
+    // anybody made it one. Somebody who opened the portal to look and
+    // now wants the meet page taps it, and for a while nothing happened.
+    const p = await loginPage({ goodPassword: false, admin: false });
+    const brand = p.locator('header a.hd');
+    if (await brand.count() !== 1)
+      throw new Error('the portal header has no brand link');
+    if (!/index\.html$/.test(await brand.getAttribute('href') || ''))
+      throw new Error('the portal brand points at '
+        + (await brand.getAttribute('href')) + ', not the meet page');
+    // The page's own a{} rule paints links blue, which on a blue header
+    // is close to invisible. It has to keep the header's white.
+    const col = await brand.evaluate(e => getComputedStyle(e).color);
+    const white = await p.locator('header').evaluate(e => getComputedStyle(e).color);
+    if (col !== white)
+      throw new Error('the brand link is ' + col + ' on a header that is ' + white);
+    await p.close();
+  });
+
   await step('every password box can be opened and shut again', async () => {
     // Autofill and a phone keyboard's corrections both land in a box
     // nobody can read back, and the only symptom is "that number and

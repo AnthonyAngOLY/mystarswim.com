@@ -28,6 +28,14 @@
   header{background:linear-gradient(160deg,#06456B,#0EA5E9);color:#fff;padding:12px 0}
   header .bar{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
   header .hd{display:flex;align-items:center;gap:9px}
+  /* THE BRAND IS THE WAY BACK. A logo at the top of a page is read as
+     a way home whether or not anybody made it one, so somebody who
+     opened the portal to look and now wants the meet page again taps it
+     and nothing happens. It inherits the header's own white -- the
+     page's a{} rule would otherwise paint it link blue on blue. */
+  header .hd{color:inherit;text-decoration:none}
+  header .hd:hover{opacity:.86}
+  header .hd:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:10px}
   header img{height:28px;border-radius:50%}
   header .nm{font-weight:900;font-size:17px;letter-spacing:-.5px}
   header .nm b{color:var(--gold)}
@@ -98,13 +106,13 @@
 <body>
 
 <header><div class="wrap bar">
-  <div class="hd">
+  <a class="hd" href="./index.html" title="Back to the Ikan Do It! page">
     <img src="./logo.png" alt="" />
     <div>
       <div class="nm">Ikan Do It<b>!</b> <span style="font-weight:700;opacity:.8">office</span></div>
       <div style="font-size:11.5px;opacity:.85">Perak Novice Swim Series</div>
     </div>
-  </div>
+  </a>
   <div class="who" id="who" hidden>
     <span id="whoName"></span>
     <button class="btn ghost sm" id="out" style="padding:5px 11px;font-size:12px">Sign out</button>

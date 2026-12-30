@@ -26,6 +26,14 @@
 
   header{background:linear-gradient(160deg,#06456B,#0EA5E9);color:#fff;padding:14px 0 18px;text-align:center}
   header .hd{display:flex;align-items:center;justify-content:center;gap:9px}
+  /* THE BRAND IS THE WAY BACK. A logo at the top of a page is read as
+     a way home whether or not anybody made it one, so somebody who
+     opened the portal to look and now wants the meet page again taps it
+     and nothing happens. It inherits the header's own white -- the
+     page's a{} rule would otherwise paint it link blue on blue. */
+  header .hd{color:inherit;text-decoration:none}
+  header .hd:hover{opacity:.86}
+  header .hd:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:10px}
   header img{height:30px;border-radius:50%}
   header .nm{font-weight:900;font-size:19px;letter-spacing:-.5px}
   header .nm b{color:var(--gold)}
@@ -178,7 +186,8 @@
 <body>
 
 <header>
-  <div class="hd"><img src="./logo.png" alt="" /><span class="nm">Ikan Do It<b>!</b></span></div>
+  <a class="hd" href="./index.html" title="Back to the Ikan Do It! page"><img src="./logo.png"
+     alt="" /><span class="nm">Ikan Do It<b>!</b></span></a>
   <div class="tagline">Sure <b>Can.</b></div>
   <div class="sub" id="meetline">Perak Novice Swim Series</div>
 </header>

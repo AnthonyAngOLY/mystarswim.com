@@ -586,6 +586,16 @@ It also stops an SMS per sign-in. Every code costs money at Twilio, and
 the old flow sent one every single time somebody wanted to look at what
 they had already entered.
 
+**The brand at the top of the portal is the way back to the meet page.**
+A logo at the top of a page is read as a way home whether or not
+anybody made it one, so somebody who opened `/app` to look and now
+wants the public page taps it and nothing happens. It is an `<a>` to
+`./index.html` on both the portal and the office desk, and it carries
+`color:inherit` — without it the page's own `a{}` rule paints the
+wordmark link blue on a blue header, which is nearly invisible.
+`tests/ikan.test.js` checks the colour as well as the link, because
+that is the half that fails silently.
+
 **Every password box has an eye, and the reason is not convenience.**
 A password box is the one field nobody can read back, so autofill
 putting in the wrong saved entry and a phone keyboard capitalising the
