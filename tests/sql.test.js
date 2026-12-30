@@ -6227,6 +6227,43 @@ const FILES = [
           + 'seed and this correction disagree');
     } },
 
+  // ── The entry list, until there is a screen for it ──────────────────
+  //
+  // Read-only, so what can go wrong is that it does not RUN: a column
+  // renamed, a function that is not there, a join that was written from
+  // memory. Reading it would not catch any of those, and the first time
+  // anybody finds out is when they want to know who has entered.
+  { file: 'supabase_ikan_who_entered.sql',
+    probe: () => {
+      q(`insert into ikan_accounts (full_name, phone) values ('Wong Yee Chein', '+60173811391')`);
+      const acct = q(`select id from ikan_accounts where phone = '+60173811391'`);
+      q(`insert into ikan_swimmers (account_id, swimmer_no, full_name, dob, sex)
+           values ('${acct}', 1, 'Lim Yu Zhe', date '2017-04-02', 'boy')`);
+      const sw = q(`select id from ikan_swimmers where account_id = '${acct}'`);
+      q(`insert into ikan_entries (swimmer_id, event_id)
+           select '${sw}', id from ikan_events where code = 'kick'`);
+
+      const out = q(fs.readFileSync(path.join(WORK, 'supabase_ikan_who_entered.sql'), 'utf8'));
+      if (!/Lim Yu Zhe/.test(out))
+        throw new Error('the entry list does not list a swimmer who has entered: ' + out);
+      if (!/Wong Yee Chein/.test(out))
+        throw new Error('it does not say who entered them, which is the question');
+      if (!/Ikan Kick!/.test(out))
+        throw new Error('it does not say what they entered: ' + out);
+      // The fee is per swimmer and per ACCOUNT, and it has to be computed
+      // rather than asked for: ikan_account_due_cents() answers only its
+      // own account or an admin, and the SQL editor is neither.
+      if (!/RM120\.00/.test(out))
+        throw new Error('the money came out wrong or null — the guarded function was '
+          + 'called instead of the arithmetic: ' + out);
+      if (!/unpaid/.test(out))
+        throw new Error('a family that has paid nothing does not read as unpaid: ' + out);
+
+      q(`delete from ikan_entries where swimmer_id = '${sw}';
+         delete from ikan_swimmers where id = '${sw}';
+         delete from ikan_accounts where id = '${acct}'`);
+    } },
+
   { file: 'supabase_ikan_payment.sql',
     probe: () => {
       const one = (sql) => q(sql);
