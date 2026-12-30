@@ -45577,7 +45577,7 @@ function ShopSale({
   const [shopCat, setShopCat] = useState('all');
   const [lightboxSrc, setLightboxSrc] = useState(null);
   const [showCustom, setShowCustom] = useState(false);
-  const [picking, setPicking] = useState(null); // the product whose sizes are being chosen
+  const [picking, setPicking] = useState(null); // the product whose page is open
   const [cDesc, setCDesc] = useState('');
   const [cPrice, setCPrice] = useState('');
   const [cQty, setCQty] = useState(1);
@@ -45605,13 +45605,14 @@ function ShopSale({
   // Two sizes of the same fin are two lines in the cart, not one with a
   // quantity of two — the key is the variant, because that is what gets
   // handed over and what goes on the receipt.
-  function addFromCatalogue(p, v) {
+  function addFromCatalogue(p, v, n) {
     const key = v ? v.id : p.id;
+    const add = Math.max(1, Number(n) || 1);
     const ex = cart.find(c => c.variantKey === key);
     if (ex) {
       setCart(cart.map(c => c.id === ex.id ? {
         ...c,
-        quantity: c.quantity + 1
+        quantity: c.quantity + add
       } : c));
     } else {
       setCart([...cart, {
@@ -45621,19 +45622,10 @@ function ShopSale({
         sku: (v ? v.sku : p.sku) || '',
         image: v ? variantImage(p, v) : p.image_url || '',
         description: variantName(p, v),
-        quantity: 1,
+        quantity: add,
         unitPrice: Number(v ? variantPrice(p, v) : p.price) || 0
       }]);
     }
-  }
-  // Tapping a product that has sizes asks which. One that has none goes
-  // straight in, exactly as it always has.
-  function tapProduct(p) {
-    if (hasChoices(p)) {
-      setPicking(p);
-      return;
-    }
-    if (window.confirm('Add product to cart?')) addFromCatalogue(p, null);
   }
   function addCustom() {
     const d = cDesc.trim();
@@ -46115,8 +46107,8 @@ function ShopSale({
   }) : /*#__PURE__*/React.createElement("span", {
     className: "small subtle"
   }, "No photo")), /*#__PURE__*/React.createElement("div", {
-    onClick: () => tapProduct(p),
-    title: hasChoices(p) ? 'Choose a size' : 'Add to cart',
+    onClick: () => setPicking(p),
+    title: hasChoices(p) ? 'Choose a size' : 'Open',
     style: {
       padding: '8px 10px',
       cursor: 'pointer',
@@ -46138,7 +46130,7 @@ function ShopSale({
       color: 'var(--primary)',
       fontWeight: 700
     }
-  }, liveVariants(p).length, " sizes — tap to choose") : p.sku && /*#__PURE__*/React.createElement("div", {
+  }, liveVariants(p).length, " sizes — tap to open") : p.sku && /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
       fontFamily: 'monospace',
@@ -46409,10 +46401,10 @@ function ShopSale({
       fontSize: 15,
       padding: '10px'
     }
-  }, "👁 Preview Bill — RM", total.toFixed(2))))), picking && /*#__PURE__*/React.createElement(VariantPicker, {
+  }, "👁 Preview Bill — RM", total.toFixed(2))))), picking && /*#__PURE__*/React.createElement(ProductDetail, {
     product: picking,
-    onPick: v => {
-      addFromCatalogue(picking, v);
+    onAdd: (v, n) => {
+      addFromCatalogue(picking, v, n);
       setPicking(null);
     },
     onClose: () => setPicking(null)
@@ -46914,17 +46906,35 @@ function ProductEditCard({
   }, saveLabel)));
 }
 
-// What the till shows between tapping a product and it reaching the cart.
-// Only for products that have a choice: one with nothing to choose between
-// goes straight in, because a dialog with one button in it is a dialog
-// that should not have opened.
-function VariantPicker({
+// THE PRODUCT PAGE AT THE TILL. Tap a card and this opens: the photo
+// large, what it is, what it comes in, how many, and one button that puts
+// it in the cart.
+//
+// It replaced a browser confirm() that said "Add product to cart?" and
+// named nothing — not the product, not the price, not which size. The
+// person tapping was being asked to agree to something the dialog would
+// not tell them. Every product opens this now, with or without sizes,
+// because an item with one choice and an item with six should not be two
+// different gestures to learn.
+//
+// NOTHING IS CHOSEN FOR THEM. With sizes, Add to cart stays disabled
+// until one is picked — a default selection is how the wrong size gets
+// sold by somebody who tapped twice quickly.
+function ProductDetail({
   product,
-  onPick,
+  onAdd,
   onClose
 }) {
   const esc = useEscapeClose(onClose);
   const vs = liveVariants(product);
+  const [pick, setPick] = useState(null);
+  const [qty, setQty] = useState(1);
+  const chosen = vs.find(v => v.id === pick) || null;
+  const ready = vs.length === 0 || !!chosen;
+  // The big picture follows the choice, which is most of what a photo per
+  // size is for: the purple fins look like the purple fins.
+  const hero = chosen ? variantImage(product, chosen) : product.image_url || '';
+  const price = chosen ? variantPrice(product, chosen) : vs.length ? null : product.price;
   return /*#__PURE__*/React.createElement("div", {
     className: "modal-backdrop",
     onMouseDown: e => {
@@ -46933,7 +46943,7 @@ function VariantPicker({
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-card",
     style: {
-      maxWidth: 520
+      maxWidth: 620
     },
     onMouseDown: e => e.stopPropagation()
   }, /*#__PURE__*/React.createElement("div", {
@@ -46949,66 +46959,137 @@ function VariantPicker({
   }, "✕")), /*#__PURE__*/React.createElement("div", {
     className: "modal-body"
   }, /*#__PURE__*/React.createElement("div", {
-    className: "small subtle",
-    style: {
-      marginBottom: 10
-    }
-  }, "Which one?"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))',
-      gap: 8
-    }
-  }, vs.map(v => /*#__PURE__*/React.createElement("button", {
-    key: v.id,
-    className: "btn btn-ghost",
-    onClick: () => onPick(v),
-    style: {
-      display: 'flex',
-      alignItems: 'center',
-      gap: 8,
-      padding: 8,
-      textAlign: 'left',
-      height: 'auto'
-    }
-  }, variantImage(product, v) ? /*#__PURE__*/React.createElement("img", {
-    src: variantImage(product, v),
-    alt: "",
-    style: {
-      width: 42,
-      height: 42,
-      objectFit: 'cover',
-      borderRadius: 6,
-      flexShrink: 0
-    }
-  }) : null, /*#__PURE__*/React.createElement("span", {
+    className: "shop-detail"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "shop-detail-pic"
+  }, hero ? /*#__PURE__*/React.createElement("img", {
+    src: hero,
+    alt: ""
+  }) : /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, "No photo")), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       flexDirection: 'column',
-      gap: 2,
+      gap: 8,
       minWidth: 0
     }
-  }, /*#__PURE__*/React.createElement("b", {
-    style: {
-      fontSize: 13
-    }
-  }, v.label), v.sku && /*#__PURE__*/React.createElement("span", {
+  }, product.description && /*#__PURE__*/React.createElement("div", {
     className: "small subtle",
     style: {
-      fontFamily: 'monospace',
-      fontSize: 10
+      lineHeight: 1.45
     }
-  }, v.sku), /*#__PURE__*/React.createElement("span", {
+  }, product.description), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 5,
+      flexWrap: 'wrap'
+    }
+  }, String(product.category || '').trim() && /*#__PURE__*/React.createElement("span", {
+    className: "pill",
+    style: {
+      fontSize: 10,
+      background: 'var(--primary-soft)',
+      color: 'var(--primary-on-soft)'
+    }
+  }, product.category), isConsignment(product) && /*#__PURE__*/React.createElement("span", {
+    className: "pill",
+    style: {
+      fontSize: 10,
+      background: '#FEF3C7',
+      color: '#92400E'
+    }
+  }, product.consignor)), /*#__PURE__*/React.createElement("div", {
     style: {
       fontWeight: 800,
-      fontSize: 13
+      fontSize: 22
     }
-  }, variantPrice(product, v) != null ? `RM${Number(variantPrice(product, v)).toFixed(2)}` : '—')))))), /*#__PURE__*/React.createElement("div", {
+  }, price != null ? `RM${Number(price).toFixed(2)}` : priceRange(product)), vs.length > 0 && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    className: "small subtle",
+    style: {
+      fontWeight: 700,
+      marginBottom: 6
+    }
+  }, chosen ? 'Chosen' : 'Choose one'), /*#__PURE__*/React.createElement("div", {
+    className: "shop-variants"
+  }, vs.map(v => {
+    const on = v.id === pick;
+    return /*#__PURE__*/React.createElement("button", {
+      key: v.id,
+      type: "button",
+      className: "shop-variant",
+      "data-on": on ? '1' : undefined,
+      onClick: () => setPick(v.id)
+    }, variantImage(product, v) ? /*#__PURE__*/React.createElement("img", {
+      src: variantImage(product, v),
+      alt: ""
+    }) : /*#__PURE__*/React.createElement("span", {
+      className: "shop-variant-nopic"
+    }), /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1,
+        minWidth: 0,
+        textAlign: 'left'
+      }
+    }, /*#__PURE__*/React.createElement("b", {
+      style: {
+        fontSize: 12,
+        lineHeight: 1.2
+      }
+    }, v.label), v.sku && /*#__PURE__*/React.createElement("span", {
+      className: "small subtle",
+      style: {
+        fontFamily: 'monospace',
+        fontSize: 9
+      }
+    }, v.sku), /*#__PURE__*/React.createElement("span", {
+      style: {
+        fontWeight: 800,
+        fontSize: 12
+      }
+    }, variantPrice(product, v) != null ? `RM${Number(variantPrice(product, v)).toFixed(2)}` : '—')));
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      alignItems: 'center',
+      marginTop: 'auto',
+      paddingTop: 4
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "small subtle",
+    style: {
+      fontWeight: 700
+    }
+  }, "Qty"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    onClick: () => setQty(q => Math.max(1, q - 1))
+  }, "−"), /*#__PURE__*/React.createElement("input", {
+    className: "input",
+    type: "number",
+    min: "1",
+    value: qty,
+    style: {
+      width: 62,
+      textAlign: 'center'
+    },
+    onChange: e => setQty(Math.max(1, parseInt(e.target.value, 10) || 1))
+  }), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    onClick: () => setQty(q => q + 1)
+  }, "+"))))), /*#__PURE__*/React.createElement("div", {
     className: "modal-foot"
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn btn-ghost",
     onClick: () => esc.requestClose()
-  }, "Cancel"))));
+  }, "Cancel"), /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-primary",
+    disabled: !ready,
+    title: ready ? undefined : 'Pick which one first',
+    onClick: () => onAdd(chosen, qty)
+  }, ready && price != null ? `Add to cart — RM${(Number(price) * qty).toFixed(2)}` : 'Add to cart'))));
 }
 
 // The sizes behind one product, opened from its card. Inline rather than a
@@ -47023,7 +47104,8 @@ function VariantPanel({
   const blank = {
     label: '',
     sku: '',
-    price: ''
+    price: '',
+    image: ''
   };
   const [draft, setDraft] = useState(blank);
   const [editId, setEditId] = useState(null);
@@ -47067,7 +47149,7 @@ function VariantPanel({
   }, /*#__PURE__*/React.createElement("tbody", null, vs.map(v => editId === v.id ? /*#__PURE__*/React.createElement("tr", {
     key: v.id
   }, /*#__PURE__*/React.createElement("td", {
-    colSpan: 3,
+    colSpan: 4,
     style: cell
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -47140,6 +47222,73 @@ function VariantPanel({
   }, /*#__PURE__*/React.createElement("td", {
     style: {
       ...cell,
+      width: 48
+    }
+  }, /*#__PURE__*/React.createElement("label", {
+    title: v.image_url ? 'Its own photo — click to replace' : "Using the product's photo — click to give this size its own",
+    style: {
+      display: 'block',
+      width: 36,
+      height: 36,
+      borderRadius: 6,
+      overflow: 'hidden',
+      cursor: 'pointer',
+      border: '1px solid var(--border)',
+      background: 'var(--surface)'
+    }
+  }, variantImage(product, v) ? /*#__PURE__*/React.createElement("img", {
+    src: variantImage(product, v),
+    alt: "",
+    style: {
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover',
+      opacity: v.image_url ? 1 : 0.4
+    }
+  }) : /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '100%',
+      fontSize: 15,
+      color: 'var(--text-3)'
+    }
+  }, "＋"), /*#__PURE__*/React.createElement("input", {
+    type: "file",
+    accept: "image/*",
+    style: {
+      display: 'none'
+    },
+    onChange: async e => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        const t = await fileToThumbnail(f);
+        await updateVariant(v.id, {
+          image_url: t
+        });
+      } catch (_) {
+        alert('Could not read that image.');
+      }
+    }
+  })), v.image_url && /*#__PURE__*/React.createElement("button", {
+    className: "btn btn-ghost small",
+    style: {
+      padding: 0,
+      fontSize: 9,
+      lineHeight: 1.2,
+      marginTop: 2,
+      color: 'var(--text-3)'
+    },
+    title: "Go back to the product's photo",
+    onClick: () => updateVariant(v.id, {
+      image_url: null
+    })
+  }, "use product's")), /*#__PURE__*/React.createElement("td", {
+    style: {
+      ...cell,
       fontWeight: 600
     }
   }, v.label, v.is_active === false && /*#__PURE__*/React.createElement("span", {
@@ -47194,9 +47343,60 @@ function VariantPanel({
     style: {
       display: 'flex',
       gap: 4,
-      flexWrap: 'wrap'
+      flexWrap: 'wrap',
+      alignItems: 'center'
     }
-  }, /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement("label", {
+    title: "A photo for this size (optional — it uses the product's otherwise)",
+    style: {
+      display: 'block',
+      width: 36,
+      height: 36,
+      borderRadius: 6,
+      overflow: 'hidden',
+      flexShrink: 0,
+      cursor: 'pointer',
+      border: '1px dashed var(--border)',
+      background: 'var(--surface)'
+    }
+  }, draft.image ? /*#__PURE__*/React.createElement("img", {
+    src: draft.image,
+    alt: "",
+    style: {
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover'
+    }
+  }) : /*#__PURE__*/React.createElement("span", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '100%',
+      fontSize: 15,
+      color: 'var(--text-3)'
+    }
+  }, "＋"), /*#__PURE__*/React.createElement("input", {
+    type: "file",
+    accept: "image/*",
+    style: {
+      display: 'none'
+    },
+    onChange: async e => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        const t = await fileToThumbnail(f);
+        setDraft(d => ({
+          ...d,
+          image: t
+        }));
+      } catch (_) {
+        alert('Could not read that image.');
+      }
+    }
+  })), /*#__PURE__*/React.createElement("input", {
     className: "input",
     style: {
       flex: '1 1 90px',
@@ -47246,7 +47446,8 @@ function VariantPanel({
       await addVariant(product.id, {
         label: draft.label.trim(),
         sku: draft.sku.trim() || null,
-        price: draft.price
+        price: draft.price,
+        imageUrl: draft.image || null
       });
       setDraft(blank);
     }
@@ -47256,7 +47457,7 @@ function VariantPanel({
       marginTop: 6,
       fontSize: 11
     }
-  }, "Leave the price empty and this size costs what the product costs. Fill it in only where it differs."));
+  }, "Leave the price empty and this size costs what the product costs, and leave the photo empty and it uses the product's. Fill either in only where it differs — a faint thumbnail above is a size still showing the product's picture."));
 }
 function ProductsAdminView({
   products,

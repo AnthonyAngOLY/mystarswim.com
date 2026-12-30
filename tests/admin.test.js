@@ -8016,36 +8016,68 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     }));
   }, [FINS, CAP]);
 
-  await step('tapping a product with sizes asks which, rather than guessing', async () => {
+  await step('tapping a product opens its page rather than a bare confirm', async () => {
     await mountShop();
     await page.waitForTimeout(400);
+    // The browser confirm() this replaced said "Add product to cart?" and
+    // named nothing — not the product, not the price, not which size.
     const said = await clicking(page.locator('#sh-host').getByText('Active Swim Fins').first());
     if (said.length)
-      throw new Error('it put something in the cart without asking which size: ' + said[0]);
+      throw new Error('it put something in the cart without opening anything: ' + said[0]);
     const dlg = page.locator('#sh-host .modal-backdrop');
-    if (await dlg.count() !== 1) throw new Error('no size picker opened');
+    if (await dlg.count() !== 1) throw new Error('no product page opened');
     const t = await dlg.textContent();
     if (!/27-29 \(SALE\)/.test(t) || !/RM35\.00/.test(t))
-      throw new Error('the picker does not show the sizes and their prices: ' + t.slice(0, 200));
+      throw new Error('the page does not show the sizes and their prices: ' + t.slice(0, 200));
     if (/33-35/.test(t))
       throw new Error('a size taken off the shop screen is still being offered at the till');
   });
 
-  await step('and the line it adds names the size and carries its own price', async () => {
-    await page.locator('#sh-host .modal-backdrop').getByText('27-29 (SALE)').click();
+  await step('and nothing can be added until a size is chosen', async () => {
+    // A default selection is how the wrong size gets sold by somebody who
+    // tapped twice quickly.
+    const add = page.locator('#sh-host .modal-foot').getByRole('button', { name: /Add to cart/ });
+    if (!(await add.isDisabled()))
+      throw new Error('Add to cart is live before any size is picked, so a double tap '
+        + 'sells whichever one happened to be first');
+    await page.locator('#sh-host .shop-variant').first().click();
+    await page.waitForTimeout(250);
+    if (await add.isDisabled()) throw new Error('picking a size did not enable Add to cart');
+    const label = await add.textContent();
+    if (!/RM35\.00/.test(label))
+      throw new Error('the button does not say what it is about to charge: ' + label);
+  });
+
+  await step('the quantity on the page is the quantity in the cart', async () => {
+    await page.locator('#sh-host .modal-body').getByRole('button', { name: '+', exact: true }).click();
+    await page.waitForTimeout(150);
+    const add = page.locator('#sh-host .modal-foot').getByRole('button', { name: /Add to cart/ });
+    if (!/RM70\.00/.test(await add.textContent()))
+      throw new Error('two of a RM35 size does not read as RM70 on the button: '
+        + await add.textContent());
+    await add.click();
     await page.waitForTimeout(300);
     const t = await page.locator('#sh-host').textContent();
     if (!/Active Swim Fins — 27-29 \(SALE\)/.test(t))
       throw new Error('the cart line does not say which size was handed over, which is '
         + 'the only record of it: ' + t.slice(0, 400));
-    if (!/RM35\.00/.test(t))
-      throw new Error("the sale price was not used — the cart took the product's price");
+    if (!/RM70\.00/.test(t))
+      throw new Error('the quantity chosen on the page did not reach the cart');
   });
 
-  await step('a product with nothing to choose between still goes straight in', async () => {
+  await step('a product with nothing to choose between opens the same way', async () => {
+    // One gesture to learn, not two. The page is also the only thing that
+    // says what is being added before it is added.
     const said = await clicking(page.locator('#sh-host').getByText('Junior PU Swim Cap').first());
-    if (!said.some(m => /Add product to cart/i.test(m)))
-      throw new Error('a single item grew a dialog it does not need: ' + JSON.stringify(said));
+    if (said.length)
+      throw new Error('a single item still goes through a browser dialog: ' + said[0]);
+    const add = page.locator('#sh-host .modal-foot').getByRole('button', { name: /Add to cart/ });
+    if (await add.isDisabled())
+      throw new Error('an item with nothing to choose cannot be added at all');
+    if (!/RM15\.00/.test(await add.textContent()))
+      throw new Error('its price is not on the button');
+    await add.click();
+    await page.waitForTimeout(300);
     const t = await page.locator('#sh-host').textContent();
     if (!/Junior PU Swim Cap/.test(t)) throw new Error('it did not reach the cart');
     await page.evaluate(() => { window.__shRoot.render(null); });

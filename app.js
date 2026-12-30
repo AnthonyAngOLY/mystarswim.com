@@ -27111,7 +27111,7 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
   const [shopCat,setShopCat]=useState('all');
   const [lightboxSrc,setLightboxSrc]=useState(null);
   const [showCustom,setShowCustom]=useState(false);
-  const [picking,setPicking]=useState(null);   // the product whose sizes are being chosen
+  const [picking,setPicking]=useState(null);   // the product whose page is open
   const [cDesc,setCDesc]=useState(''); const [cPrice,setCPrice]=useState(''); const [cQty,setCQty]=useState(1);
 
   const activeProducts=(products||[]).filter(p=>p.is_active!==false);
@@ -27139,20 +27139,15 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
   // Two sizes of the same fin are two lines in the cart, not one with a
   // quantity of two — the key is the variant, because that is what gets
   // handed over and what goes on the receipt.
-  function addFromCatalogue(p, v){
+  function addFromCatalogue(p, v, n){
     const key = v ? v.id : p.id;
+    const add = Math.max(1, Number(n) || 1);
     const ex=cart.find(c=>c.variantKey===key);
-    if(ex){ setCart(cart.map(c=>c.id===ex.id?{...c,quantity:c.quantity+1}:c)); }
+    if(ex){ setCart(cart.map(c=>c.id===ex.id?{...c,quantity:c.quantity+add}:c)); }
     else{ setCart([...cart,{id:Math.random().toString(36).slice(2),productId:p.id,variantKey:key,
       sku:(v?v.sku:p.sku)||'',image:v?variantImage(p,v):(p.image_url||''),
-      description:variantName(p,v),quantity:1,
+      description:variantName(p,v),quantity:add,
       unitPrice:Number(v?variantPrice(p,v):p.price)||0}]); }
-  }
-  // Tapping a product that has sizes asks which. One that has none goes
-  // straight in, exactly as it always has.
-  function tapProduct(p){
-    if(hasChoices(p)){ setPicking(p); return; }
-    if(window.confirm('Add product to cart?')) addFromCatalogue(p, null);
   }
   function addCustom(){ const d=cDesc.trim(); const u=Number(cPrice)||0; const q=Math.max(1,Number(cQty)||1); if(!d||!(u>0))return; const k='custom:'+Math.random().toString(36).slice(2); setCart([...cart,{id:k,productId:null,variantKey:k,sku:'',image:'',description:d,quantity:q,unitPrice:u}]); setCDesc('');setCPrice('');setCQty(1);setShowCustom(false); }
   function setQty(id,q){ setCart(cart.map(c=>c.id===id?{...c,quantity:Math.max(1,q)}:c)); }
@@ -27253,10 +27248,10 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
                 <div onClick={()=> p.image_url && setLightboxSrc(p.image_url)} title={p.image_url?'Click to enlarge':undefined} style={{height:104,background:'var(--surface-2)',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',cursor:p.image_url?'zoom-in':'default'}}>
                   {p.image_url ? <img src={p.image_url} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} /> : <span className="small subtle">No photo</span>}
                 </div>
-                <div onClick={()=>tapProduct(p)} title={hasChoices(p)?'Choose a size':'Add to cart'} style={{padding:'8px 10px',cursor:'pointer',flex:1,display:'flex',flexDirection:'column',gap:2}}>
+                <div onClick={()=>setPicking(p)} title={hasChoices(p)?'Choose a size':'Open'} style={{padding:'8px 10px',cursor:'pointer',flex:1,display:'flex',flexDirection:'column',gap:2}}>
                   <div style={{fontWeight:700,fontSize:13,lineHeight:1.2}}>{p.name}</div>
                   {hasChoices(p)
-                    ? <div className="small" style={{fontSize:10,color:'var(--primary)',fontWeight:700}}>{liveVariants(p).length} sizes — tap to choose</div>
+                    ? <div className="small" style={{fontSize:10,color:'var(--primary)',fontWeight:700}}>{liveVariants(p).length} sizes — tap to open</div>
                     : (p.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{p.sku}</div>)}
                   {/* Quiet, but there: whoever is at the till can see they
                       are selling somebody else's stock. */}
@@ -27333,8 +27328,8 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
         </div>
       </div>
     </div>
-    {picking && <VariantPicker product={picking}
-      onPick={(v)=>{ addFromCatalogue(picking, v); setPicking(null); }}
+    {picking && <ProductDetail product={picking}
+      onAdd={(v, n)=>{ addFromCatalogue(picking, v, n); setPicking(null); }}
       onClose={()=>setPicking(null)} />}
         {lightboxSrc && <ImageLightbox src={lightboxSrc} onClose={()=>setLightboxSrc(null)} />}
   </>;
@@ -27529,40 +27524,95 @@ function ProductEditCard({ vals, setVals, onSave, onCancel, saveLabel, categorie
   </div>;
 }
 
-// What the till shows between tapping a product and it reaching the cart.
-// Only for products that have a choice: one with nothing to choose between
-// goes straight in, because a dialog with one button in it is a dialog
-// that should not have opened.
-function VariantPicker({ product, onPick, onClose }){
+// THE PRODUCT PAGE AT THE TILL. Tap a card and this opens: the photo
+// large, what it is, what it comes in, how many, and one button that puts
+// it in the cart.
+//
+// It replaced a browser confirm() that said "Add product to cart?" and
+// named nothing — not the product, not the price, not which size. The
+// person tapping was being asked to agree to something the dialog would
+// not tell them. Every product opens this now, with or without sizes,
+// because an item with one choice and an item with six should not be two
+// different gestures to learn.
+//
+// NOTHING IS CHOSEN FOR THEM. With sizes, Add to cart stays disabled
+// until one is picked — a default selection is how the wrong size gets
+// sold by somebody who tapped twice quickly.
+function ProductDetail({ product, onAdd, onClose }){
   const esc = useEscapeClose(onClose);
   const vs = liveVariants(product);
+  const [pick, setPick] = useState(null);
+  const [qty, setQty] = useState(1);
+  const chosen = vs.find(v => v.id === pick) || null;
+  const ready = vs.length === 0 || !!chosen;
+  // The big picture follows the choice, which is most of what a photo per
+  // size is for: the purple fins look like the purple fins.
+  const hero = chosen ? variantImage(product, chosen) : (product.image_url || '');
+  const price = chosen ? variantPrice(product, chosen) : (vs.length ? null : product.price);
   return <div className="modal-backdrop"
     onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
-    <div className="modal-card" style={{maxWidth:520}} onMouseDown={(e)=>e.stopPropagation()}>
+    <div className="modal-card" style={{maxWidth:620}} onMouseDown={(e)=>e.stopPropagation()}>
       <div className="modal-head">
         <div style={{fontSize:14,fontWeight:800}}>{product.name}</div>
         <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
       </div>
       <div className="modal-body">
-        <div className="small subtle" style={{marginBottom:10}}>Which one?</div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))',gap:8}}>
-          {vs.map(v => <button key={v.id} className="btn btn-ghost"
-            onClick={()=>onPick(v)}
-            style={{display:'flex',alignItems:'center',gap:8,padding:8,textAlign:'left',height:'auto'}}>
-            {variantImage(product, v)
-              ? <img src={variantImage(product, v)} alt="" style={{width:42,height:42,objectFit:'cover',borderRadius:6,flexShrink:0}} />
-              : null}
-            <span style={{display:'flex',flexDirection:'column',gap:2,minWidth:0}}>
-              <b style={{fontSize:13}}>{v.label}</b>
-              {v.sku && <span className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{v.sku}</span>}
-              <span style={{fontWeight:800,fontSize:13}}>
-                {variantPrice(product, v)!=null?`RM${Number(variantPrice(product, v)).toFixed(2)}`:'—'}</span>
-            </span>
-          </button>)}
+        <div className="shop-detail">
+          <div className="shop-detail-pic">
+            {hero ? <img src={hero} alt="" />
+                  : <span className="small subtle">No photo</span>}
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:8,minWidth:0}}>
+            {product.description && <div className="small subtle" style={{lineHeight:1.45}}>{product.description}</div>}
+            <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+              {String(product.category||'').trim() && <span className="pill" style={{fontSize:10,
+                background:'var(--primary-soft)',color:'var(--primary-on-soft)'}}>{product.category}</span>}
+              {isConsignment(product) && <span className="pill" style={{fontSize:10,
+                background:'#FEF3C7',color:'#92400E'}}>{product.consignor}</span>}
+            </div>
+            <div style={{fontWeight:800,fontSize:22}}>
+              {price != null ? `RM${Number(price).toFixed(2)}` : priceRange(product)}
+            </div>
+
+            {vs.length > 0 && <div>
+              <div className="small subtle" style={{fontWeight:700,marginBottom:6}}>
+                {chosen ? 'Chosen' : 'Choose one'}</div>
+              <div className="shop-variants">
+                {vs.map(v => { const on = v.id === pick; return <button key={v.id} type="button"
+                  className="shop-variant" data-on={on ? '1' : undefined}
+                  onClick={()=>setPick(v.id)}>
+                  {variantImage(product, v)
+                    ? <img src={variantImage(product, v)} alt="" />
+                    : <span className="shop-variant-nopic" />}
+                  <span style={{display:'flex',flexDirection:'column',gap:1,minWidth:0,textAlign:'left'}}>
+                    <b style={{fontSize:12,lineHeight:1.2}}>{v.label}</b>
+                    {v.sku && <span className="small subtle" style={{fontFamily:'monospace',fontSize:9}}>{v.sku}</span>}
+                    <span style={{fontWeight:800,fontSize:12}}>
+                      {variantPrice(product, v)!=null?`RM${Number(variantPrice(product, v)).toFixed(2)}`:'—'}</span>
+                  </span>
+                </button>; })}
+              </div>
+            </div>}
+
+            <div style={{display:'flex',gap:8,alignItems:'center',marginTop:'auto',paddingTop:4}}>
+              <span className="small subtle" style={{fontWeight:700}}>Qty</span>
+              <button className="btn btn-ghost small" onClick={()=>setQty(q=>Math.max(1,q-1))}>−</button>
+              <input className="input" type="number" min="1" value={qty} style={{width:62,textAlign:'center'}}
+                onChange={e=>setQty(Math.max(1, parseInt(e.target.value,10)||1))} />
+              <button className="btn btn-ghost small" onClick={()=>setQty(q=>q+1)}>+</button>
+            </div>
+          </div>
         </div>
       </div>
       <div className="modal-foot">
         <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
+        <button className="btn btn-primary" disabled={!ready}
+          title={ready ? undefined : 'Pick which one first'}
+          onClick={()=>onAdd(chosen, qty)}>
+          {ready && price != null
+            ? `Add to cart — RM${(Number(price) * qty).toFixed(2)}`
+            : 'Add to cart'}
+        </button>
       </div>
     </div>
   </div>;
@@ -27572,7 +27622,7 @@ function VariantPicker({ product, onPick, onClose }){
 // dialog because the office adds six of them in a row and a dialog that
 // closes after each one is six dialogs.
 function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
-  const blank = { label:'', sku:'', price:'' };
+  const blank = { label:'', sku:'', price:'', image:'' };
   const [draft, setDraft] = useState(blank);
   const [editId, setEditId] = useState(null);
   const [editDraft, setEditDraft] = useState(blank);
@@ -27588,7 +27638,7 @@ function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
     {vs.length > 0 && <table style={{width:'100%',borderCollapse:'collapse',marginBottom:6}}>
       <tbody>
         {vs.map(v => editId === v.id
-          ? <tr key={v.id}><td colSpan={3} style={cell}>
+          ? <tr key={v.id}><td colSpan={4} style={cell}>
               <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
                 <input className="input" style={{flex:'1 1 90px',fontSize:12,padding:'3px 6px'}} value={editDraft.label}
                   onChange={e=>setEditDraft({...editDraft,label:e.target.value})} placeholder="e.g. 27-29 · Purple" />
@@ -27601,6 +27651,30 @@ function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
                 <button className="btn btn-ghost small" onClick={()=>setEditId(null)}>Cancel</button>
               </div></td></tr>
           : <tr key={v.id} style={{opacity: v.is_active===false ? 0.55 : 1}}>
+              <td style={{...cell,width:48}}>
+                {/* Its own photo, or the product's shown faint. Faint rather
+                    than absent because "no picture" and "the product's
+                    picture" look the same otherwise, and the office needs
+                    to know which sizes it has still to photograph. */}
+                <label title={v.image_url ? 'Its own photo — click to replace'
+                                          : "Using the product's photo — click to give this size its own"}
+                  style={{display:'block',width:36,height:36,borderRadius:6,overflow:'hidden',
+                          cursor:'pointer',border:'1px solid var(--border)',background:'var(--surface)'}}>
+                  {variantImage(product, v)
+                    ? <img src={variantImage(product, v)} alt="" style={{width:'100%',height:'100%',
+                        objectFit:'cover',opacity: v.image_url ? 1 : 0.4}} />
+                    : <span style={{display:'flex',alignItems:'center',justifyContent:'center',
+                        height:'100%',fontSize:15,color:'var(--text-3)'}}>＋</span>}
+                  <input type="file" accept="image/*" style={{display:'none'}}
+                    onChange={async e=>{ const f=e.target.files?.[0]; e.target.value=''; if(!f) return;
+                      try{ const t=await fileToThumbnail(f); await updateVariant(v.id,{ image_url:t }); }
+                      catch(_){ alert('Could not read that image.'); } }} />
+                </label>
+                {v.image_url && <button className="btn btn-ghost small"
+                  style={{padding:0,fontSize:9,lineHeight:1.2,marginTop:2,color:'var(--text-3)'}}
+                  title="Go back to the product's photo"
+                  onClick={()=>updateVariant(v.id,{ image_url:null })}>use product's</button>}
+              </td>
               <td style={{...cell,fontWeight:600}}>{v.label}
                 {v.is_active===false && <span className="small subtle"> · hidden</span>}
                 {v.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{v.sku}</div>}</td>
@@ -27622,7 +27696,19 @@ function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
             </tr>)}
       </tbody>
     </table>}
-    <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+    <div style={{display:'flex',gap:4,flexWrap:'wrap',alignItems:'center'}}>
+      <label title="A photo for this size (optional — it uses the product's otherwise)"
+        style={{display:'block',width:36,height:36,borderRadius:6,overflow:'hidden',flexShrink:0,
+                cursor:'pointer',border:'1px dashed var(--border)',background:'var(--surface)'}}>
+        {draft.image
+          ? <img src={draft.image} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} />
+          : <span style={{display:'flex',alignItems:'center',justifyContent:'center',
+              height:'100%',fontSize:15,color:'var(--text-3)'}}>＋</span>}
+        <input type="file" accept="image/*" style={{display:'none'}}
+          onChange={async e=>{ const f=e.target.files?.[0]; e.target.value=''; if(!f) return;
+            try{ const t=await fileToThumbnail(f); setDraft(d=>({...d,image:t})); }
+            catch(_){ alert('Could not read that image.'); } }} />
+      </label>
       <input className="input" style={{flex:'1 1 90px',fontSize:12,padding:'3px 6px'}} value={draft.label}
         onChange={e=>setDraft({...draft,label:e.target.value})} placeholder="e.g. 30-32 · Yellow" />
       <input className="input" style={{width:92,fontSize:12,padding:'3px 6px'}} value={draft.sku}
@@ -27630,11 +27716,12 @@ function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
       <input className="input" style={{width:72,fontSize:12,padding:'3px 6px'}} type="number" min="0" step="0.01" value={draft.price}
         onChange={e=>setDraft({...draft,price:e.target.value})} placeholder="RM" title="Leave empty to use the product's price" />
       <button className="btn btn-primary small" disabled={!draft.label.trim()}
-        onClick={async ()=>{ await addVariant(product.id, { label:draft.label.trim(), sku:draft.sku.trim()||null, price:draft.price }); setDraft(blank); }}>Add</button>
+        onClick={async ()=>{ await addVariant(product.id, { label:draft.label.trim(), sku:draft.sku.trim()||null, price:draft.price, imageUrl:draft.image||null }); setDraft(blank); }}>Add</button>
     </div>
     <div className="small subtle" style={{marginTop:6,fontSize:11}}>
-      Leave the price empty and this size costs what the product costs. Fill it in
-      only where it differs.</div>
+      Leave the price empty and this size costs what the product costs, and leave the
+      photo empty and it uses the product's. Fill either in only where it differs —
+      a faint thumbnail above is a size still showing the product's picture.</div>
   </div>;
 }
 
