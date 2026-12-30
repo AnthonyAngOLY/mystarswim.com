@@ -517,6 +517,232 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
         + JSON.stringify(t));
   });
 
+  // ══════════════════════════════════════════════════════════════════════
+  // THE OFFICE SCREEN
+  //
+  // The meet had no organiser screen at all. The role existed from the
+  // first migration and nothing rendered it, so "who has entered" could
+  // only be answered by reading tables one at a time in the dashboard.
+  //
+  // Driven against a stubbed Supabase rather than a live one: the Ikan
+  // project is a different database with a different key, and what is
+  // worth testing here is the page's own arithmetic — which it does
+  // itself, because the functions that do it in the database answer only
+  // for the caller's own account.
+  // ══════════════════════════════════════════════════════════════════════
+
+  const OFFICE = 'file://' + path.resolve(__dirname, '..', 'ikan', 'office.html');
+
+  // Two families. The Wongs have TWO swimmers and have paid; the Tans
+  // have one and a slip waiting. That shape is deliberate: the fee is
+  // per swimmer but the money is per ACCOUNT, and a one-swimmer fixture
+  // cannot tell a right answer from a wrong one.
+  const DB = {
+    settings: [{ id: true, series_code: 'IK2701', age_as_of: '2027-01-01',
+                 entry_fee_cents: 12000, capacity: 300 }],
+    events: [{ id: 'e-kick', code: 'kick', label: 'Ikan Kick!', sort_order: 1 },
+             { id: 'e-swim', code: 'swim', label: 'Ikan Swim!', sort_order: 2 },
+             { id: 'e-doit', code: 'doit', label: 'Ikan Race!', sort_order: 3 }],
+    groups: [{ id: 'g-78',  label: '7–8',   min_age: 7,  max_age: 8,  sort_order: 2, is_active: true },
+             { id: 'g-910', label: '9–10',  min_age: 9,  max_age: 10, sort_order: 3, is_active: true }],
+    swimmers: [
+      { id: 's1', account_id: 'a1', swimmer_no: 1, full_name: 'Lim Yu Zhe',
+        dob: '2018-04-02', sex: 'boy', club: 'Star Swim', created_at: '2027-01-05T02:00:00Z',
+        medical_note: 'Asthma — inhaler in bag', photo_consent: true,
+        emergency_name: 'Wong Yee Chein', emergency_phone: '+60173811391',
+        account: { id: 'a1', account_no: 42, full_name: 'Wong Yee Chein',
+                   phone: '+60173811391', email: 'y@example.com' },
+        entries: [{ id: 'x1', event_id: 'e-kick' }, { id: 'x2', event_id: 'e-swim' }] },
+      { id: 's2', account_id: 'a1', swimmer_no: 2, full_name: 'Lim Yu Han',
+        dob: '2017-09-10', sex: 'girl', club: 'Star Swim', created_at: '2027-01-05T02:05:00Z',
+        photo_consent: false, account: { id: 'a1', account_no: 42, full_name: 'Wong Yee Chein',
+                   phone: '+60173811391', email: 'y@example.com' },
+        entries: [{ id: 'x3', event_id: 'e-doit' }] },
+      { id: 's3', account_id: 'a2', swimmer_no: 1, full_name: 'Tan Wei',
+        dob: '2018-01-20', sex: 'boy', created_at: '2027-01-06T02:00:00Z',
+        photo_consent: true, account: { id: 'a2', account_no: 43, full_name: 'Tan Family',
+                   phone: '+60123456789' },
+        entries: [{ id: 'x4', event_id: 'e-kick' }] }
+    ],
+    payments: [
+      { id: 'p1', account_id: 'a1', declared_amount_cents: 24000,
+        confirmed_amount_cents: 24000, status: 'confirmed', created_at: '2027-01-05T03:00:00Z',
+        account: { id: 'a1', full_name: 'Wong Yee Chein', phone: '+60173811391' } },
+      { id: 'p2', account_id: 'a2', declared_amount_cents: 12000, reference: 'IK2701-0043',
+        status: 'submitted', created_at: '2027-01-06T03:00:00Z', slip_path: 'a2/slip.jpg',
+        account: { id: 'a2', full_name: 'Tan Family', phone: '+60123456789' } }
+    ]
+  };
+
+  // Stand-in Supabase. `admin` false answers ikan_settings with [] —
+  // which is exactly what the real database does for a signed-in person
+  // who is not an admin, because that table holds the bank account.
+  const openOffice = async (opts) => {
+    const p = await b.newPage();
+    await offline(p);
+    p.on('pageerror', e => errs.push('office: ' + e.message));
+    await p.addInitScript(([db, o]) => {
+      window.__patched = [];
+      window.fetch = (url, init) => {
+        const u = String(url);
+        const reply = (body, ok) => Promise.resolve({
+          ok: ok !== false, status: ok === false ? 400 : 200,
+          text: () => Promise.resolve(JSON.stringify(body))
+        });
+        if (u.indexOf('/auth/v1/token') >= 0) {
+          return o.signIn
+            ? reply({ access_token: 'tok', refresh_token: 'ref' })
+            : reply({ error_description: 'Invalid login credentials' }, false);
+        }
+        if (u.indexOf('ikan_settings') >= 0) return reply(o.admin ? db.settings : []);
+        if (u.indexOf('ikan_events') >= 0) return reply(db.events);
+        if (u.indexOf('ikan_age_groups') >= 0) return reply(db.groups);
+        if (u.indexOf('ikan_swimmers') >= 0) return reply(db.swimmers);
+        if (u.indexOf('ikan_payments') >= 0 && (!init || init.method !== 'PATCH'))
+          return reply(db.payments);
+        if (u.indexOf('ikan_payments') >= 0) {
+          window.__patched.push([u, JSON.parse(init.body)]);
+          return reply(null);
+        }
+        return reply([]);
+      };
+    }, [DB, opts]);
+    await p.goto(OFFICE);
+    await p.waitForTimeout(250);
+    return p;
+  };
+
+  const signInAs = async (p) => {
+    await p.fill('#em', 'anthony@example.com');
+    await p.fill('#pw', 'secret');
+    await p.click('#go');
+    await p.waitForTimeout(400);
+  };
+
+  await step('a sign-in that is not an office account is refused in words', async () => {
+    const p = await openOffice({ signIn: true, admin: false });
+    await signInAs(p);
+    if (!(await p.locator('#s-desk').isHidden()))
+      throw new Error('somebody who is not an admin reached the desk');
+    const t = await p.locator('#inMsg').textContent();
+    if (!/not an office account/i.test(t))
+      throw new Error('it does not say why it refused: ' + JSON.stringify(t));
+    await p.close();
+  });
+
+  await step('a wrong password says so rather than hanging', async () => {
+    const p = await openOffice({ signIn: false, admin: true });
+    await signInAs(p);
+    const t = await p.locator('#inMsg').textContent();
+    if (!/do not match|Invalid/i.test(t))
+      throw new Error('a refused sign-in says: ' + JSON.stringify(t));
+    await p.close();
+  });
+
+  let OFF = null;
+  await step('an office account lands on the desk, with the numbers', async () => {
+    OFF = await openOffice({ signIn: true, admin: true });
+    await signInAs(OFF);
+    if (!(await OFF.locator('#s-desk').isVisible())) throw new Error('the desk did not open');
+    // Read the tiles' own value elements. textContent across the row runs
+    // them together — "Swimmers entered" 3 and "2 accounts" read as "32" —
+    // so a loose regex over the whole strip proves nothing.
+    const vals = await OFF.locator('#tiles .tile .v').allTextContents();
+    if (vals[0] !== '3') throw new Error('three swimmers are entered, not ' + vals[0]);
+    if (vals[1] !== '297') throw new Error('300 capacity less 3 is 297, not ' + vals[1]);
+    if (vals[3] !== '1 / 2') throw new Error('one of two accounts is paid, not ' + vals[3]);
+    if (vals[4] !== '1') throw new Error('one slip is waiting, not ' + vals[4]);
+    const t = await OFF.locator('#tiles').textContent();
+    // RM240 confirmed of RM360 due — two families, three swimmers.
+    if (!/RM240\.00/.test(t) || !/RM360\.00/.test(t))
+      throw new Error('the money across the top is wrong: ' + t);
+    if (!/Slips waiting/.test(t)) throw new Error('nothing says a slip is waiting');
+  });
+
+  await step('the list says who entered, what they entered and what they owe', async () => {
+    const t = await OFF.locator('#tbl').textContent();
+    for (const want of ['IK2701-0042-1', 'Lim Yu Zhe', 'Wong Yee Chein',
+                        'Ikan Kick!', 'Ikan Swim!', 'Tan Wei', 'Slip waiting'])
+      if (!t.includes(want)) throw new Error('the entry list is missing ' + want);
+    if (!/Asthma/.test(t))
+      throw new Error('the medical note is not on the row, and it is no use in another table');
+  });
+
+  await step('the money is per account, not per swimmer', async () => {
+    // Both Wong children must read RM240 of RM240. A fee charged per
+    // swimmer and shown per swimmer would read RM120, and a family of
+    // two would look half paid for ever.
+    const rowFor = async (name) => {
+      const r = OFF.locator('#tbl tr').filter({ hasText: name });
+      return (await r.first().textContent()) || '';
+    };
+    const a = await rowFor('Lim Yu Zhe'), b2 = await rowFor('Lim Yu Han');
+    for (const [who, text] of [['Lim Yu Zhe', a], ['Lim Yu Han', b2]]) {
+      if (!/RM240\.00 of RM240\.00/.test(text))
+        throw new Error(who + ' does not read as the account being paid in full: ' + text);
+      if (!/Paid/.test(text)) throw new Error(who + ' is not marked paid');
+    }
+    const tan = await rowFor('Tan Wei');
+    if (!/RM0\.00 of RM120\.00/.test(tan))
+      throw new Error('the one-swimmer family owes RM120 and has paid nothing: ' + tan);
+  });
+
+  await step('filtering by event narrows the list and the count', async () => {
+    await OFF.selectOption('#fEvent', 'e-doit');
+    await OFF.waitForTimeout(200);
+    const t = await OFF.locator('#tbl').textContent();
+    if (!/Lim Yu Han/.test(t) || /Tan Wei/.test(t))
+      throw new Error('the Race filter did not narrow to the one swimmer in it: ' + t);
+    if (!/1 of 3/.test(await OFF.locator('#count').textContent()))
+      throw new Error('the count does not follow the filter');
+    await OFF.selectOption('#fEvent', 'all');
+    await OFF.waitForTimeout(200);
+  });
+
+  await step('searching reaches the parent and the reference, not just the swimmer', async () => {
+    await OFF.fill('#q', '0043');
+    await OFF.waitForTimeout(200);
+    if (!/Tan Wei/.test(await OFF.locator('#tbl').textContent()))
+      throw new Error('a reference typed off a slip does not find the entry');
+    await OFF.fill('#q', 'Wong');
+    await OFF.waitForTimeout(200);
+    const t = await OFF.locator('#tbl').textContent();
+    if (!/Lim Yu Zhe/.test(t) || /Tan Wei/.test(t))
+      throw new Error('searching the parent does not find their children: ' + t);
+    await OFF.fill('#q', '');
+    await OFF.waitForTimeout(200);
+  });
+
+  await step('a slip can be confirmed, and the amount is asked for, not assumed', async () => {
+    await OFF.click('#t-money');
+    await OFF.waitForTimeout(200);
+    const t = await OFF.locator('#pay').textContent();
+    if (!/Tan Family/.test(t) || !/submitted/.test(t))
+      throw new Error('the waiting slip is not listed: ' + t);
+    OFF.once('dialog', d => d.accept('120.00'));
+    await OFF.locator('#pay').getByText('Confirm', { exact: true }).click();
+    await OFF.waitForTimeout(400);
+    const sent = await OFF.evaluate(() => window.__patched);
+    if (!sent.length) throw new Error('confirming sent nothing to the database');
+    const patch = sent[0][1];
+    if (patch.status !== 'confirmed') throw new Error('it did not confirm: ' + JSON.stringify(patch));
+    if (patch.confirmed_amount_cents !== 12000)
+      throw new Error('the amount typed is not what was recorded: ' + JSON.stringify(patch));
+    if (!patch.decided_at) throw new Error('nothing recorded when it was decided');
+  });
+
+  await step('rejecting one will not go without a reason the family can read', async () => {
+    await OFF.evaluate(() => { window.__patched = []; });
+    OFF.once('dialog', d => d.accept('   '));
+    await OFF.locator('#pay').getByText('Reject', { exact: true }).first().click();
+    await OFF.waitForTimeout(300);
+    if ((await OFF.evaluate(() => window.__patched)).length)
+      throw new Error('a rejection with no reason was sent, and the family is shown it');
+    if (!/needs a reason/i.test(await OFF.locator('#payMsg').textContent()))
+      throw new Error('it does not say why it refused');
+    await OFF.close();
+  });
+
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });
 
   console.log(fail ? fail + ' FAILED' : 'all green');

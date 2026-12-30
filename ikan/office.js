@@ -1,0 +1,517 @@
+// ─────────────────────────────────────────────────────────────────────────
+//  Ikan Do It! — the office screen
+// ─────────────────────────────────────────────────────────────────────────
+//  Plain JavaScript against Supabase's own REST endpoints, the same way
+//  ikan/app.js works. No library and no build step: one file a browser
+//  runs as written, which is also one file to read when something is
+//  wrong at the desk on the morning of the meet.
+//
+//  WHY THIS EXISTS
+//  The meet had no organiser screen at all. The ROLE existed from the
+//  first migration -- an auth user carrying app_metadata.ikan_role =
+//  'admin' passes ikan_is_admin(), and all eleven tables already had a
+//  policy for it -- but nothing rendered it, so "who has entered" could
+//  only be answered by reading tables one at a time in the dashboard.
+//
+//  A PAGE OF ITS OWN, NOT A TAB IN THE SCHEDULER. The academy and the
+//  meet are separate Supabase projects on purpose, and the scheduler
+//  bundle holds no Ikan credentials. Folding this in would have meant
+//  putting them there and signing the user into two systems at once on
+//  one screen. This way the meet's data stays where the meet's data is,
+//  and the page can be handed to whoever is running the desk without
+//  handing them the academy.
+//
+//  WHAT "THE SAME CREDENTIAL" MEANS TODAY. The two projects share no
+//  auth, so this signs in against the IKAN project. Use the same email
+//  and the same password as the scheduler and it feels like one login --
+//  but they are two accounts, and changing one does not change the
+//  other. Real single sign-on would need an Edge Function holding the
+//  Ikan service key and checking the academy's role before it answered,
+//  which is a door through a wall that was put there deliberately. That
+//  is Anthony's call to make, not a thing to build quietly.
+//
+//  EVERY ADMIN HAS FULL ACCESS, which is what was asked for. The Ikan
+//  database has one administrative role and no gradations inside it, so
+//  there is nothing here that one admin can do and another cannot.
+// ─────────────────────────────────────────────────────────────────────────
+(function () {
+  'use strict';
+
+  var cfg = window.APP_CONFIG || {};
+  var KEY = cfg.supabaseAnonKey;
+  var URL = cfg.supabaseUrl;
+  var STORE = 'ikan.office.v1';
+
+  var session = null;
+  var settings = null;      // ikan_settings — only an admin may read it
+  var events = [];
+  var groups = [];
+  var rows = [];            // one per swimmer, with its account and entries
+  var payments = [];
+  var email = '';
+
+  // ── Tiny helpers, same shapes as the portal ───────────────────────
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function show(id) {
+    ['s-in', 's-desk'].forEach(function (s) { $(s).classList.toggle('on', s === id); });
+    $('who').hidden = (id !== 's-desk');
+    window.scrollTo(0, 0);
+  }
+  function say(el, text, kind) {
+    el.className = 'msg' + (text ? ' show ' + (kind || 'bad') : '');
+    el.textContent = text || '';
+  }
+  function busy(btn, on, label) {
+    btn.disabled = on;
+    if (on) { btn.dataset.was = btn.textContent; btn.textContent = label || 'Working…'; }
+    else if (btn.dataset.was) { btn.textContent = btn.dataset.was; }
+  }
+  function money(cents) {
+    return 'RM' + ((Number(cents) || 0) / 100).toFixed(2);
+  }
+  // A plain date read the same everywhere on earth. The portal learned
+  // this the hard way: new Date('2027-01-31T00:00:00') is parsed in the
+  // BROWSER's zone, and in Ipoh that formats back as the 30th.
+  function shortDate(value) {
+    if (!value) return '';
+    var d = new Date(String(value).slice(0, 10) + 'T00:00:00Z');
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short',
+      year: 'numeric', timeZone: 'UTC' });
+  }
+
+  var OFFLINE = 'Cannot reach Ikan Do It!. Check your connection and try again.';
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ apikey: KEY, 'Content-Type': 'application/json' },
+      session ? { Authorization: 'Bearer ' + session.access_token } : {},
+      opts.headers || {});
+    return fetch(URL + path, opts).then(function (r) {
+      return r.text().then(function (t) {
+        var body = null;
+        try { body = t ? JSON.parse(t) : null; } catch (e) { body = t; }
+        return { ok: r.ok, status: r.status, body: body };
+      });
+    }, function () { throw new Error(OFFLINE); });
+  }
+  function reason(r, fallback) {
+    var b = r && r.body;
+    var m = b && (b.msg || b.message || b.error_description || b.error || b.hint);
+    if (typeof b === 'string' && b) m = b;
+    return m || fallback;
+  }
+
+  function saveSession() {
+    try { localStorage.setItem(STORE, JSON.stringify({ s: session, e: email })); } catch (e) {}
+  }
+  function loadSession() {
+    try {
+      var v = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (v) { session = v.s; email = v.e || ''; }
+    } catch (e) { session = null; }
+  }
+  function signOut() {
+    session = null; settings = null; rows = []; payments = [];
+    try { localStorage.removeItem(STORE); } catch (e) {}
+    show('s-in');
+  }
+
+  // ── Who may be here ───────────────────────────────────────────────
+  //
+  // THE PROBE IS ikan_settings, and that is not arbitrary: it is the one
+  // table a signed-in NON-admin cannot read, because it holds the bank
+  // account. Everybody signed in may read the events and the age bands,
+  // so neither of those could tell an admin from a parent. Asking the
+  // database rather than reading a claim out of the token also means the
+  // answer is the same one every later request will get.
+  function checkAdmin() {
+    return api('/rest/v1/ikan_settings?select=*&limit=1').then(function (r) {
+      if (!r.ok) throw new Error(reason(r, 'Could not check this account.'));
+      if (!Array.isArray(r.body) || !r.body.length) {
+        throw new Error('That account is signed in, but it is not an office account '
+          + 'for this meet. Ask Anthony to add ikan_role: admin to it.');
+      }
+      settings = r.body[0];
+      return true;
+    });
+  }
+
+  function signIn(em, pw) {
+    return api('/auth/v1/token?grant_type=password', {
+      method: 'POST', body: JSON.stringify({ email: em, password: pw })
+    }).then(function (r) {
+      if (!r.ok || !r.body || !r.body.access_token) {
+        throw new Error(reason(r, 'That email and password do not match.'));
+      }
+      session = { access_token: r.body.access_token, refresh_token: r.body.refresh_token };
+      email = em;
+      return checkAdmin();
+    });
+  }
+
+  // ── Everything the desk draws ─────────────────────────────────────
+  //
+  // Four reads, run together. A screen that asks four questions one
+  // after another over a slow connection shows four different things at
+  // four different moments.
+  function loadAll() {
+    return Promise.all([
+      api('/rest/v1/ikan_events?select=*&order=sort_order.asc'),
+      api('/rest/v1/ikan_age_groups?select=*&order=sort_order.asc'),
+      api('/rest/v1/ikan_swimmers?select=*,account:ikan_accounts(*),'
+          + 'entries:ikan_entries(id,event_id,withdrawn_at)&order=created_at.desc'),
+      api('/rest/v1/ikan_payments?select=*,account:ikan_accounts(*)&order=created_at.desc')
+    ]).then(function (res) {
+      res.forEach(function (r) {
+        if (!r.ok) throw new Error(reason(r, 'Could not read the entry list.'));
+      });
+      events   = res[0].body || [];
+      groups   = res[1].body || [];
+      rows     = res[2].body || [];
+      payments = res[3].body || [];
+      index();
+    });
+  }
+
+  // ── Derived, once, rather than in every cell ──────────────────────
+  var byAccount = {};
+
+  function ageOf(dob) {
+    // Age is taken BY YEAR, as of a fixed date, not by birthday: a child
+    // who turns 9 at any point in 2027 swims in the 9-10 group. The
+    // database says it the same way in ikan_age().
+    if (!dob || !settings) return null;
+    return Number(String(settings.age_as_of).slice(0, 4)) - Number(String(dob).slice(0, 4));
+  }
+  function groupOf(dob) {
+    var a = ageOf(dob);
+    if (a == null) return null;
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (g.is_active === false) continue;
+      if (a >= g.min_age && (g.max_age == null || a <= g.max_age)) return g;
+    }
+    return null;
+  }
+  function eventById(id) {
+    for (var i = 0; i < events.length; i++) if (events[i].id === id) return events[i];
+    return null;
+  }
+  function refOf(r) {
+    var code = (settings && settings.series_code) || 'IK';
+    var no = r.account ? r.account.account_no : 0;
+    return code + '-' + String(no).padStart(4, '0') + '-' + r.swimmer_no;
+  }
+
+  // The money is per ACCOUNT, not per swimmer: the fee is flat per
+  // swimmer and a family pays once. Worked out the same way the database
+  // works it out, because a second arithmetic is a second answer.
+  function index() {
+    byAccount = {};
+    var fee = (settings && settings.entry_fee_cents) || 0;
+    rows.forEach(function (r) {
+      var id = r.account_id;
+      if (!byAccount[id]) byAccount[id] = { due: 0, paid: 0, waiting: 0, acct: r.account };
+      if (!r.withdrawn_at) byAccount[id].due += fee;
+    });
+    payments.forEach(function (p) {
+      var a = byAccount[p.account_id];
+      if (!a) { a = byAccount[p.account_id] = { due: 0, paid: 0, waiting: 0, acct: p.account }; }
+      if (p.status === 'confirmed') {
+        a.paid += Number(p.confirmed_amount_cents != null
+          ? p.confirmed_amount_cents : (p.declared_amount_cents || 0));
+      } else if (p.status === 'submitted') { a.waiting += 1; }
+    });
+  }
+  function moneyState(accountId) {
+    var a = byAccount[accountId] || { due: 0, paid: 0, waiting: 0 };
+    if (a.due > 0 && a.paid >= a.due) return 'paid';
+    if (a.paid > 0) return 'part';
+    if (a.waiting > 0) return 'waiting';
+    return 'unpaid';
+  }
+  var MONEY_LABEL = { paid: 'Paid', part: 'Part paid', waiting: 'Slip waiting', unpaid: 'Unpaid' };
+  var MONEY_PILL  = { paid: 'ok', part: 'warn', waiting: 'warn', unpaid: 'stop' };
+
+  function liveEntries(r) {
+    return (r.entries || []).filter(function (e) { return !e.withdrawn_at; });
+  }
+  function eventNames(r) {
+    return liveEntries(r).map(function (e) {
+      var ev = eventById(e.event_id); return ev ? ev.label : '?';
+    });
+  }
+
+  // ── The numbers across the top ────────────────────────────────────
+  function drawTiles() {
+    var live = rows.filter(function (r) { return !r.withdrawn_at; });
+    var cap = (settings && settings.capacity) || 0;
+    var left = Math.max(0, cap - live.length);
+    var accounts = Object.keys(byAccount);
+    var owed = 0, taken = 0, waiting = 0;
+    accounts.forEach(function (id) {
+      var a = byAccount[id];
+      owed += a.due; taken += a.paid; waiting += a.waiting;
+    });
+    var paidAccounts = accounts.filter(function (id) { return moneyState(id) === 'paid'; }).length;
+    var t = [
+      ['Swimmers entered', live.length, accounts.length + ' account' + (accounts.length === 1 ? '' : 's'), ''],
+      ['Places left', left, 'of ' + cap, left === 0 ? 'warn' : ''],
+      ['Money in', money(taken), 'of ' + money(owed) + ' due', ''],
+      ['Accounts paid', paidAccounts + ' / ' + accounts.length, '', ''],
+      ['Slips waiting', waiting, waiting ? 'on the Money tab' : 'nothing to check', waiting ? 'warn' : '']
+    ];
+    $('tiles').innerHTML = t.map(function (x) {
+      return '<div class="tile ' + x[3] + '"><div class="k">' + esc(x[0]) + '</div>'
+        + '<div class="v">' + esc(String(x[1])) + '</div>'
+        + (x[2] ? '<div class="s">' + esc(x[2]) + '</div>' : '') + '</div>';
+    }).join('');
+  }
+
+  // ── The entry list ────────────────────────────────────────────────
+  function filtered() {
+    var q = ($('q').value || '').trim().toLowerCase();
+    var ev = $('fEvent').value, gr = $('fGroup').value, mo = $('fMoney').value;
+    return rows.filter(function (r) {
+      if (ev !== 'all' && !liveEntries(r).some(function (e) { return e.event_id === ev; })) return false;
+      if (gr !== 'all') { var g = groupOf(r.dob); if (!g || g.id !== gr) return false; }
+      if (mo !== 'all' && moneyState(r.account_id) !== mo) return false;
+      if (!q) return true;
+      var hay = [r.full_name, r.club, refOf(r),
+                 r.account && r.account.full_name, r.account && r.account.phone,
+                 r.account && r.account.email].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+  }
+
+  function drawTable() {
+    var list = filtered();
+    $('count').textContent = list.length + ' of ' + rows.length + ' swimmer'
+      + (rows.length === 1 ? '' : 's');
+    if (!list.length) {
+      $('tbl').innerHTML = '<tr><td class="empty">'
+        + (rows.length ? 'Nothing matches that.' : 'No entries yet.') + '</td></tr>';
+      return;
+    }
+    var head = '<thead><tr><th>Ref</th><th>Swimmer</th><th>Events</th>'
+      + '<th>Entered by</th><th>Money</th><th>On the day</th></tr></thead>';
+    var body = list.map(function (r) {
+      var g = groupOf(r.dob), a = r.account || {}, st = moneyState(r.account_id);
+      var acct = byAccount[r.account_id] || { due: 0, paid: 0 };
+      var evs = eventNames(r);
+      // What the Water Buddy in that lane needs, on the row, because it
+      // is no use in a different table on the morning of the meet.
+      var care = [];
+      if (String(r.medical_note || '').trim()) care.push('⚕ ' + r.medical_note);
+      if (!r.photo_consent) care.push('no photos');
+      if (r.emergency_phone) care.push('ICE ' + r.emergency_name + ' ' + r.emergency_phone);
+      return '<tr class="' + (r.withdrawn_at ? 'gone' : '') + '">'
+        + '<td><span class="ref">' + esc(refOf(r)) + '</span>'
+          + '<div class="sub">' + esc(shortDate(r.created_at)) + '</div></td>'
+        + '<td><b>' + esc(r.full_name) + '</b>'
+          + '<div class="sub">' + esc(r.sex) + ' · ' + esc(String(ageOf(r.dob)))
+          + (g ? ' · ' + esc(g.label) : '')
+          + (r.club ? ' · ' + esc(r.club) : '') + '</div></td>'
+        + '<td>' + (evs.length
+            ? evs.map(function (n) { return '<span class="pill">' + esc(n) + '</span>'; }).join(' ')
+            : '<span class="pill mute">none yet</span>') + '</td>'
+        + '<td>' + esc(a.full_name || '—')
+          + '<div class="sub">' + esc(a.phone || '')
+          + (a.email ? '<br>' + esc(a.email) : '') + '</div></td>'
+        + '<td><span class="pill ' + MONEY_PILL[st] + '">' + MONEY_LABEL[st] + '</span>'
+          + '<div class="sub">' + money(acct.paid) + ' of ' + money(acct.due) + '</div></td>'
+        + '<td>' + (r.withdrawn_at ? '<span class="pill stop">withdrawn</span>'
+              : r.checked_in_at ? '<span class="pill ok">checked in</span>'
+              : '<span class="pill mute">not yet</span>')
+          + (care.length ? '<div class="sub med">' + esc(care.join(' · ')) + '</div>' : '')
+          + '</td>'
+        + '</tr>';
+    }).join('');
+    $('tbl').innerHTML = head + '<tbody>' + body + '</tbody>';
+  }
+
+  // A spreadsheet of exactly what is on screen, filters and all —
+  // because the thing somebody wants in Excel is the list they have just
+  // narrowed down, not the whole table again.
+  function downloadCsv() {
+    var list = filtered();
+    var head = ['Ref', 'Entered on', 'Swimmer', 'Sex', 'Age', 'Age group', 'Club',
+                'Events', 'Entered by', 'Phone', 'Email', 'Due', 'Paid', 'Money',
+                'Medical note', 'Emergency name', 'Emergency phone', 'Photo consent',
+                'Withdrawn'];
+    var lines = [head].concat(list.map(function (r) {
+      var g = groupOf(r.dob), a = r.account || {};
+      var acct = byAccount[r.account_id] || { due: 0, paid: 0 };
+      return [refOf(r), String(r.created_at || '').slice(0, 10), r.full_name, r.sex,
+        ageOf(r.dob), g ? g.label : '', r.club || '', eventNames(r).join(' + '),
+        a.full_name || '', a.phone || '', a.email || '',
+        (acct.due / 100).toFixed(2), (acct.paid / 100).toFixed(2),
+        MONEY_LABEL[moneyState(r.account_id)],
+        r.medical_note || '', r.emergency_name || '', r.emergency_phone || '',
+        r.photo_consent ? 'yes' : 'no', r.withdrawn_at ? 'yes' : 'no'];
+    }));
+    var csv = lines.map(function (row) {
+      return row.map(function (c) {
+        var s = String(c == null ? '' : c);
+        return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(',');
+    }).join('\r\n');
+    // The BOM is what makes Excel open a Malaysian name correctly rather
+    // than as mojibake.
+    var blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    var a = document.createElement('a');
+    a.href = window.URL.createObjectURL(blob);
+    a.download = 'ikan-entries-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    window.URL.revokeObjectURL(a.href);
+  }
+
+  // ── Money ─────────────────────────────────────────────────────────
+  function drawPayments() {
+    if (!payments.length) {
+      $('pay').innerHTML = '<tr><td class="empty">No payments yet.</td></tr>';
+      return;
+    }
+    var head = '<thead><tr><th>When</th><th>Account</th><th>Declared</th>'
+      + '<th>Reference</th><th>Slip</th><th>Status</th><th></th></tr></thead>';
+    var body = payments.map(function (p) {
+      var a = p.account || {};
+      var acct = byAccount[p.account_id] || { due: 0, paid: 0 };
+      var pend = p.status === 'submitted';
+      return '<tr>'
+        + '<td>' + esc(shortDate(p.created_at)) + '</td>'
+        + '<td><b>' + esc(a.full_name || '—') + '</b>'
+          + '<div class="sub">' + esc(a.phone || '') + ' · owes ' + money(acct.due)
+          + ', paid ' + money(acct.paid) + '</div></td>'
+        + '<td>' + money(p.declared_amount_cents) + '</td>'
+        + '<td class="sub">' + esc(p.reference || '—') + '</td>'
+        + '<td>' + (p.slip_path
+            ? '<button class="btn ghost sm" data-slip="' + esc(p.slip_path) + '">View</button>'
+            : '<span class="sub">none</span>') + '</td>'
+        + '<td><span class="pill ' + (p.status === 'confirmed' ? 'ok'
+              : p.status === 'submitted' ? 'warn' : 'stop') + '">' + esc(p.status) + '</span>'
+          + (p.admin_note ? '<div class="sub">' + esc(p.admin_note) + '</div>' : '') + '</td>'
+        + '<td>' + (pend
+            ? '<button class="btn sm" data-ok="' + p.id + '">Confirm</button> '
+              + '<button class="btn stop sm" data-no="' + p.id + '">Reject</button>'
+            : '') + '</td>'
+        + '</tr>';
+    }).join('');
+    $('pay').innerHTML = head + '<tbody>' + body + '</tbody>';
+  }
+
+  function decide(id, status) {
+    var p = payments.filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    var note = '', amount = p.declared_amount_cents;
+    if (status === 'confirmed') {
+      var typed = window.prompt('Confirm how much, in ringgit?\n\n'
+        + (p.account ? p.account.full_name + ' — ' : '')
+        + 'they declared ' + money(p.declared_amount_cents) + '.',
+        ((p.declared_amount_cents || 0) / 100).toFixed(2));
+      if (typed === null) return;
+      var n = Number(String(typed).replace(/[^0-9.]/g, ''));
+      if (!(n > 0)) { say($('payMsg'), 'That is not an amount.', 'bad'); return; }
+      amount = Math.round(n * 100);
+    } else {
+      note = window.prompt('Why is this being rejected?\n\n'
+        + 'The family is shown this, so it has to say what to do next.', '');
+      if (note === null) return;
+      if (!String(note).trim()) { say($('payMsg'), 'A rejection needs a reason.', 'bad'); return; }
+    }
+    var patch = { status: status, decided_at: new Date().toISOString() };
+    if (status === 'confirmed') patch.confirmed_amount_cents = amount;
+    if (note) patch.admin_note = note;
+    say($('payMsg'), '');
+    api('/rest/v1/ikan_payments?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(patch)
+    }).then(function (r) {
+      if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
+      return loadAll();
+    }).then(function () {
+      drawTiles(); drawTable(); drawPayments();
+      say($('payMsg'), status === 'confirmed' ? 'Confirmed.' : 'Rejected, and the family can see why.', 'ok');
+    }).catch(function (e) { say($('payMsg'), e.message, 'bad'); });
+  }
+
+  // A slip lives in a private bucket. A signed URL is the only way to
+  // look at one, and it expires -- which is the point.
+  function viewSlip(path) {
+    api('/storage/v1/object/sign/ikan-slips/' + path, {
+      method: 'POST', body: JSON.stringify({ expiresIn: 300 })
+    }).then(function (r) {
+      if (!r.ok || !r.body || !r.body.signedURL) {
+        throw new Error(reason(r, 'Could not open that slip.'));
+      }
+      window.open(URL + '/storage/v1' + r.body.signedURL.replace(/^\/?/, '/'), '_blank');
+    }).catch(function (e) { say($('payMsg'), e.message, 'bad'); });
+  }
+
+  // ── Wiring ────────────────────────────────────────────────────────
+  function fillFilters() {
+    $('fEvent').innerHTML = '<option value="all">Any event</option>'
+      + events.map(function (e) {
+          return '<option value="' + e.id + '">' + esc(e.label) + '</option>';
+        }).join('');
+    $('fGroup').innerHTML = '<option value="all">Any age</option>'
+      + groups.map(function (g) {
+          return '<option value="' + g.id + '">' + esc(g.label) + '</option>';
+        }).join('');
+  }
+
+  function openDesk() {
+    $('whoName').textContent = email;
+    show('s-desk');
+    fillFilters();
+    drawTiles(); drawTable(); drawPayments();
+  }
+
+  function tab(which) {
+    $('t-entries').setAttribute('aria-selected', which === 'entries');
+    $('t-money').setAttribute('aria-selected', which === 'money');
+    $('p-entries').hidden = which !== 'entries';
+    $('p-money').hidden = which !== 'money';
+  }
+
+  $('go').addEventListener('click', function () {
+    var em = ($('em').value || '').trim(), pw = $('pw').value || '';
+    if (!em || !pw) { say($('inMsg'), 'Email and password, please.', 'bad'); return; }
+    say($('inMsg'), '');
+    busy($('go'), true, 'Signing in…');
+    signIn(em, pw).then(loadAll).then(function () {
+      saveSession(); busy($('go'), false); $('pw').value = ''; openDesk();
+    }).catch(function (e) {
+      session = null;
+      busy($('go'), false); say($('inMsg'), e.message, 'bad');
+    });
+  });
+  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('go').click(); });
+  $('out').addEventListener('click', signOut);
+  $('t-entries').addEventListener('click', function () { tab('entries'); });
+  $('t-money').addEventListener('click', function () { tab('money'); });
+  ['q', 'fEvent', 'fGroup', 'fMoney'].forEach(function (id) {
+    $(id).addEventListener('input', drawTable);
+    $(id).addEventListener('change', drawTable);
+  });
+  $('csv').addEventListener('click', downloadCsv);
+  $('pay').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.dataset.ok) decide(b.dataset.ok, 'confirmed');
+    else if (b.dataset.no) decide(b.dataset.no, 'rejected');
+    else if (b.dataset.slip) viewSlip(b.dataset.slip);
+  });
+
+  // A session that is still good puts the desk straight back on screen.
+  // One that has expired drops to sign-in without an error, because an
+  // expired token is not a mistake anybody made.
+  loadSession();
+  if (session && session.access_token) {
+    checkAdmin().then(loadAll).then(openDesk).catch(function () { signOut(); });
+  }
+})();

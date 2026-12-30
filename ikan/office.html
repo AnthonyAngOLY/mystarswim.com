@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Ikan Do It! — office</title>
+<meta name="robots" content="noindex" />
+<link rel="icon" href="./logo.png" />
+<style>
+  :root{
+    --navy:#0C4A6E; --deep:#075985; --primary:#0EA5E9; --primary-dk:#0284C7;
+    --foam:#E0F2FE; --bg:#F2FAFE; --surface:#FFFFFF;
+    --text:#0F172A; --text-2:#475569; --text-3:#94A3B8; --border:#CFE8F8;
+    --gold:#FBBF24; --gold-ink:#4A2A05;
+    --good-bg:#ECFDF5; --good-bd:#A7F3D0; --good-tx:#047857;
+    --stop-bg:#FFF1F1; --stop-bd:#FCA5A5; --stop-tx:#DC2626;
+    --warn-bg:#FFFBEB; --warn-bd:#FCD34D; --warn-tx:#B45309;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--text);line-height:1.5;
+       padding:0 0 calc(28px + env(safe-area-inset-bottom))}
+  img{max-width:100%;display:block}
+  a{color:var(--primary-dk)}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 14px}
+  .narrow{max-width:420px}
+
+  header{background:linear-gradient(160deg,#06456B,#0EA5E9);color:#fff;padding:12px 0}
+  header .bar{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+  header .hd{display:flex;align-items:center;gap:9px}
+  header img{height:28px;border-radius:50%}
+  header .nm{font-weight:900;font-size:17px;letter-spacing:-.5px}
+  header .nm b{color:var(--gold)}
+  header .who{font-size:12.5px;opacity:.9;display:flex;align-items:center;gap:8px}
+
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+        padding:16px;margin-top:12px}
+  h2{font-size:18px;font-weight:900;color:var(--navy);letter-spacing:-.4px;margin-bottom:4px}
+  .lede{font-size:14px;color:var(--text-2);margin-bottom:12px}
+  label{display:block;font-size:11.5px;font-weight:800;text-transform:uppercase;
+        letter-spacing:.7px;color:var(--text-2);margin:12px 0 5px}
+  input,select{width:100%;font:inherit;padding:10px 12px;border:1.5px solid var(--border);
+               border-radius:10px;background:#fff;color:inherit}
+  input:focus,select:focus{outline:none;border-color:var(--primary)}
+  .hint{font-size:12.5px;color:var(--text-2);margin-top:5px}
+  .btn{display:block;width:100%;text-align:center;background:var(--gold);color:var(--gold-ink);
+       font-weight:900;font-size:15px;padding:12px;border:none;border-radius:999px;cursor:pointer;
+       margin-top:14px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.14)}
+  .btn:disabled{opacity:.55;cursor:default}
+  .btn.ghost{background:#fff;color:var(--primary-dk);border:1.5px solid var(--border);box-shadow:none}
+  .btn.sm{font-size:13px;padding:7px 13px;width:auto;display:inline-block;margin-top:0}
+  .btn.stop{background:#fff;color:var(--stop-tx);border:1.5px solid var(--stop-bd);box-shadow:none}
+  .msg{margin-top:12px;border-radius:10px;padding:10px 12px;font-size:13.5px;display:none}
+  .msg.show{display:block}
+  .msg.bad{background:var(--stop-bg);border:1px solid var(--stop-bd);color:var(--stop-tx)}
+  .msg.ok{background:var(--good-bg);border:1px solid var(--good-bd);color:var(--good-tx)}
+  .msg.warn{background:var(--warn-bg);border:1px solid var(--warn-bd);color:var(--warn-tx)}
+  .scr{display:none}
+  .scr.on{display:block}
+
+  /* ── The numbers, across the top ───────────────────────────────── */
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-top:12px}
+  .tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:11px 13px}
+  .tile .k{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:var(--text-2)}
+  .tile .v{font-size:25px;font-weight:900;color:var(--navy);letter-spacing:-.8px;line-height:1.15}
+  .tile .s{font-size:12px;color:var(--text-2)}
+  .tile.warn{background:var(--warn-bg);border-color:var(--warn-bd)}
+  .tile.warn .v{color:var(--warn-tx)}
+
+  .tabs{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+  .tab{background:#fff;border:1.5px solid var(--border);color:var(--primary-dk);font-weight:800;
+       font-size:13.5px;padding:8px 15px;border-radius:999px;cursor:pointer}
+  .tab[aria-selected="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+  .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+  .tools > div{flex:1 1 150px;min-width:0}
+  .tools label{margin-top:0}
+
+  .tbl{width:100%;border-collapse:collapse;font-size:13px}
+  .tbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.6px;
+          color:var(--text-2);border-bottom:2px solid var(--border);padding:7px 8px;white-space:nowrap}
+  .tbl td{border-bottom:1px solid var(--border);padding:8px;vertical-align:top}
+  .tbl tr:hover td{background:#FAFDFF}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .ref{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--deep);font-weight:700}
+  .sub{font-size:11.5px;color:var(--text-2)}
+  .pill{display:inline-block;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;
+        background:var(--foam);color:var(--deep);white-space:nowrap}
+  .pill.ok{background:var(--good-bg);color:var(--good-tx)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-tx)}
+  .pill.stop{background:var(--stop-bg);color:var(--stop-tx)}
+  .pill.mute{background:#F1F5F9;color:var(--text-3)}
+  .empty{text-align:center;padding:26px;color:var(--text-2);font-size:14px}
+  .gone td{opacity:.5}
+  .med{color:var(--warn-tx);font-weight:700}
+</style>
+</head>
+<body>
+
+<header><div class="wrap bar">
+  <div class="hd">
+    <img src="./logo.png" alt="" />
+    <div>
+      <div class="nm">Ikan Do It<b>!</b> <span style="font-weight:700;opacity:.8">office</span></div>
+      <div style="font-size:11.5px;opacity:.85">Perak Novice Swim Series</div>
+    </div>
+  </div>
+  <div class="who" id="who" hidden>
+    <span id="whoName"></span>
+    <button class="btn ghost sm" id="out" style="padding:5px 11px;font-size:12px">Sign out</button>
+  </div>
+</div></header>
+
+<!-- ══ Sign in ═══════════════════════════════════════════════════════ -->
+<section class="scr on" id="s-in"><div class="wrap narrow"><div class="card">
+  <h2>Office sign-in</h2>
+  <p class="lede">For the people running the meet. Parents use
+    <a href="./app.html">the entry portal</a>.</p>
+  <label for="em">Email</label>
+  <input id="em" type="email" autocomplete="username" placeholder="you@example.com" />
+  <label for="pw">Password</label>
+  <input id="pw" type="password" autocomplete="current-password" />
+  <button class="btn" id="go">Sign in</button>
+  <div class="msg" id="inMsg"></div>
+</div></div></section>
+
+<!-- ══ The desk ══════════════════════════════════════════════════════ -->
+<section class="scr" id="s-desk"><div class="wrap">
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" id="t-entries" role="tab" aria-selected="true">Entries</button>
+    <button class="tab" id="t-money"   role="tab" aria-selected="false">Money</button>
+  </div>
+
+  <!-- Entries -->
+  <div class="card" id="p-entries">
+    <div class="tools">
+      <div style="flex:2 1 220px">
+        <label for="q">Search</label>
+        <input id="q" placeholder="Name, phone, reference, club…" />
+      </div>
+      <div><label for="fEvent">Event</label><select id="fEvent"></select></div>
+      <div><label for="fGroup">Age group</label><select id="fGroup"></select></div>
+      <div><label for="fMoney">Money</label><select id="fMoney">
+        <option value="all">Any</option>
+        <option value="unpaid">Unpaid</option>
+        <option value="waiting">Slip waiting</option>
+        <option value="part">Part paid</option>
+        <option value="paid">Paid</option>
+      </select></div>
+      <div style="flex:0 0 auto"><label>&nbsp;</label>
+        <button class="btn ghost sm" id="csv">Download CSV</button></div>
+    </div>
+    <div class="sub" id="count" style="margin-bottom:8px"></div>
+    <div class="scroll"><table class="tbl" id="tbl"></table></div>
+  </div>
+
+  <!-- Money -->
+  <div class="card" id="p-money" hidden>
+    <h2>Payments</h2>
+    <p class="lede">A slip a family has sent in. Confirming it is what unlocks
+      their entry and what the entry list counts as paid.</p>
+    <div class="scroll"><table class="tbl" id="pay"></table></div>
+    <div class="msg" id="payMsg"></div>
+  </div>
+
+</div></section>
+
+<script src="./config.js"></script>
+<script src="./office.js"></script>
+</body>
+</html>

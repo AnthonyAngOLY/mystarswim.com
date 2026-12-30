@@ -85,6 +85,15 @@ https://ikan.mystarswim.com/register       /ikan/app.html   200!
 http://ikan.mystarswim.com/register        /ikan/app.html   200!
 https://ikan.mystarswim.com/ikan/app       /ikan/app.html   200!
 http://ikan.mystarswim.com/ikan/app        /ikan/app.html   200!
+#  The desk. Same shape as /app, and above the catch-all for the same
+#  reason: without the explicit spelling, /office asks for /ikan/office
+#  with no extension and gets a 404.
+https://ikan.mystarswim.com/office         /ikan/office.html 200!
+http://ikan.mystarswim.com/office          /ikan/office.html 200!
+https://ikan.mystarswim.com/office/        /ikan/office.html 200!
+http://ikan.mystarswim.com/office/         /ikan/office.html 200!
+https://ikan.mystarswim.com/ikan/office    /ikan/office.html 200!
+http://ikan.mystarswim.com/ikan/office     /ikan/office.html 200!
 https://ikan.mystarswim.com/ikan/*         /ikan/:splat     200!
 http://ikan.mystarswim.com/ikan/*          /ikan/:splat     200!
 
