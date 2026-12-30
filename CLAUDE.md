@@ -537,6 +537,21 @@ combined screen it replaced was read as a required one.
 people arriving have already entered somebody and only want to look.
 A number, a password, and *Forgotten your password?* beside it.
 
+**Both doors are buttons on the public page, and that is the correction.**
+The second one started as a sentence in small type under the Register
+button — *Already entered somebody? Log in* — on the reasoning that the
+page's job is to get a first-timer to enter and anybody coming back
+already knows the way. Anthony read the live page and asked where the
+log-in button was. A sentence is not a door. So Log in is now an
+outlined pill beside Register in the sticky header, and a second one
+under the hero button, in both cases linking `./app.html` with **no**
+`#register` — that hash is what opens the first-time screen, and sending
+somebody who has a password there is the confusion being fixed. Gold
+stays spent on Register alone, because two buttons shouting equally
+loudly leave a page with no primary action. `tests/ikan.test.js` fails
+if either door stops being a visible control, or if the header loses
+one.
+
 Each screen carries a link to the other, and **the number already typed
 goes with it** — being sent to the other door with an empty box reads as
 having lost what you just typed, and people retype it wrong.
@@ -557,6 +572,15 @@ arrives by code: the first time, and a forgotten password. Skipping the
 step when somebody already had one would let a person who came here
 *because* they forgot it straight through still holding the password they
 could not remember.
+
+**"No password to invent" was true and is not any more.** The old flow
+ended at the code; this one ends at *choose a password*, so that line —
+which was on the public page, the infopack, the A4 poster, the social
+cards and the launch post — had become a promise the portal breaks on
+the first screen. All five now say a code arrives and then you pick a
+password. A sentence about how a flow works has to be corrected in the
+print and social files too, not just the page: the page is the one
+nobody is holding in their hand.
 
 It also stops an SMS per sign-in. Every code costs money at Twilio, and
 the old flow sent one every single time somebody wanted to look at what

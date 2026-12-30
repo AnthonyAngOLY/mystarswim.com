@@ -69,6 +69,17 @@
   .btn:hover{transform:translateY(-2px);box-shadow:0 14px 28px -10px rgba(180,83,9,.9),inset 0 -3px 0 rgba(0,0,0,.14)}
   .btn.lg{font-size:19px;padding:17px 38px}
   .btn.sm{font-size:14px;padding:9px 18px;box-shadow:0 6px 14px -7px rgba(180,83,9,.9),inset 0 -2px 0 rgba(0,0,0,.14)}
+  /* THE SECOND DOOR. Gold is spent on Register and must stay spent on it:
+     a page whose two buttons shout equally loudly has no primary action.
+     So Log in is an outline of the same pill -- unmistakably a button,
+     and unmistakably the quieter one. Two liveries, because it appears
+     on white in the header and on deep blue in the hero. */
+  .btn.ghost{background:transparent;color:var(--primary-dk);border:2px solid var(--border);
+             box-shadow:none;padding:7px 16px}
+  .btn.ghost:hover{background:var(--foam);border-color:var(--primary);box-shadow:none}
+  .btn.ghost-dk{background:rgba(255,255,255,.08);color:#fff;border:2px solid rgba(255,255,255,.55);
+                box-shadow:none}
+  .btn.ghost-dk:hover{background:rgba(255,255,255,.18);border-color:#fff;box-shadow:none}
 
   /* ── Header: Register is here on every screen, at every scroll ───── */
   header{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.95);
@@ -78,6 +89,16 @@
   .hd-brand img{height:30px;border-radius:50%}
   .hd-name{font-weight:900;font-size:18px;letter-spacing:-.6px;color:var(--navy);white-space:nowrap}
   .hd-name b{color:var(--gold)}
+  .hd-doors{display:flex;align-items:center;gap:8px;flex-shrink:0}
+  /* On a narrow phone the brand, Log in and Register now will not all
+     fit on one 56px row, and the one that must not be dropped is either
+     door. So the word "now" goes instead -- Register still reads as the
+     same button, only shorter. */
+  @media(max-width:430px){
+    .hd-now{display:none}
+    .hd-name{font-size:16px}
+    .hd{gap:8px}
+  }
 
   /* ── 1. HERO ────────────────────────────────────────────────────── */
   .hero{background:linear-gradient(165deg,#06456B 0%,#0C7BB3 45%,#22B8E6 78%,#67E8F9 100%);
@@ -142,8 +163,8 @@
         padding:7px 13px;font-size:13.5px;font-weight:700;white-space:nowrap}
   .pill.win{background:rgba(255,255,255,.95);border-color:#fff;color:var(--navy);font-weight:900}
   .hero .btn{font-size:19px;padding:17px 38px}
-  .hero-back{margin-top:10px;font-size:14px;color:#E0F2FE}
-  .hero-back a{color:#FBBF24;font-weight:800}
+  .hero-doors{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .hero-back{margin-top:4px;font-size:13px;color:#BAE6FD}
   .hero-note{font-size:13.5px;opacity:.9;margin-top:13px}
 
   /* ── 2. THE THREE MEDALS ────────────────────────────────────────── */
@@ -219,7 +240,13 @@
       <img src="./logo.png" alt="Star Swim" />
       <span class="hd-name">Ikan Do It<b>!</b></span>
     </a>
-    <a class="btn sm" href="./app.html#register">Register now</a>
+    <div class="hd-doors">
+      <a class="btn sm ghost" href="./app.html">Log in</a>
+      <!-- One flex child, not two: .btn lays its children out with a 9px
+           gap (it is there for the arrow), and a bare <span> for "now"
+           inherited it and printed "Register  now". -->
+      <a class="btn sm" href="./app.html#register"><span>Register<span class="hd-now"> now</span></span></a>
+    </div>
   </div>
 </header>
 
@@ -248,11 +275,16 @@
       <span class="pill">📅 Sun 31 Jan 2027 · 8:30am</span>
       <span class="pill">📍 Pusat Akuatik Tuanku Zara</span>
     </div>
-    <a class="btn lg" href="./app.html#register">Register now →</a>
-    <!-- The other door, and quieter on purpose: this page's job is to get
-         somebody who has never entered to enter. Anybody coming back
-         already knows where the portal is. -->
-    <p class="hero-back">Already entered somebody? <a href="./app.html">Log in</a></p>
+    <!-- THE OTHER DOOR WAS A SENTENCE, AND A SENTENCE IS NOT A DOOR.
+         It said "Already entered somebody? Log in" in small type under
+         the button, and it was read straight past -- the page looked to
+         Anthony like it offered no way back in at all. It is a button
+         now, in both places, outlined rather than gold so that Register
+         is still plainly the thing this page is for. -->
+    <div class="hero-doors">
+      <a class="btn lg" href="./app.html#register">Register now →</a>
+      <a class="btn sm ghost-dk" href="./app.html">Already entered? Log in</a>
+    </div>
     <p class="hero-note">1, 2 or all 3 events · ages 6 &amp; under to 13 &amp; over · no club needed<br>
       <b>Entries close Sat 23 Jan 2027 · limited to 300 swimmers</b></p>
   </div>
@@ -354,8 +386,9 @@
             <span><b>3</b> Pay &amp; upload slip</span>
             <span><b>4</b> Swim</span>
           </div>
-          <p style="margin-top:9px">A code arrives by SMS — no password to invent. One account holds
-             as many swimmers as you like, so a coach can enter a whole squad.</p>
+          <p style="margin-top:9px">A code arrives by SMS, then you choose a password for next
+             time. One account holds as many swimmers as you like, so a coach can enter a
+             whole squad.</p>
         </div>
       </div>
     </div>

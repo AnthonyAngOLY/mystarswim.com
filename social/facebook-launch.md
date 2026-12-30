@@ -93,8 +93,8 @@ post without the caption.
 
 > **Entering takes about five minutes.**
 >
-> 1. Open ikan.mystarswim.com. A six-digit code arrives by SMS — there
->    is no password to invent and nothing to install.
+> 1. Open ikan.mystarswim.com. A six-digit code arrives by SMS, then you
+>    pick a password for next time. Nothing to install.
 > 2. Add your swimmers. Name, date of birth, boy or girl, and which
 >    events. One account holds a whole squad, so siblings and squads go
 >    in together.

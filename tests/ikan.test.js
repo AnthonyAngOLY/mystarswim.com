@@ -143,6 +143,43 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     });
   }
 
+  // ── 2b. ...and so is the other door ────────────────────────────────
+  // The second door was a sentence in small type under the button, and
+  // it was read straight past: the page looked as though it offered no
+  // way back in at all. It has to be a control, it has to be in the
+  // header where it survives any scroll position, and it has to go to
+  // ./app.html WITHOUT the register hash -- that hash is what opens the
+  // first-time screen, and sending somebody who already has a password
+  // there is the confusion this is fixing.
+  for (const [w, h, what] of [[390, 844, 'a phone'], [1280, 900, 'a laptop']]) {
+    await step('Log in is a button, not a sentence, on ' + what, async () => {
+      const { ctx, p } = await open(w, h);
+      const seen = await p.evaluate(() =>
+        [...document.querySelectorAll('a,button')]
+          .filter(e => /log ?in/i.test(e.textContent || ''))
+          .map(e => { const r = e.getBoundingClientRect();
+                      return { href: e.getAttribute('href') || '',
+                               btn: e.classList.contains('btn'),
+                               inHeader: !!e.closest('header'),
+                               vis: r.width > 0 && r.height > 0 }; }));
+      await ctx.close();
+      const usable = seen.filter(s => s.vis);
+      if (!usable.length) throw new Error('there is no Log in control on the page at all');
+      const doors = usable.filter(s => /app\.html$/.test(s.href));
+      if (!doors.length)
+        throw new Error('every Log in control points somewhere else: '
+          + JSON.stringify(usable.map(s => s.href)));
+      if (!doors.some(s => s.inHeader))
+        throw new Error('the sticky header has no Log in button, so somebody coming '
+          + 'back has to hunt for the way in');
+      if (!doors.every(s => s.btn))
+        throw new Error('a Log in door is still plain text rather than a button, which '
+          + 'is exactly what was read straight past');
+      if (!doors.some(s => !s.inHeader))
+        throw new Error('the only Log in door is the one in the header');
+    });
+  }
+
   // ── 3. The fee does not shout ──────────────────────────────────────
   // The whole day in one line, in the words a parent needs: when, where,
   // and the last date they can still enter.
