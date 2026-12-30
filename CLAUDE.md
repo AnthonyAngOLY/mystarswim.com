@@ -523,6 +523,57 @@ one `update` and no deploy.
 three now agree with the words, which they did not between 23 and 26
 December. Nothing needs redrawing.
 
+### One login page, and where it sends you
+
+The meet has **one** way in: `ikan.mystarswim.com/app`, a mobile number
+and a password.
+
+**A code is how you get in, not how you sign in.** Leave the password
+empty and the page sends six digits — and a code always ends at *choose
+a password*, with no way past it. That covers both reasons anybody
+arrives by code: the first time, and a forgotten password. Skipping the
+step when somebody already had one would let a person who came here
+*because* they forgot it straight through still holding the password they
+could not remember.
+
+It also stops an SMS per sign-in. Every code costs money at Twilio, and
+the old flow sent one every single time somebody wanted to look at what
+they had already entered.
+
+**A refused sign-in never says whether the number is ours.** "That number
+and password do not match", the same sentence either way — the rule the
+academy's own gates follow, for the same reason.
+
+**The admin check comes before the account read, and that order is load
+bearing.** An admin passes `ikan_is_admin()`, and `_admin_all` reads as
+*may do anything on everything* — so the portal's
+`select ikan_accounts limit 1` would hand them the FIRST family on the
+list and draw it as their own. Ask who they are before asking what they
+have. `ikan_settings` is the probe, because it is the one table a
+signed-in non-admin cannot read: the events and the age bands are
+readable by anyone signed in and could not tell an admin from a parent.
+
+**The office has no sign-in of its own.** `/office` is reached already
+signed in, from `/app`; no session sends you back there. The two pages
+share one localStorage key for exactly that reason.
+
+**Being refused and a read falling over are different answers.** Refused
+is about who you are, so the sentence goes back to the login page where
+something can be done about it. A failed read is about the connection,
+and bouncing for that would tell an admin they are not an admin — a lie
+they would act on by going to find Anthony about their account.
+
+**There is no Edge Function and no single sign-on with the academy.** It
+was offered and it was the wrong idea: the meet now has its own proper
+login, so nothing needs to reach across. The wall stays.
+
+An admin is made by signing up like a parent, stopping at the *tell us
+your name* screen — the `ikan_accounts` row is only written when that
+form is submitted, so no phantom family appears — and then adding
+`{"ikan_role": "admin"}` to that auth user's **App Metadata** in the
+dashboard. The claim is read from the token, so they must sign out and
+in again before it counts.
+
 ## The company's own particulars
 
 Kept here because they are asked for constantly — invoices, LHDN

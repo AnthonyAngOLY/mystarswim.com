@@ -40,7 +40,11 @@
   var cfg = window.APP_CONFIG || {};
   var KEY = cfg.supabaseAnonKey;
   var URL = cfg.supabaseUrl;
-  var STORE = 'ikan.office.v1';
+  // THE SAME KEY THE PORTAL USES. One login page, one session: somebody
+  // who signs in at /app and turns out to be an admin is sent here and is
+  // already signed in. A second store would have asked them twice.
+  var STORE = 'ikan.session.v1';
+  var LOGIN = './app.html';
 
   var session = null;
   var settings = null;      // ikan_settings — only an admin may read it
@@ -58,7 +62,7 @@
     });
   }
   function show(id) {
-    ['s-in', 's-desk'].forEach(function (s) { $(s).classList.toggle('on', s === id); });
+    $('s-desk').classList.toggle('on', id === 's-desk');
     $('who').hidden = (id !== 's-desk');
     window.scrollTo(0, 0);
   }
@@ -106,19 +110,14 @@
     return m || fallback;
   }
 
-  function saveSession() {
-    try { localStorage.setItem(STORE, JSON.stringify({ s: session, e: email })); } catch (e) {}
-  }
   function loadSession() {
-    try {
-      var v = JSON.parse(localStorage.getItem(STORE) || 'null');
-      if (v) { session = v.s; email = v.e || ''; }
-    } catch (e) { session = null; }
+    try { session = JSON.parse(localStorage.getItem(STORE) || 'null'); }
+    catch (e) { session = null; }
   }
   function signOut() {
     session = null; settings = null; rows = []; payments = [];
     try { localStorage.removeItem(STORE); } catch (e) {}
-    show('s-in');
+    window.location.replace(LOGIN);
   }
 
   // ── Who may be here ───────────────────────────────────────────────
@@ -137,20 +136,12 @@
           + 'for this meet. Ask Anthony to add ikan_role: admin to it.');
       }
       settings = r.body[0];
-      return true;
-    });
-  }
-
-  function signIn(em, pw) {
-    return api('/auth/v1/token?grant_type=password', {
-      method: 'POST', body: JSON.stringify({ email: em, password: pw })
-    }).then(function (r) {
-      if (!r.ok || !r.body || !r.body.access_token) {
-        throw new Error(reason(r, 'That email and password do not match.'));
-      }
-      session = { access_token: r.body.access_token, refresh_token: r.body.refresh_token };
-      email = em;
-      return checkAdmin();
+      // Whoever this is, as the token knows them: a phone for an admin
+      // created the way everybody else signs in.
+      return api('/auth/v1/user').then(function (u) {
+        if (u.ok && u.body) email = u.body.phone ? ('+' + u.body.phone) : (u.body.email || '');
+        return true;
+      });
     });
   }
 
@@ -465,7 +456,7 @@
   }
 
   function openDesk() {
-    $('whoName').textContent = email;
+    $('whoName').textContent = email || 'Office';
     show('s-desk');
     fillFilters();
     drawTiles(); drawTable(); drawPayments();
@@ -478,19 +469,6 @@
     $('p-money').hidden = which !== 'money';
   }
 
-  $('go').addEventListener('click', function () {
-    var em = ($('em').value || '').trim(), pw = $('pw').value || '';
-    if (!em || !pw) { say($('inMsg'), 'Email and password, please.', 'bad'); return; }
-    say($('inMsg'), '');
-    busy($('go'), true, 'Signing in…');
-    signIn(em, pw).then(loadAll).then(function () {
-      saveSession(); busy($('go'), false); $('pw').value = ''; openDesk();
-    }).catch(function (e) {
-      session = null;
-      busy($('go'), false); say($('inMsg'), e.message, 'bad');
-    });
-  });
-  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('go').click(); });
   $('out').addEventListener('click', signOut);
   $('t-entries').addEventListener('click', function () { tab('entries'); });
   $('t-money').addEventListener('click', function () { tab('money'); });
@@ -507,11 +485,35 @@
     else if (b.dataset.slip) viewSlip(b.dataset.slip);
   });
 
-  // A session that is still good puts the desk straight back on screen.
-  // One that has expired drops to sign-in without an error, because an
-  // expired token is not a mistake anybody made.
+  // ── Getting in ────────────────────────────────────────────────────
+  //
+  // THERE IS NO SIGN-IN FORM HERE. One login page for the whole meet:
+  // /app takes a number and a password, works out whether the person is
+  // an admin, and sends them here already signed in. A second form would
+  // have been a second place to forget a password.
+  //
+  // No session, or one that has expired, goes back to that page without
+  // an error: an expired token is not a mistake anybody made.
   loadSession();
-  if (session && session.access_token) {
-    checkAdmin().then(loadAll).then(openDesk).catch(function () { signOut(); });
+  if (!session || !session.access_token) {
+    window.location.replace(LOGIN);
+    return;
   }
+  // TWO DIFFERENT FAILURES, AND THEY MUST NOT SHARE AN ANSWER.
+  //
+  // Being refused is about who you are: there is nothing to do here, so
+  // the sentence goes back to the page you came from. A read that falls
+  // over is about the connection, and bouncing for that would tell an
+  // admin they are not an admin -- which is a lie, and one they would
+  // act on by going to find Anthony about their account.
+  checkAdmin().catch(function (e) {
+    try { sessionStorage.setItem('ikan.office.refused', e.message); } catch (_) {}
+    window.location.replace(LOGIN);
+    throw e;
+  }).then(function () {
+    return loadAll().then(openDesk).catch(function (e) {
+      openDesk();
+      say($('deskMsg'), e.message + ' Nothing here is up to date — reload the page.', 'bad');
+    });
+  }).catch(function () { /* already handled above */ });
 })();

@@ -428,7 +428,17 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     const json = (r, body) => r.fulfill({ status: 200,
       contentType: 'application/json', body: JSON.stringify(body) });
 
-    await p.route('**/supabase.co/**', r => json(r, {}));
+    // THE CATCH-ALL, AND IT HAS TO MATCH. '**/supabase.co/**' matched
+    // nothing: the host is jwrrvbtlsudbyjeorygp.supabase.co, and the
+    // leading ** does not cross into the middle of a hostname. So every
+    // request this file did not name explicitly went to the REAL Ikan
+    // project -- a live database, from a test, silently. The specific
+    // routes below hid it, because the flow only noticed when a new step
+    // needed an endpoint nobody had listed.
+    await p.route('https://*.supabase.co/**', r => json(r, {}));
+    // Setting a password. Named rather than left to the catch-all so the
+    // test fails loudly if the shape of that call ever changes.
+    await p.route('**/auth/v1/user', r => json(r, { id: 'u1', phone: '60125243477' }));
     await p.route('**/rpc/ikan_public_info', r => json(r, PUBLIC_INFO));
     await p.route('**/auth/v1/otp', r => json(r, {}));
     await p.route('**/auth/v1/verify', r =>
@@ -457,6 +467,12 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.waitForTimeout(300);
     await p.fill('#code', '123456');
     await p.click('#verifyBtn');
+    await p.waitForTimeout(400);
+    // A code always ends in choosing a password now. Skipping it in the
+    // fixture would be testing a route nobody can take.
+    await p.fill('#pw1', 'kolam2027');
+    await p.fill('#pw2', 'kolam2027');
+    await p.click('#passBtn');
     await p.waitForTimeout(700);
     return { ctx, p };
   };
@@ -515,6 +531,141 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!/not set yet/i.test(t))
       throw new Error('the card does not say the details are missing: '
         + JSON.stringify(t));
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  // ONE LOGIN PAGE
+  //
+  // It was a code every single time, which is an SMS every single time --
+  // money, and a wait, for somebody checking what they already entered.
+  // Now a code is only the way IN: it ends in choosing a password, and
+  // after that it is a number and a password like anything else.
+  // ══════════════════════════════════════════════════════════════════════
+
+  const APP = 'file://' + path.resolve(__dirname, '..', 'ikan', 'app.html');
+
+  // A page with nothing but the login screen wired up. `admin` decides
+  // what ikan_settings answers, which is the one table that tells an
+  // admin from a parent.
+  const loginPage = async (o) => {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await ctx.newPage();
+    await offline(p);
+    p.on('pageerror', e => errs.push('login: ' + e.message));
+    const json = (r, body, status) => r.fulfill({ status: status || 200,
+      contentType: 'application/json', body: JSON.stringify(body) });
+    await p.route('https://*.supabase.co/**', r => json(r, {}));
+    await p.route('**/rpc/ikan_public_info', r => json(r, { entry_fee_cents: 12000 }));
+    await p.route('**/auth/v1/otp', r => json(r, {}));
+    await p.route('**/auth/v1/verify', r =>
+      json(r, { access_token: 'tok', refresh_token: 'ref' }));
+    await p.route('**/auth/v1/user', r => json(r, { id: 'u1', phone: '60125243477' }));
+    await p.route('**/auth/v1/token**', r => o.goodPassword
+      ? json(r, { access_token: 'tok', refresh_token: 'ref' })
+      : json(r, { error_description: 'Invalid login credentials' }, 400));
+    await p.route('**/rest/v1/ikan_settings**', r => json(r, o.admin ? [{ id: true }] : []));
+    await p.route('**/rest/v1/ikan_accounts**', r => json(r,
+      [{ id: 'acc-9', account_no: 9, full_name: 'Somebody Else', phone: '+60100000000' }]));
+    await p.route('**/rest/v1/ikan_swimmers**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
+    // The office reads these the moment an admin lands on it. Without
+    // them the catch-all hands back {}, the desk throws on {}.map, and
+    // the page bounces straight back here -- which reads in a test as
+    // "the redirect never happened".
+    await p.route('**/rest/v1/ikan_events**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_age_groups**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_payments**', r => json(r, []));
+    await p.route('**/rpc/ikan_my_status', r => json(r, { account_no: 9, due_cents: 0,
+      paid_cents: 0, payments: [], unread: 0, entry_fee_cents: 12000 }));
+    await p.goto(APP, { waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(400);
+    return p;
+  };
+  const onScreen = (p) => p.evaluate(() =>
+    [...document.querySelectorAll('.scr')].filter(x => x.classList.contains('on')).map(x => x.id));
+
+  await step('a number and a password sign in without sending anything', async () => {
+    const p = await loginPage({ goodPassword: true, admin: false });
+    let sms = 0;
+    await p.route('**/auth/v1/otp', r => { sms++; r.fulfill({ status: 200, body: '{}' }); });
+    await p.fill('#phone', '0125243477');
+    await p.fill('#pass', 'kolam2027');
+    await p.click('#inBtn');
+    await p.waitForTimeout(600);
+    if (sms) throw new Error('it sent an SMS to somebody who gave their password');
+    if ((await onScreen(p)).includes('s-code'))
+      throw new Error('a correct password still asked for a code');
+    await p.close();
+  });
+
+  await step('a wrong password says the same thing whoever you are', async () => {
+    const p = await loginPage({ goodPassword: false, admin: false });
+    await p.fill('#phone', '0125243477');
+    await p.fill('#pass', 'wrong');
+    await p.click('#inBtn');
+    await p.waitForTimeout(500);
+    const t = await p.locator('#phoneMsg').textContent();
+    // Never "no such number". Whether a number is ours is not something
+    // to hand out one guess at a time — the same rule the academy's
+    // sign-in follows.
+    if (/no such|not found|do not have|unknown/i.test(t))
+      throw new Error('the refusal tells a stranger whether the number is ours: ' + t);
+    if (!/do not match/i.test(t))
+      throw new Error('it does not say the number and password do not match: ' + t);
+    await p.close();
+  });
+
+  await step('a code always ends in choosing a password', async () => {
+    const p = await loginPage({ goodPassword: false, admin: false });
+    await p.fill('#phone', '0125243477');
+    await p.click('#sendBtn');
+    await p.waitForTimeout(400);
+    await p.fill('#code', '123456');
+    await p.click('#verifyBtn');
+    await p.waitForTimeout(500);
+    // Somebody who came here BECAUSE they forgot their password must not
+    // be let through still holding the one they could not remember.
+    if (!(await onScreen(p)).includes('s-pass'))
+      throw new Error('a code let somebody straight in without setting a password: '
+        + (await onScreen(p)).join(','));
+    await p.close();
+  });
+
+  await step('and that password is checked before it is saved', async () => {
+    const p = await loginPage({ goodPassword: false, admin: false });
+    await p.fill('#phone', '0125243477');
+    await p.click('#sendBtn'); await p.waitForTimeout(300);
+    await p.fill('#code', '123456');
+    await p.click('#verifyBtn'); await p.waitForTimeout(400);
+    await p.fill('#pw1', 'short'); await p.fill('#pw2', 'short');
+    await p.click('#passBtn'); await p.waitForTimeout(300);
+    if (!/Eight characters/i.test(await p.locator('#passMsg').textContent()))
+      throw new Error('a five-character password was accepted');
+    await p.fill('#pw1', 'kolam2027'); await p.fill('#pw2', 'kolam2028');
+    await p.click('#passBtn'); await p.waitForTimeout(300);
+    if (!/do not match/i.test(await p.locator('#passMsg').textContent()))
+      throw new Error('two different passwords were accepted as one');
+    await p.close();
+  });
+
+  await step('an admin is sent to the office, not shown a family\'s portal', async () => {
+    // THE HAZARD THIS IS FOR. An admin passes ikan_is_admin(), and the
+    // _admin_all policy lets them read every row — so the portal's
+    // "select ikan_accounts limit 1" would hand them the FIRST family on
+    // the list and draw it as their own. The route above answers with
+    // exactly that: somebody else's account.
+    const p = await loginPage({ goodPassword: true, admin: true });
+    await p.fill('#phone', '0125243477');
+    await p.fill('#pass', 'kolam2027');
+    await p.click('#inBtn');
+    await p.waitForTimeout(800);
+    if (!/office\.html/.test(p.url()))
+      throw new Error('an admin was not taken to the office: ' + p.url());
+    const body = await p.evaluate(() => document.body.textContent || '');
+    if (/Somebody Else/.test(body))
+      throw new Error("the admin was shown another family's portal, which is what "
+        + 'checking the role before reading the account exists to stop');
+    await p.close();
   });
 
   // ══════════════════════════════════════════════════════════════════════
@@ -583,18 +734,23 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     p.on('pageerror', e => errs.push('office: ' + e.message));
     await p.addInitScript(([db, o]) => {
       window.__patched = [];
+      window.__went = null;
+      // There is no sign-in form here any more: /app signs people in and
+      // sends admins over. A stored session is how they arrive.
+      try {
+        if (o.session) localStorage.setItem('ikan.session.v1',
+          JSON.stringify({ access_token: 'tok', refresh_token: 'ref' }));
+        else localStorage.removeItem('ikan.session.v1');
+      } catch (e) {}
       window.fetch = (url, init) => {
         const u = String(url);
         const reply = (body, ok) => Promise.resolve({
           ok: ok !== false, status: ok === false ? 400 : 200,
           text: () => Promise.resolve(JSON.stringify(body))
         });
-        if (u.indexOf('/auth/v1/token') >= 0) {
-          return o.signIn
-            ? reply({ access_token: 'tok', refresh_token: 'ref' })
-            : reply({ error_description: 'Invalid login credentials' }, false);
-        }
+        if (u.indexOf('/auth/v1/user') >= 0) return reply({ id: 'u1', phone: '60125243477' });
         if (u.indexOf('ikan_settings') >= 0) return reply(o.admin ? db.settings : []);
+        if (o.breakReads) return reply({ message: 'Cannot reach Ikan Do It!.' }, false);
         if (u.indexOf('ikan_events') >= 0) return reply(db.events);
         if (u.indexOf('ikan_age_groups') >= 0) return reply(db.groups);
         if (u.indexOf('ikan_swimmers') >= 0) return reply(db.swimmers);
@@ -607,42 +763,37 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
         return reply([]);
       };
     }, [DB, opts]);
+    // The redirect is left to actually happen: both pages are real files
+    // beside each other, so what is asserted is where a browser ends up,
+    // not that a function was called.
     await p.goto(OFFICE);
-    await p.waitForTimeout(250);
+    await p.waitForTimeout(600);
     return p;
   };
 
-  const signInAs = async (p) => {
-    await p.fill('#em', 'anthony@example.com');
-    await p.fill('#pw', 'secret');
-    await p.click('#go');
-    await p.waitForTimeout(400);
-  };
-
-  await step('a sign-in that is not an office account is refused in words', async () => {
-    const p = await openOffice({ signIn: true, admin: false });
-    await signInAs(p);
-    if (!(await p.locator('#s-desk').isHidden()))
-      throw new Error('somebody who is not an admin reached the desk');
-    const t = await p.locator('#inMsg').textContent();
-    if (!/not an office account/i.test(t))
-      throw new Error('it does not say why it refused: ' + JSON.stringify(t));
+  await step('the office with no session sends you to the one login page', async () => {
+    const p = await openOffice({ session: false, admin: true });
+    if (!/app\.html/.test(p.url()))
+      throw new Error('an unsigned-in person was left on the desk: ' + p.url());
     await p.close();
   });
 
-  await step('a wrong password says so rather than hanging', async () => {
-    const p = await openOffice({ signIn: false, admin: true });
-    await signInAs(p);
-    const t = await p.locator('#inMsg').textContent();
-    if (!/do not match|Invalid/i.test(t))
-      throw new Error('a refused sign-in says: ' + JSON.stringify(t));
+  await step('and a signed-in person who is not an admin is sent back, told why', async () => {
+    const p = await openOffice({ session: true, admin: false });
+    if (!/app\.html/.test(p.url()))
+      throw new Error('somebody who is not an admin stayed on the desk: ' + p.url());
+    // The sentence has to land on the page they can do something about,
+    // not on the one they were just thrown out of.
+    const t = await p.locator('#phoneMsg').textContent();
+    if (!/not an office account/i.test(t))
+      throw new Error('the login page does not say why they were sent back: '
+        + JSON.stringify(t));
     await p.close();
   });
 
   let OFF = null;
   await step('an office account lands on the desk, with the numbers', async () => {
-    OFF = await openOffice({ signIn: true, admin: true });
-    await signInAs(OFF);
+    OFF = await openOffice({ session: true, admin: true });
     if (!(await OFF.locator('#s-desk').isVisible())) throw new Error('the desk did not open');
     // Read the tiles' own value elements. textContent across the row runs
     // them together — "Swimmers entered" 3 and "2 accounts" read as "32" —
@@ -741,6 +892,21 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!/needs a reason/i.test(await OFF.locator('#payMsg').textContent()))
       throw new Error('it does not say why it refused');
     await OFF.close();
+  });
+
+  await step('a read that falls over does not read as "you are not an admin"', async () => {
+    // These are two different failures and they must not share an answer.
+    // Bouncing an admin for a dropped connection tells them they are not
+    // an admin — a lie they would act on by going to find Anthony about
+    // their account.
+    const p = await openOffice({ session: true, admin: true, breakReads: true });
+    if (/app\.html/.test(p.url()))
+      throw new Error('a failed read threw the admin out as though they were not one');
+    const t = await p.locator('#deskMsg').textContent();
+    if (!/reload/i.test(t))
+      throw new Error('it does not say the screen is stale and what to do: '
+        + JSON.stringify(t));
+    await p.close();
   });
 
   await step('no JS errors', async () => { if (errs.length) throw new Error(errs[0]); });

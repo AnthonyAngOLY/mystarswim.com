@@ -162,14 +162,17 @@
 
   <!-- ── 1. Your number ─────────────────────────────────────────── -->
   <section class="scr on card" id="s-phone">
-    <h2>Register a swimmer</h2>
-    <p class="lede">Start with your mobile number. We send you a six-digit code —
-      there is no password to invent.</p>
+    <h2 id="phoneHd">Sign in</h2>
+    <p class="lede" id="phoneLede">Your mobile number and your password.
+      First time here? Leave the password empty and we will send you a code.</p>
     <label for="phone">Your mobile number</label>
     <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="012 345 6789" />
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="current-password" placeholder="Leave empty for a code" />
     <p class="hint">Malaysian numbers can be typed any way you like.
       Outside Malaysia, start with + and your country code.</p>
-    <button class="btn" id="sendBtn">Send me a code</button>
+    <button class="btn" id="inBtn">Sign in</button>
+    <button class="btn ghost" id="sendBtn">First time, or forgotten it — send me a code</button>
     <div class="msg" id="phoneMsg"></div>
   </section>
 
@@ -183,6 +186,19 @@
     <button class="btn" id="verifyBtn">Continue</button>
     <button class="btn ghost" id="backBtn">Use a different number</button>
     <div class="msg" id="codeMsg"></div>
+  </section>
+
+  <!-- ── 2b. A password, so the next time needs no SMS ──────────── -->
+  <section class="scr card" id="s-pass">
+    <h2>Choose a password</h2>
+    <p class="lede">So that next time it is just your number and this password —
+      no waiting for a text. You will need it every time after today.</p>
+    <label for="pw1">New password</label>
+    <input id="pw1" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+    <label for="pw2">Type it again</label>
+    <input id="pw2" type="password" autocomplete="new-password" />
+    <button class="btn" id="passBtn">Save my password</button>
+    <div class="msg" id="passMsg"></div>
   </section>
 
   <!-- ── 3. Who you are ─────────────────────────────────────────── -->

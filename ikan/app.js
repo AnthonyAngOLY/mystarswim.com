@@ -29,7 +29,7 @@
   // ── Tiny helpers ──────────────────────────────────────────────────
   function $(id) { return document.getElementById(id); }
   function show(id) {
-    ['s-phone', 's-code', 's-you', 's-portal'].forEach(function (s) {
+    ['s-phone', 's-code', 's-pass', 's-you', 's-portal'].forEach(function (s) {
       $(s).classList.toggle('on', s === id);
     });
     window.scrollTo(0, 0);
@@ -249,16 +249,87 @@
       }
       session = { access_token: r.body.access_token, refresh_token: r.body.refresh_token };
       saveSession();
-      afterSignIn();
+      // A CODE ALWAYS ENDS IN A PASSWORD. There is no way to ask Supabase
+      // whether this person already has one, and no need to: arriving by
+      // code means either the first time or a forgotten password, and
+      // both of those end the same way. Skipping it when they already had
+      // one would leave somebody who came here BECAUSE they forgot it
+      // signed in with the password they could not remember.
+      show('s-pass');
+      $('pw1').focus();
     }).catch(function (e) { busy(btn, false); say($('codeMsg'), e.message); });
   }
 
+  // ── Signing in the ordinary way ───────────────────────────────────
+  function signInWithPassword() {
+    var btn = $('inBtn');
+    var phone = e164($('phone').value), pw = $('pass').value || '';
+    say($('phoneMsg'), '');
+    if (!phone || phone.length < 9) return say($('phoneMsg'), 'That does not look like a mobile number.');
+    if (!pw) {
+      return say($('phoneMsg'), 'Leave the password empty only if you want a code — '
+        + 'use the button below for that.', 'warn');
+    }
+    window.__ikanPhone = phone;
+    busy(btn, true, 'Signing in…');
+    api('/auth/v1/token?grant_type=password', {
+      method: 'POST', body: JSON.stringify({ phone: phone, password: pw })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok || !r.body || !r.body.access_token) {
+        // Never "no such number". Whether a number is ours is not a thing
+        // to hand out one guess at a time, and a parent who mistypes the
+        // password should read the same sentence either way.
+        return say($('phoneMsg'), 'That number and password do not match. '
+          + 'If you have forgotten it, ask for a code below.');
+      }
+      session = { access_token: r.body.access_token, refresh_token: r.body.refresh_token };
+      saveSession();
+      $('pass').value = '';
+      afterSignIn();
+    }).catch(function (e) { busy(btn, false); say($('phoneMsg'), e.message); });
+  }
+
+  // The password itself, set on the auth user. Supabase takes it on the
+  // signed-in session, so there is no token to carry around and nothing
+  // to send by SMS.
+  function savePassword() {
+    var btn = $('passBtn'), a = $('pw1').value || '', b2 = $('pw2').value || '';
+    say($('passMsg'), '');
+    if (a.length < 8) return say($('passMsg'), 'Eight characters or more, please.');
+    if (a !== b2) return say($('passMsg'), 'Those two do not match.');
+    busy(btn, true, 'Saving…');
+    api('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: a }) })
+      .then(function (r) {
+        busy(btn, false);
+        if (!r.ok) return say($('passMsg'), reason(r, 'Could not save that password.'));
+        $('pw1').value = ''; $('pw2').value = '';
+        afterSignIn();
+      }).catch(function (e) { busy(btn, false); say($('passMsg'), e.message); });
+  }
+
+  // ── Where a signed-in person belongs ──────────────────────────────
+  //
+  // THE ADMIN CHECK COMES FIRST, and not for tidiness. An admin passes
+  // ikan_is_admin(), which the _admin_all policy reads as "may do
+  // anything on everything" -- so the `limit 1` below would hand them
+  // the first row of SOMEBODY ELSE'S family and draw the portal as if it
+  // were theirs. Asking who they are before asking what they have is the
+  // only order that cannot do that.
   function afterSignIn() {
-    return api('/rest/v1/ikan_accounts?select=*&limit=1').then(function (r) {
-      if (!r.ok) { clearSession(); show('s-phone'); return; }
-      account = (r.body && r.body[0]) || null;
-      if (!account) { show('s-you'); $('yourName').focus(); return; }
-      return refresh();
+    return api('/rest/v1/ikan_settings?select=id&limit=1').then(function (r) {
+      // ikan_settings is the one table a signed-in non-admin cannot read,
+      // because it holds the bank account. A row back means an admin.
+      if (r.ok && Array.isArray(r.body) && r.body.length) {
+        window.location.replace('./office.html');
+        return;
+      }
+      return api('/rest/v1/ikan_accounts?select=*&limit=1').then(function (r2) {
+        if (!r2.ok) { clearSession(); show('s-phone'); return; }
+        account = (r2.body && r2.body[0]) || null;
+        if (!account) { show('s-you'); $('yourName').focus(); return; }
+        return refresh();
+      });
     });
   }
 
@@ -698,8 +769,21 @@
   // Delegated: the Pay card is redrawn on every refresh, so a listener
   // bound to the buttons themselves would be lost each time.
   document.addEventListener('click', copyClicked);
+  // A refusal handed back by the office screen, so the sentence lands on
+  // the page where somebody can do something about it.
+  try {
+    var refused = sessionStorage.getItem('ikan.office.refused');
+    if (refused) { sessionStorage.removeItem('ikan.office.refused'); say($('phoneMsg'), refused, 'warn'); }
+  } catch (_) {}
+
+  $('inBtn').addEventListener('click', signInWithPassword);
+  $('pass').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') signInWithPassword();
+  });
   $('sendBtn').addEventListener('click', sendCode);
   $('verifyBtn').addEventListener('click', verifyCode);
+  $('passBtn').addEventListener('click', savePassword);
+  $('pw2').addEventListener('keydown', function (e) { if (e.key === 'Enter') savePassword(); });
   $('backBtn').addEventListener('click', function () { show('s-phone'); });
   $('saveYouBtn').addEventListener('click', saveYou);
   $('addBtn').addEventListener('click', addSwimmer);
