@@ -180,6 +180,92 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     });
   }
 
+  // ── 2c. The door can be shut, and it has to look shut ──────────────
+  //
+  // 300 IS A SCARCITY LINE, NOT A CAP. Nothing refuses a 301st swimmer;
+  // what closes sign-ups is the office's own switch, and this is the
+  // only thing on the public page that reads it.
+  const publicPage = async (info) => {
+    const ctx = await b.newContext({ viewport: { width: 900, height: 900 } });
+    const p = await ctx.newPage();
+    await offline(p);
+    p.on('pageerror', e => errs.push('public: ' + e.message));
+    // The catch-all goes on FIRST: Playwright gives the last-registered
+    // route priority, so a catch-all added afterwards eats the stub and
+    // the page quietly tests nothing.
+    await p.route('**/*', r =>
+      r.request().url().startsWith('file:') ? r.continue() : r.abort());
+    if (info !== null) {
+      await p.route('**/rpc/ikan_public_info', r => r.fulfill({ status: 200,
+        contentType: 'application/json', body: JSON.stringify(info) }));
+    }
+    await p.goto(URL, { waitUntil: 'load' });
+    await p.waitForTimeout(500);
+    return { ctx, p };
+  };
+
+  const doors = (p) => p.evaluate(() =>
+    [...document.querySelectorAll('a.btn')].map(e => ({
+      text: (e.textContent || '').trim(),
+      href: e.getAttribute('href') || '',
+      grey: getComputedStyle(e).pointerEvents === 'none',
+      disabled: e.getAttribute('aria-disabled') === 'true'
+    })));
+
+  await step('sign-ups closed: the page says so and Register stops working', async () => {
+    const { ctx, p } = await publicPage({ registration_open: false, capacity: 300,
+                                          places_left: 0, events: [], age_groups: [] });
+    const strip = p.locator('.shut-strip');
+    if (!(await strip.isVisible()))
+      throw new Error('sign-ups are closed and the page carries no banner saying so');
+    const said = (await strip.textContent() || '');
+    if (!/300/.test(said) || !/closed|taken/i.test(said))
+      throw new Error('the banner does not say the places have gone: ' + said.trim());
+
+    const all = await doors(p);
+    const reg = all.filter(d => /register/i.test(d.text));
+    if (!reg.length) throw new Error('no Register button found at all');
+    for (const d of reg) {
+      if (!d.grey)
+        throw new Error('a Register button is still clickable with sign-ups closed: '
+          + d.text);
+      if (!d.disabled)
+        throw new Error('a Register button is greyed for the eye but not for anything '
+          + 'reading the page aloud: ' + d.text);
+    }
+    // THE WAY BACK IN MUST STAY OPEN. A family already entered still has
+    // a portal, a fee to pay and a slip to upload; greying their door
+    // too would read as the whole meet having shut on them.
+    const login = all.filter(d => /log in/i.test(d.text));
+    if (!login.length) throw new Error('no Log in door on the page');
+    if (login.some(d => d.grey))
+      throw new Error('Log in was greyed out as well, so a family already entered '
+        + 'cannot reach their own portal');
+    await ctx.close();
+  });
+
+  await step('sign-ups open: nothing is greyed and no banner shows', async () => {
+    const { ctx, p } = await publicPage({ registration_open: true, capacity: 300,
+                                          places_left: 41, events: [], age_groups: [] });
+    if (await p.locator('.shut-strip').isVisible())
+      throw new Error('the closed banner shows while entries are open');
+    if ((await doors(p)).some(d => d.grey))
+      throw new Error('a button is greyed out while entries are open');
+    await ctx.close();
+  });
+
+  await step('and a page that cannot reach the database stays open', async () => {
+    // Telling somebody the meet is full because a fetch timed out is the
+    // one wrong answer: they do not come back. The trigger in the
+    // database refuses a late entry anyway, and says why.
+    const { ctx, p } = await publicPage(null);
+    if (await p.locator('.shut-strip').isVisible())
+      throw new Error('a failed lookup closed the meet on the page');
+    if ((await doors(p)).some(d => d.grey))
+      throw new Error('a failed lookup greyed out Register');
+    await ctx.close();
+  });
+
   // ── 3. The fee does not shout ──────────────────────────────────────
   // The whole day in one line, in the words a parent needs: when, where,
   // and the last date they can still enter.
@@ -600,7 +686,8 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     const json = (r, body, status) => r.fulfill({ status: status || 200,
       contentType: 'application/json', body: JSON.stringify(body) });
     await p.route('https://*.supabase.co/**', r => json(r, {}));
-    await p.route('**/rpc/ikan_public_info', r => json(r, { entry_fee_cents: 12000 }));
+    await p.route('**/rpc/ikan_public_info',
+      r => json(r, Object.assign({ entry_fee_cents: 12000, capacity: 300 }, o.info || {})));
     await p.route('**/auth/v1/otp', r => json(r, {}));
     await p.route('**/auth/v1/verify', r =>
       json(r, { access_token: 'tok', refresh_token: 'ref' }));
@@ -724,6 +811,45 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!(await onScreen(p)).includes('s-pass'))
       throw new Error('a code let somebody straight in without setting a password: '
         + (await onScreen(p)).join(','));
+    await p.close();
+  });
+
+  await step('a family already in is told the cap is reached, not shut out', async () => {
+    // What has closed is taking NEW entries. The family keeps their
+    // swimmers, their reference and the Pay card -- a portal that locked
+    // them out of their own entry would have them ringing about it.
+    const p = await loginPage({ goodPassword: true, admin: false,
+                                info: { registration_open: false, capacity: 300 } });
+    await p.fill('#phone', '012 524 3477');
+    await p.fill('#pass', 'Renang2027');
+    await p.click('#inBtn');
+    await p.waitForTimeout(600);
+    if (!(await onScreen(p)).includes('s-portal'))
+      throw new Error('a family could not reach their portal with sign-ups closed: '
+        + (await onScreen(p)).join(','));
+    const note = p.locator('#shutMsg');
+    if (!(await note.isVisible()))
+      throw new Error('the add-a-swimmer card says nothing about entries being closed');
+    const said = await note.textContent() || '';
+    if (!/300/.test(said))
+      throw new Error('the prompt does not name the 300 seat cap: ' + said.trim());
+    if (await p.locator('#swName').isVisible())
+      throw new Error('the add-a-swimmer form is still on screen, so a parent fills it '
+        + 'in and is refused by the database afterwards');
+    await p.close();
+  });
+
+  await step('and with sign-ups open the form is there as usual', async () => {
+    const p = await loginPage({ goodPassword: true, admin: false,
+                                info: { registration_open: true, capacity: 300 } });
+    await p.fill('#phone', '012 524 3477');
+    await p.fill('#pass', 'Renang2027');
+    await p.click('#inBtn');
+    await p.waitForTimeout(600);
+    if (await p.locator('#shutMsg').isVisible())
+      throw new Error('the closed notice shows while entries are open');
+    if (!(await p.locator('#swName').isVisible()))
+      throw new Error('the add-a-swimmer form is missing while entries are open');
     await p.close();
   });
 
@@ -908,11 +1034,22 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
           text: () => Promise.resolve(JSON.stringify(body))
         });
         if (u.indexOf('/auth/v1/user') >= 0) return reply({ id: 'u1', phone: '60125243477' });
+        if (u.indexOf('ikan_settings') >= 0 && init && init.method === 'PATCH') {
+          window.__patched.push([u, JSON.parse(init.body)]);
+          return reply(db.settings);
+        }
         if (u.indexOf('ikan_settings') >= 0) return reply(o.admin ? db.settings : []);
         if (o.breakReads) return reply({ message: 'Cannot reach Ikan Do It!.' }, false);
         if (u.indexOf('ikan_events') >= 0) return reply(db.events);
         if (u.indexOf('ikan_age_groups') >= 0) return reply(db.groups);
-        if (u.indexOf('ikan_swimmers') >= 0) return reply(db.swimmers);
+        if (u.indexOf('ikan_swimmers') >= 0 && init && init.method === 'PATCH') {
+          window.__patched.push([u, JSON.parse(init.body)]);
+          return reply(null);
+        }
+        if (u.indexOf('ikan_swimmers') >= 0) return reply(o.withdrawnFirst
+          ? db.swimmers.map((w, i) => i ? w
+              : Object.assign({}, w, { withdrawn_at: '2027-01-07T01:00:00Z' }))
+          : db.swimmers);
         if (u.indexOf('ikan_payments') >= 0 && (!init || init.method !== 'PATCH'))
           return reply(db.payments);
         if (u.indexOf('ikan_payments') >= 0) {
@@ -1051,6 +1188,74 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!/needs a reason/i.test(await OFF.locator('#payMsg').textContent()))
       throw new Error('it does not say why it refused');
     await OFF.close();
+  });
+
+  await step('the desk carries the one switch that closes sign-ups', async () => {
+    // 300 is the line on the poster. Nothing refuses a 301st swimmer, so
+    // if this switch is not on the desk there is no way to close entries
+    // at all.
+    const p = await openOffice({ session: true, admin: true });
+    if (!(await p.locator('#swCard').isVisible()))
+      throw new Error('the desk has no sign-ups switch');
+    if (!/open/i.test(await p.locator('#swState').textContent() || ''))
+      throw new Error('the switch does not read as open on a meet that is open');
+    // The sub-line has to say the number refuses nobody, or whoever is on
+    // the desk reads "3 of 300" as a limit the system is enforcing.
+    const sub = await p.locator('#swSub').textContent() || '';
+    if (!/(nobody is refused|not a cap)/i.test(sub))
+      throw new Error('the switch card lets 300 read as a cap: ' + sub.trim());
+
+    p.on('dialog', d => d.accept());
+    await p.evaluate(() => { window.confirm = () => true; });
+    await p.click('#swBtn');
+    await p.waitForTimeout(400);
+    const wrote = await p.evaluate(() => window.__patched.filter(
+      x => x[0].indexOf('ikan_settings') >= 0));
+    if (!wrote.length)
+      throw new Error('pressing the switch wrote nothing to ikan_settings');
+    if (wrote[0][1].registration_open !== false)
+      throw new Error('the switch wrote ' + JSON.stringify(wrote[0][1])
+        + ' rather than closing sign-ups');
+    if (!/closed/i.test(await p.locator('#swState').textContent() || ''))
+      throw new Error('the card still reads as open after being closed');
+    await p.close();
+  });
+
+  await step('a swimmer can be withdrawn, and put back', async () => {
+    // Void, do not delete. The row stays, greys out, keeps its reference
+    // and stops counting towards what the family owes -- so a question
+    // about that child in March still has an answer.
+    const p = await openOffice({ session: true, admin: true });
+    await p.evaluate(() => { window.confirm = () => true; });
+    const btn = p.locator('#tbl button[data-out]').first();
+    if (!(await btn.count()))
+      throw new Error('no way to withdraw a swimmer from the entry list');
+    await btn.click();
+    await p.waitForTimeout(400);
+    const wrote = await p.evaluate(() => window.__patched.filter(
+      x => x[0].indexOf('ikan_swimmers') >= 0));
+    if (!wrote.length) throw new Error('withdrawing wrote nothing');
+    if (!wrote[0][1].withdrawn_at)
+      throw new Error('withdrawing sent ' + JSON.stringify(wrote[0][1])
+        + ' rather than setting withdrawn_at');
+    if (/delete/i.test(wrote[0][0]))
+      throw new Error('the row was deleted rather than voided');
+    await p.close();
+  });
+
+  await step('and a withdrawn swimmer is greyed out rather than gone', async () => {
+    const p = await openOffice({ session: true, admin: true,
+                                 withdrawnFirst: true });
+    const first = p.locator('#tbl tbody tr').first();
+    if (!/gone/.test(await first.getAttribute('class') || ''))
+      throw new Error('a withdrawn swimmer reads the same as everybody else');
+    if (!/Lim Yu Zhe/.test(await first.textContent() || ''))
+      throw new Error('a withdrawn swimmer vanished from the list instead of greying out');
+    const dim = await first.locator('td').first().evaluate(
+      e => getComputedStyle(e).opacity);
+    if (Number(dim) >= 1)
+      throw new Error('the greyed-out row is not actually dimmed (opacity ' + dim + ')');
+    await p.close();
   });
 
   await step('a read that falls over does not read as "you are not an admin"', async () => {

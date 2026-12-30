@@ -238,6 +238,85 @@
     });
   }
 
+  // ── The switch ────────────────────────────────────────────────────
+  //
+  // 300 IS A SCARCITY LINE, NOT A BOLT ON THE DOOR. The poster says
+  // "limited to 300 swimmers" to make a parent enter this week rather
+  // than next; it is not a number the system refuses anybody over. Four
+  // siblings arriving together taking it to 302 is a meet with 302
+  // swimmers, not a fault. What closes sign-ups is this, and only this.
+  //
+  // The database holds the same rule in ikan_capacity_guard(), which is
+  // what actually refuses a stale tab: somebody with the add-a-swimmer
+  // screen already open taps Add ten minutes after it is shut, and a
+  // switch that lived only here would let them through.
+  function drawSwitch() {
+    if (!settings) return;
+    var open = settings.registration_open !== false;
+    var live = rows.filter(function (r) { return !r.withdrawn_at; }).length;
+    var cap = settings.capacity || 0;
+    $('swCard').hidden = false;
+    $('swCard').className = 'card sw' + (open ? '' : ' shut');
+    $('swState').textContent = open ? 'Sign-ups are open' : 'Sign-ups are closed';
+    $('swSub').textContent = open
+      ? live + ' entered against a line of ' + cap + '. Nobody is refused for going past it.'
+      : 'The page says the places have gone. You can still enter somebody here.';
+    $('swBtn').textContent = open ? 'Close sign-ups' : 'Reopen sign-ups';
+    $('swBtn').className = 'btn sm' + (open ? ' stop' : '');
+  }
+
+  function flipSwitch() {
+    var btn = $('swBtn'), open = settings.registration_open !== false;
+    var msg = open
+      ? 'Close sign-ups?\n\nThe public page will grey out Register now and say the '
+        + 'places have gone. Families already entered keep their portal but cannot '
+        + 'add another swimmer.\n\nYou can still enter somebody from this desk.'
+      : 'Reopen sign-ups?\n\nRegister now goes live again on the public page.';
+    if (!window.confirm(msg)) return;
+    say($('swMsg'), '');
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_settings?id=eq.true', {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ registration_open: !open })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) throw new Error(reason(r, 'Could not change that.'));
+      settings = (r.body && r.body[0]) || settings;
+      settings.registration_open = !open;
+      drawSwitch();
+      say($('swMsg'), !open
+        ? 'Sign-ups are open again.'
+        : 'Sign-ups are closed. The public page updates the next time somebody loads it.',
+        'ok');
+    }).catch(function (e) { busy(btn, false); say($('swMsg'), e.message, 'bad'); });
+  }
+
+  // ── Withdrawing somebody ──────────────────────────────────────────
+  //
+  // Void, do not delete. A withdrawn swimmer keeps their reference, keeps
+  // their row, stops counting towards what the family owes, and greys
+  // out in this list -- so a question about them in March still has an
+  // answer. Reinstating is the same field set back to null.
+  function withdraw(id, on) {
+    var who = rows.filter(function (r) { return r.id === id; })[0];
+    var name = (who && who.full_name) || 'this swimmer';
+    if (!window.confirm(on
+      ? 'Withdraw ' + name + '?\n\nThe row stays, greyed out, and they stop counting '
+        + 'towards what the family owes. You can put them back.'
+      : 'Put ' + name + ' back in?')) return;
+    say($('deskMsg'), '');
+    api('/rest/v1/ikan_swimmers?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ withdrawn_at: on ? new Date().toISOString() : null })
+    }).then(function (r) {
+      if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
+      return loadAll();
+    }).then(function () {
+      drawSwitch(); drawTiles(); drawTable(); drawPayments();
+      say($('deskMsg'), on ? name + ' is withdrawn.' : name + ' is back in.', 'ok');
+    }).catch(function (e) { say($('deskMsg'), e.message, 'bad'); });
+  }
+
   // ── The numbers across the top ────────────────────────────────────
   function drawTiles() {
     var live = rows.filter(function (r) { return !r.withdrawn_at; });
@@ -252,7 +331,11 @@
     var paidAccounts = accounts.filter(function (id) { return moneyState(id) === 'paid'; }).length;
     var t = [
       ['Swimmers entered', live.length, accounts.length + ' account' + (accounts.length === 1 ? '' : 's'), ''],
-      ['Places left', left, 'of ' + cap, left === 0 ? 'warn' : ''],
+      // Not a cap. Past the line this reads as how far past, because
+      // "0 left" beside a door that is still open is a contradiction
+      // somebody acts on.
+      [left ? 'Places left' : 'Past the line', left || (live.length - cap),
+       left ? 'of ' + cap : 'line is ' + cap + ', not a cap', left === 0 ? 'warn' : ''],
       ['Money in', money(taken), 'of ' + money(owed) + ' due', ''],
       ['Accounts paid', paidAccounts + ' / ' + accounts.length, '', ''],
       ['Slips waiting', waiting, waiting ? 'on the Money tab' : 'nothing to check', waiting ? 'warn' : '']
@@ -290,7 +373,7 @@
       return;
     }
     var head = '<thead><tr><th>Ref</th><th>Swimmer</th><th>Events</th>'
-      + '<th>Entered by</th><th>Money</th><th>On the day</th></tr></thead>';
+      + '<th>Entered by</th><th>Money</th><th>On the day</th><th></th></tr></thead>';
     var body = list.map(function (r) {
       var g = groupOf(r.dob), a = r.account || {}, st = moneyState(r.account_id);
       var acct = byAccount[r.account_id] || { due: 0, paid: 0 };
@@ -320,6 +403,10 @@
               : r.checked_in_at ? '<span class="pill ok">checked in</span>'
               : '<span class="pill mute">not yet</span>')
           + (care.length ? '<div class="sub med">' + esc(care.join(' · ')) + '</div>' : '')
+          + '</td>'
+        + '<td>' + (r.withdrawn_at
+            ? '<button class="btn ghost sm" data-back="' + esc(r.id) + '">Put back</button>'
+            : '<button class="btn stop sm" data-out="' + esc(r.id) + '">Withdraw</button>')
           + '</td>'
         + '</tr>';
     }).join('');
@@ -425,7 +512,7 @@
       if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
       return loadAll();
     }).then(function () {
-      drawTiles(); drawTable(); drawPayments();
+      drawSwitch(); drawTiles(); drawTable(); drawPayments();
       say($('payMsg'), status === 'confirmed' ? 'Confirmed.' : 'Rejected, and the family can see why.', 'ok');
     }).catch(function (e) { say($('payMsg'), e.message, 'bad'); });
   }
@@ -459,7 +546,7 @@
     $('whoName').textContent = email || 'Office';
     show('s-desk');
     fillFilters();
-    drawTiles(); drawTable(); drawPayments();
+    drawSwitch(); drawTiles(); drawTable(); drawPayments();
   }
 
   function tab(which) {
@@ -477,6 +564,15 @@
     $(id).addEventListener('change', drawTable);
   });
   $('csv').addEventListener('click', downloadCsv);
+  $('swBtn').addEventListener('click', flipSwitch);
+  // Delegated: the table is redrawn on every filter keystroke, so a
+  // listener bound to the buttons themselves would be lost each time.
+  $('tbl').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.dataset.out) withdraw(b.dataset.out, true);
+    else if (b.dataset.back) withdraw(b.dataset.back, false);
+  });
   $('pay').addEventListener('click', function (e) {
     var b = e.target.closest ? e.target.closest('button') : null;
     if (!b) return;

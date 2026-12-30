@@ -942,6 +942,11 @@ select part, action, state, name, detail
     --                                    in the 50 m pool, so it is one lap and
     --                                    no turn -- which had already gone out
     --                                    on a poster as two.
+    --     supabase_ikan_signups_switch.sql the same database: 300 is the line on
+    --                                    the poster, not a bolt on the door. The
+    --                                    trigger had been refusing the 301st
+    --                                    swimmer; now only the office's own
+    --                                    switch closes sign-ups.
     --
     --   a repair whose fix now lives in the file it repaired:
     --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql

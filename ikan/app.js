@@ -140,10 +140,13 @@
           ? longDate(info.meet_date) + ' · ' + (info.venue_name || '')
           : 'Perak Novice Swim Series';
         drawEventPicker();
+        // THE NUMBER NO LONGER DECIDES THIS. 300 is the line on the
+        // poster, not a bolt on the door: places_left can sit at zero
+        // with entries still wide open. The office's own switch is what
+        // closes them, and registration_open is that switch.
         if (info.registration_open === false) {
-          say($('phoneMsg'), (info.places_left === 0)
-            ? 'Entries are full — all ' + info.capacity + ' places have gone.'
-            : 'Entries have closed for this meet.', 'warn');
+          say($('phoneMsg'), 'Entries are closed — all ' + (info.capacity || 300)
+            + ' places have been taken.', 'warn');
           $('sendBtn').disabled = true;
         }
       });
@@ -428,12 +431,35 @@
     return ev ? ev.label : null;
   }
 
+  // Sign-ups closed, for somebody already through the door. Everything
+  // else they have stays: the swimmers, the reference, the Pay card. The
+  // thing that has shut is taking NEW entries.
+  function drawAddCard() {
+    var shut = info && info.registration_open === false;
+    var form = $('addCard').querySelectorAll('label, input, select, .evs, .age, #addBtn, #addMsg');
+    [].forEach.call(form, function (el) { el.hidden = shut; });
+    // The CLASS, not the hidden attribute: .msg.show sets display:block
+    // in the page's own stylesheet, which beats the browser's rule for
+    // [hidden] -- so a box hidden that way stays on screen. The test
+    // that caught it is "with sign-ups open the form is there as usual".
+    $('shutMsg').className = 'msg warn' + (shut ? ' show' : '');
+    if (shut) {
+      $('shutMsg').textContent = 'The 300 seat cap has been reached, so no more '
+        + 'swimmers can be added. Everybody you have already entered is safe — '
+        + 'their places are held. Ring ' + (info.contact_phone || '012 253 9655')
+        + ' if you need to change something.';
+    }
+    $('addBtn').disabled = !!shut;
+  }
+
   function drawPortal() {
     show('s-portal');
     $('hello').textContent = account.full_name ? 'Hello, ' + account.full_name : 'Your entry';
     var n = String(account.account_no); while (n.length < 4) n = '0' + n;
     $('acctLine').textContent = 'Account ' + info.series_code + '-' + n
       + ' · ' + (account.phone || '');
+
+    drawAddCard();
 
     var list = $('swList');
     list.innerHTML = '';
@@ -787,6 +813,7 @@
       drawEventPicker();
       $('ageOut').className = 'age';
       drawPortal();
+      drawAddCard();
       say($('addMsg'), 'Added. You can add another, or stop here.', 'ok');
     }).catch(function (e) {
       busy(btn, false);

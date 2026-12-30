@@ -327,6 +327,11 @@
 
     <div class="card" id="addCard">
       <h2>Add a swimmer</h2>
+      <!-- Shown in place of the form when sign-ups are closed. A family
+           already entered keeps everything else -- their swimmers, their
+           reference, the Pay card -- because the thing that has closed
+           is taking NEW entries, not their account. -->
+      <div class="msg warn" id="shutMsg"></div>
       <label for="swName">Full name, as on the IC or birth certificate</label>
       <input id="swName" type="text" placeholder="Tan Wei Jie" />
       <label for="swDob">Date of birth</label>

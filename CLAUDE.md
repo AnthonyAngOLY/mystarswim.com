@@ -616,6 +616,59 @@ The way in with a test OTP is *Forgotten your password?*, which is the
 code path, and it ends where every code path ends — at *choose a
 password*.
 
+### 300 is a scarcity line, not a bolt on the door
+
+The poster says *limited to 300 swimmers* to make a parent enter this
+week rather than next. It had been wired up as a real limit:
+`ikan_capacity_guard()` refused the 301st swimmer outright, and
+`ikan_public_info()` reported `registration_open` false the moment
+`ikan_places_left()` hit zero. Four siblings arriving together would
+have tripped it, and a meet that fills to 304 is a meet with 304
+swimmers, not a fault.
+
+**`ikan_settings.registration_open` is the switch, and it is the only
+thing that closes sign-ups.** It already existed and the portal already
+read it — it simply had the counter ANDed onto it.
+`supabase_ikan_signups_switch.sql` takes that term out and repoints the
+trigger at the switch. `capacity` stays at 300, untouched: it is what
+the tiles count against and what the page says, and it refuses nobody.
+
+**The gate is still in the database**, and that part did not change. A
+switch read only by JavaScript is one a stale tab has not heard about —
+somebody with the add-a-swimmer screen already open taps Add ten minutes
+after entries close and it goes through. **An admin is exempt**, because
+pool-side entry on the morning *is* the office adding a swimmer after
+the public door is shut. `entries_close`, the date, still closes it on
+its own; it was published and it should not need somebody awake at
+midnight.
+
+Closing it does three things, and the test suite checks all three:
+
+1. **The public page** slaps a red strip across the top and greys every
+   *Register now* — `pointer-events:none` as well as `aria-disabled`,
+   because the attribute alone is a label, not a lock. **Log in stays
+   live**: a family already entered still has a fee to pay and a slip to
+   upload, and greying their door reads as the meet having shut on them.
+2. **The portal** replaces the add-a-swimmer form with the 300-seat-cap
+   message. The form goes rather than being disabled, so nobody fills it
+   in and is refused afterwards.
+3. **The office desk** turns red and the switch reads *Reopen sign-ups*.
+
+**If the public page cannot reach the database it stays open.** Telling
+somebody the meet is full because a fetch timed out is the one wrong
+answer — they do not come back. A late entry is refused by the trigger
+anyway, with a sentence saying why.
+
+**Withdrawing is on the desk now**, per row, and it is `withdrawn_at`,
+never a delete. The row stays, greys out, keeps its reference and stops
+counting towards what the family owes. *Put back* is the same field set
+to null.
+
+**A test caught `[hidden]` losing to `.msg.show`.** The closed notice
+carried `display:block` from the page's own stylesheet, which beats the
+browser's rule for `hidden`, so the box stayed on screen with entries
+open. Toggle the class, not the attribute, on anything `.msg`.
+
 **A refused sign-in never says whether the number is ours.** "That number
 and password do not match", the same sentence either way — the rule the
 academy's own gates follow, for the same reason.

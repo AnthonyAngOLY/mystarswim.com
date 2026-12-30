@@ -6312,6 +6312,101 @@ const FILES = [
          delete from ikan_accounts where id = '${acct}'`);
     } },
 
+  // ── 300 is a scarcity line, not a bolt on the door ──────────────────
+  //
+  // The poster says "limited to 300 swimmers" to make a parent enter
+  // this week rather than next. It had been wired up as an actual limit:
+  // the trigger refused the 301st swimmer and the public page went to
+  // "closed" the moment places_left hit zero. Four siblings arriving
+  // together would have tripped it.
+  //
+  // What closes sign-ups now is the switch, and only the switch. This
+  // proves both halves -- that the number refuses nobody, and that the
+  // switch refuses everybody but the office.
+  { file: 'supabase_ikan_signups_switch.sql',
+    probe: () => {
+      const prevUser = q(`select coalesce(app_user::text, '') from _test_state`) || null;
+      // anon is the role the public page holds, and it is the one that
+      // must be asked: ikan_public_info() is SECURITY DEFINER, so running
+      // it as the owner proves nothing about what a browser is told.
+      const asAnon = (sql) =>
+        q(`begin; set local role anon; ${sql}; rollback;`);
+
+      q(`insert into ikan_accounts (full_name, phone)
+           values ('Siti Nurhaliza', '+60191234567')`);
+      const acct = q(`select id from ikan_accounts where phone = '+60191234567'`);
+      const addOne = (name) => q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+                                    values ('${acct}', '${name}', date '2017-04-02', 'boy')`);
+
+      // ── 1. Past the number on the poster, and nothing stops it ───
+      q(`update ikan_settings set capacity = 2, registration_open = true where id`);
+      addOne('Over One'); addOne('Over Two');
+      if (q(`select ikan_places_left()::text`) !== '0')
+        throw new Error('the fixture did not reach the capacity it was set to');
+      try { addOne('Over Three'); }
+      catch (e) {
+        throw new Error('the swimmer past capacity was refused, so 300 is still a '
+          + 'hard cap: ' + e.message);
+      }
+      if (q(`select count(*)::text from ikan_swimmers where account_id = '${acct}'`) !== '3')
+        throw new Error('the third swimmer did not land');
+
+      // ── 2. ...and the public page is not told it is closed ───────
+      const pubFull = JSON.parse(asAnon(`select ikan_public_info()::text`));
+      if (pubFull.registration_open !== true)
+        throw new Error('the page reads as closed purely because the count passed '
+          + 'capacity — that is the scarcity line acting as a cap');
+      if (pubFull.places_left !== 0)
+        throw new Error('places_left stopped being reported; the page may still want '
+          + 'to say how few are left');
+
+      // ── 3. The switch is what shuts the door ─────────────────────
+      q(`update ikan_settings set registration_open = false where id`);
+      let refused = '';
+      try { addOne('After Close'); } catch (e) { refused = e.message; }
+      if (!refused)
+        throw new Error('a swimmer was added with sign-ups switched off. A gate that '
+          + 'lives only in JavaScript is one a stale tab walks straight through');
+      if (!/300/.test(refused))
+        throw new Error('the refusal does not mention the 300 places, which is what '
+          + 'the parent is to be told: ' + refused);
+      if (JSON.parse(asAnon(`select ikan_public_info()::text`)).registration_open !== false)
+        throw new Error('the switch is off but the public page still reads as open');
+
+      // ── 4. The office may still enter somebody at the pool ───────
+      // Closing sign-ups shuts the PUBLIC door. Pool-side entry on the
+      // morning IS the office adding a swimmer after it is shut, so a
+      // gate that refused everybody would have taken that away.
+      //
+      // ikan_is_admin() reads request.jwt.claims, the GUC PostgREST sets
+      // from the token, so the claim is set here rather than faked
+      // through the fixture's auth.jwt().
+      const landed = q(`begin;
+        set local request.jwt.claims = '{"app_metadata":{"ikan_role":"admin"}}';
+        insert into ikan_swimmers (account_id, full_name, dob, sex)
+          values ('${acct}', 'Poolside Entry', date '2017-04-02', 'boy');
+        select count(*)::text from ikan_swimmers
+          where account_id = '${acct}' and full_name = 'Poolside Entry';
+        rollback;`);
+      if (landed !== '1')
+        throw new Error('the office cannot add a swimmer once sign-ups are closed, so '
+          + 'there is no way to enter anybody at the pool on the morning');
+
+      // ── 5. The date still closes it on its own ───────────────────
+      q(`update ikan_settings set registration_open = true,
+                                  entries_close = current_date - 1 where id`);
+      if (JSON.parse(asAnon(`select ikan_public_info()::text`)).registration_open !== false)
+        throw new Error('a published closing date that has passed no longer closes '
+          + 'entries, so the door stays open until somebody is awake to shut it');
+
+      q(`update ikan_settings set capacity = 300, registration_open = true,
+                                  entries_close = null where id`);
+      q(`delete from ikan_swimmers where account_id = '${acct}';
+         delete from ikan_accounts where id = '${acct}'`);
+      q(prevUser ? `update _test_state set app_user = '${prevUser}'`
+                 : `update _test_state set app_user = null`);
+    } },
+
   { file: 'supabase_ikan_payment.sql',
     probe: () => {
       const one = (sql) => q(sql);

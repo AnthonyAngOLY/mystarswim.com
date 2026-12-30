@@ -163,6 +163,23 @@
         padding:7px 13px;font-size:13.5px;font-weight:700;white-space:nowrap}
   .pill.win{background:rgba(255,255,255,.95);border-color:#fff;color:var(--navy);font-weight:900}
   .hero .btn{font-size:19px;padding:17px 38px}
+  /* SIGN-UPS CLOSED. Slapped on, deliberately: a strip across the top
+     of the page that is plainly a later addition, because that is what
+     it is. A banner worked into the design would read as having always
+     said this, and somebody who saw the page last week would not notice
+     it had changed. */
+  .shut-strip{display:none;background:#B91C1C;color:#fff;text-align:center;
+              padding:11px 16px;font-weight:900;font-size:15px;letter-spacing:-.2px;
+              box-shadow:0 6px 18px -8px rgba(0,0,0,.6);position:relative;z-index:70}
+  .shut-strip b{color:#FDE68A}
+  .shut-strip .s{display:block;font-weight:700;font-size:13px;opacity:.92;margin-top:2px}
+  body.shut .shut-strip{display:block}
+  /* Greyed, and not clickable. aria-disabled alone is a label; the
+     pointer-events rule is what actually stops the tap. */
+  body.shut .btn.gone{background:#CBD5E1;color:#64748B;box-shadow:none;
+                      pointer-events:none;cursor:default}
+  body.shut .btn.gone:hover{transform:none;box-shadow:none}
+
   .hero-doors{display:flex;flex-direction:column;align-items:center;gap:12px}
   .hero-back{margin-top:4px;font-size:13px;color:#BAE6FD}
   .hero-note{font-size:13.5px;opacity:.9;margin-top:13px}
@@ -234,6 +251,15 @@
 </head>
 <body>
 
+<!-- Written by hand rather than drawn by the script, so that a page
+     served while the database is unreachable has the markup and simply
+     never unhides it. -->
+<div class="shut-strip" role="status">
+  All 300 places have been taken — entries are closed.
+  <span class="s">Already entered somebody? You can still <a href="./app.html"
+    style="color:#FDE68A">log in</a> to your portal.</span>
+</div>
+
 <header>
   <div class="wrap hd">
     <a class="hd-brand" href="#top">
@@ -245,7 +271,7 @@
       <!-- One flex child, not two: .btn lays its children out with a 9px
            gap (it is there for the arrow), and a bare <span> for "now"
            inherited it and printed "Register  now". -->
-      <a class="btn sm" href="./app.html#register"><span>Register<span class="hd-now"> now</span></span></a>
+      <a class="btn sm gone" href="./app.html#register"><span>Register<span class="hd-now"> now</span></span></a>
     </div>
   </div>
 </header>
@@ -282,7 +308,7 @@
          now, in both places, outlined rather than gold so that Register
          is still plainly the thing this page is for. -->
     <div class="hero-doors">
-      <a class="btn lg" href="./app.html#register">Register now →</a>
+      <a class="btn lg gone" href="./app.html#register">Register now →</a>
       <a class="btn sm ghost-dk" href="./app.html">Already entered? Log in</a>
     </div>
     <p class="hero-note">1, 2 or all 3 events · ages 6 &amp; under to 13 &amp; over · no club needed<br>
@@ -396,7 +422,7 @@
     <div class="cta">
       <h2>Give them a <em>first race</em> worth remembering.</h2>
       <p>Registration takes about five minutes. Everything after it happens in the portal.</p>
-      <a class="btn lg" href="./app.html#register">Register now →</a>
+      <a class="btn lg gone" href="./app.html#register">Register now →</a>
       <p class="closing">Entries close Saturday 23 January 2027 · 300 swimmers only</p>
     </div>
   </div>
@@ -414,6 +440,41 @@
     </div>
   </div>
 </footer>
+
+<!-- ══ Is the door open? ═══════════════════════════════════════════════
+     ikan_public_info() is the whole of anon's reach into that database:
+     what a flyer says, no bank details, no count of anything but places
+     left. It is asked one question here.
+
+     IF THE CALL FAILS THE PAGE STAYS AS IT IS, open. Telling somebody
+     the meet is full because a fetch timed out is the one wrong answer:
+     they do not come back. The trigger in the database refuses a late
+     entry anyway, with a sentence that says why. -->
+<script src="./config.js"></script>
+<script>
+(function () {
+  var c = window.APP_CONFIG;
+  if (!c || !c.supabaseUrl) return;
+  fetch(c.supabaseUrl + '/rest/v1/rpc/ikan_public_info', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',
+               apikey: c.supabaseAnonKey,
+               Authorization: 'Bearer ' + c.supabaseAnonKey },
+    body: '{}'
+  }).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (info) {
+      if (info && info.registration_open === false) {
+        document.body.classList.add('shut');
+        // The buttons stop being buttons for anything reading the page
+        // aloud as well, not only for the eye.
+        [].forEach.call(document.querySelectorAll('.btn.gone'), function (b) {
+          b.setAttribute('aria-disabled', 'true');
+          b.setAttribute('tabindex', '-1');
+        });
+      }
+    }).catch(function () { /* open is the safe answer */ });
+})();
+</script>
 
 </body>
 </html>
