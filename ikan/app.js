@@ -753,7 +753,7 @@
     say($('slipMsg'), '');
     if (!f) return say($('slipMsg'), 'Choose the slip from your bank first.');
     if (f.size > 5 * 1024 * 1024) return say($('slipMsg'), 'That file is over 5 MB.');
-    if (!amt || amt < 0) return say($('slipMsg'), 'How much did you transfer?');
+    if (!amt || amt < 0) return say($('slipMsg'), 'Fill in the transferred amount.');
 
     busy(btn, true, 'Sending…');
     // Under the ACCOUNT's own id, which is the only folder this account
