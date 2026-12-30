@@ -586,6 +586,26 @@ It also stops an SMS per sign-in. Every code costs money at Twilio, and
 the old flow sent one every single time somebody wanted to look at what
 they had already entered.
 
+**Every password box has an eye, and the reason is not convenience.**
+A password box is the one field nobody can read back, so autofill
+putting in the wrong saved entry and a phone keyboard capitalising the
+first letter both surface as *that number and password do not match* —
+which reads as a forgotten password rather than a mistyped one, and the
+next thing anybody does is ask for a code they did not need. All three
+boxes carry `autocapitalize`, `autocorrect` and `spellcheck` off as
+well. `hidePasswords()` shuts every box wherever a password is cleared:
+emptying the value and leaving the box revealed is the half that gets
+forgotten, and it would leave the next person at that phone a login
+screen set to show whatever they type.
+
+**A test OTP is a code, not a password, and that catches people out.**
+The row in Supabase under Phone → test numbers short-circuits the SMS
+and nothing else. Typing those six digits into the *password* box is
+refused, correctly, because `grant_type=password` never consults it.
+The way in with a test OTP is *Forgotten your password?*, which is the
+code path, and it ends where every code path ends — at *choose a
+password*.
+
 **A refused sign-in never says whether the number is ours.** "That number
 and password do not match", the same sentence either way — the rule the
 academy's own gates follow, for the same reason.

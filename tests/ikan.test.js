@@ -727,6 +727,49 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.close();
   });
 
+  await step('every password box can be opened and shut again', async () => {
+    // Autofill and a phone keyboard's corrections both land in a box
+    // nobody can read back, and the only symptom is "that number and
+    // password do not match" -- which reads as a forgotten password
+    // rather than a mistyped one, so the next thing somebody does is
+    // ask for a code they did not need.
+    const p = await loginPage({ goodPassword: false, admin: false });
+    const eyes = await p.locator('#s-login .pw-eye').count();
+    if (eyes !== 1) throw new Error('the login password box has ' + eyes + ' eyes');
+
+    await p.fill('#pass', 'Str0ngOne');
+    if (await p.locator('#pass').getAttribute('type') !== 'password')
+      throw new Error('the password box does not start hidden');
+    await p.click('#s-login .pw-eye');
+    if (await p.locator('#pass').getAttribute('type') !== 'text')
+      throw new Error('pressing the eye did not reveal the password');
+    if (await p.locator('#s-login .pw-eye').getAttribute('aria-pressed') !== 'true')
+      throw new Error('the eye does not say it is open, so nothing reading the '
+        + 'page aloud can tell');
+    // Revealed means revealed: a box that says text but shows dots is
+    // worse than no eye at all.
+    if (await p.locator('#pass').inputValue() !== 'Str0ngOne')
+      throw new Error('the revealed box does not hold what was typed');
+    await p.click('#s-login .pw-eye');
+    if (await p.locator('#pass').getAttribute('type') !== 'password')
+      throw new Error('pressing the eye again did not hide the password');
+    await p.close();
+  });
+
+  await step('a revealed password does not survive the screen', async () => {
+    // Signing in empties the box. If the eye stays open, the next person
+    // at this phone gets a login screen set to show whatever they type.
+    const p = await loginPage({ goodPassword: true, admin: false });
+    await p.fill('#phone', '012 524 3477');
+    await p.fill('#pass', 'Str0ngOne');
+    await p.click('#s-login .pw-eye');
+    await p.click('#inBtn');
+    await p.waitForTimeout(400);
+    if (await p.locator('#pass').getAttribute('type') !== 'password')
+      throw new Error('the login box was left showing its contents after signing in');
+    await p.close();
+  });
+
   await step('and that password is checked before it is saved', async () => {
     const p = await loginPage({ goodPassword: false, admin: false });
     await p.fill('#phone', '0125243477');

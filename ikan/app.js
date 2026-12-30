@@ -275,6 +275,18 @@
   }
 
   // ── Signing in the ordinary way ───────────────────────────────────
+  // Put every password box back to dots and every eye back to shut.
+  // Called wherever a password is cleared, because clearing the value
+  // and leaving the box in reveal mode is the half that gets forgotten.
+  function hidePasswords() {
+    [].forEach.call(document.querySelectorAll('.pw-eye'), function (b) {
+      var box = $(b.getAttribute('data-for'));
+      if (box) box.type = 'password';
+      b.setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-label', 'Show password');
+    });
+  }
+
   function signInWithPassword() {
     var btn = $('inBtn');
     var phone = e164($('phone').value), pw = $('pass').value || '';
@@ -299,7 +311,10 @@
       }
       session = { access_token: r.body.access_token, refresh_token: r.body.refresh_token };
       saveSession();
+      // Shut the box as well as empty it, or the next person at this
+      // phone opens a login screen set to show whatever is typed next.
       $('pass').value = '';
+      hidePasswords();
       afterSignIn();
     }).catch(function (e) { busy(btn, false); say($('phoneMsg'), e.message); });
   }
@@ -317,7 +332,7 @@
       .then(function (r) {
         busy(btn, false);
         if (!r.ok) return say($('passMsg'), reason(r, 'Could not save that password.'));
-        $('pw1').value = ''; $('pw2').value = '';
+        $('pw1').value = ''; $('pw2').value = ''; hidePasswords();
         afterSignIn();
       }).catch(function (e) { busy(btn, false); say($('passMsg'), e.message); });
   }
@@ -789,6 +804,25 @@
     var refused = sessionStorage.getItem('ikan.office.refused');
     if (refused) { sessionStorage.removeItem('ikan.office.refused'); say($('phoneMsg'), refused, 'warn'); }
   } catch (_) {}
+
+  // ── The eye on every password box ────────────────────────────────
+  // One wiring for all three, so a box added later cannot quietly be the
+  // one that stays shut. Pressing it puts the caret back where it was:
+  // somebody reveals a password in order to carry on fixing it, and
+  // being thrown to the end of the line is its own small mistake.
+  [].forEach.call(document.querySelectorAll('.pw-eye'), function (b) {
+    b.addEventListener('click', function () {
+      var box = $(b.getAttribute('data-for'));
+      if (!box) return;
+      var at = box.selectionStart, to = box.selectionEnd;
+      var show = box.type === 'password';
+      box.type = show ? 'text' : 'password';
+      b.setAttribute('aria-pressed', show ? 'true' : 'false');
+      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      box.focus();
+      try { box.setSelectionRange(at, to); } catch (_) {}
+    });
+  });
 
   $('inBtn').addEventListener('click', signInWithPassword);
   $('pass').addEventListener('keydown', function (e) {

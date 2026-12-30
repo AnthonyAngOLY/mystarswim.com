@@ -42,6 +42,25 @@
   input,select{width:100%;font:inherit;padding:11px 13px;border:1.5px solid var(--border);
                border-radius:11px;background:#fff;color:inherit}
   input:focus,select:focus{outline:none;border-color:var(--primary)}
+  /* THE EYE. A password box is the one field on the page nobody can
+     read back, and when autofill or a phone keyboard's own corrections
+     put the wrong thing in it the only symptom is "that number and
+     password do not match" -- which reads as the password being wrong
+     rather than as mistyped, so the next thing somebody does is ask for
+     a new one they did not need. */
+  .pw{position:relative}
+  .pw input{padding-right:46px}
+  .pw-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);
+          width:38px;height:38px;display:flex;align-items:center;justify-content:center;
+          background:none;border:none;padding:0;cursor:pointer;color:var(--text-2);
+          border-radius:9px;-webkit-tap-highlight-color:transparent}
+  .pw-eye:hover{color:var(--primary-dk);background:var(--foam)}
+  .pw-eye:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+  .pw-eye svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;
+              stroke-linecap:round;stroke-linejoin:round}
+  /* Open eye while the password is hidden (press to reveal), struck
+     through once it is showing (press to hide). */
+  .pw-eye[aria-pressed="false"] .eye-slash{display:none}
   .hint{font-size:12.5px;color:var(--text-2);margin-top:5px}
   .btn{display:block;width:100%;text-align:center;background:var(--gold);color:var(--gold-ink);
        font-weight:900;font-size:16px;padding:13px;border:none;border-radius:999px;cursor:pointer;
@@ -176,7 +195,11 @@
     <label for="phone">Your mobile number</label>
     <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="012 345 6789" />
     <label for="pass">Password</label>
-    <input id="pass" type="password" autocomplete="current-password" />
+    <div class="pw">
+      <input id="pass" type="password" autocomplete="current-password"
+             autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <button type="button" class="pw-eye" data-for="pass" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.9 12S5.9 5.6 12 5.6 22.1 12 22.1 12 18.1 18.4 12 18.4 1.9 12 1.9 12Z"/><circle cx="12" cy="12" r="3.1"/><line class="eye-slash" x1="4.2" y1="19.8" x2="19.8" y2="4.2"/></svg></button>
+    </div>
     <button class="btn" id="inBtn">Log in</button>
     <div class="alt">
       <button class="linkish" id="forgotBtn">Forgotten your password?</button>
@@ -223,9 +246,17 @@
     <p class="lede">So that next time it is just your number and this password —
       no waiting for a text. You will need it every time after today.</p>
     <label for="pw1">New password</label>
-    <input id="pw1" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+    <div class="pw">
+      <input id="pw1" type="password" autocomplete="new-password" placeholder="At least 8 characters"
+             autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <button type="button" class="pw-eye" data-for="pw1" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.9 12S5.9 5.6 12 5.6 22.1 12 22.1 12 18.1 18.4 12 18.4 1.9 12 1.9 12Z"/><circle cx="12" cy="12" r="3.1"/><line class="eye-slash" x1="4.2" y1="19.8" x2="19.8" y2="4.2"/></svg></button>
+    </div>
     <label for="pw2">Type it again</label>
-    <input id="pw2" type="password" autocomplete="new-password" />
+    <div class="pw">
+      <input id="pw2" type="password" autocomplete="new-password"
+             autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <button type="button" class="pw-eye" data-for="pw2" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.9 12S5.9 5.6 12 5.6 22.1 12 22.1 12 18.1 18.4 12 18.4 1.9 12 1.9 12Z"/><circle cx="12" cy="12" r="3.1"/><line class="eye-slash" x1="4.2" y1="19.8" x2="19.8" y2="4.2"/></svg></button>
+    </div>
     <button class="btn" id="passBtn">Save my password</button>
     <div class="msg" id="passMsg"></div>
   </section>
