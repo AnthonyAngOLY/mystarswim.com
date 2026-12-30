@@ -580,6 +580,8 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
                  dob: '2014-03-02', age_group: '13 & over',
                  ikan_entries: [{ id: 'en-1', event_id: 'e1', withdrawn_at: null }] }]));
     await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_announcements**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_program_items**', r => json(r, []));
     await p.route('**/rpc/ikan_my_status', r => json(r, {
       account_no: 1, reference: 'IK2701-0001',
       due_cents: 12000, paid_cents: 0, locked: false,
@@ -691,8 +693,14 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     const json = (r, body, status) => r.fulfill({ status: status || 200,
       contentType: 'application/json', body: JSON.stringify(body) });
     await p.route('https://*.supabase.co/**', r => json(r, {}));
-    await p.route('**/rpc/ikan_public_info',
-      r => json(r, Object.assign({ entry_fee_cents: 12000, capacity: 300 }, o.info || {})));
+    // The real shape, so a room that draws an event's LABEL is tested
+    // against a label rather than against the "Event" fallback.
+    await p.route('**/rpc/ikan_public_info', r => json(r, Object.assign(
+      { entry_fee_cents: 12000, capacity: 300, series_code: 'IK2701',
+        meet_date: '2027-01-31', report_time: '08:30:00',
+        venue_name: 'Pusat Akuatik Tuanku Zara', entries_close: '2027-01-23',
+        events: PUBLIC_INFO.events, age_groups: PUBLIC_INFO.age_groups },
+      o.info || {})));
     await p.route('**/auth/v1/otp', r => json(r, {}));
     await p.route('**/auth/v1/verify', r =>
       json(r, { access_token: 'tok', refresh_token: 'ref' }));
@@ -705,6 +713,8 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       [{ id: 'acc-9', account_no: 9, full_name: 'Somebody Else', phone: '+60100000000' }]));
     await p.route('**/rest/v1/ikan_swimmers**', r => json(r, o.swimmers || []));
     await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_announcements**', r => json(r, o.news || []));
+    await p.route('**/rest/v1/ikan_program_items**', r => json(r, o.program || []));
     // The office reads these the moment an admin lands on it. Without
     // them the catch-all hands back {}, the desk throws on {}.map, and
     // the page bounces straight back here -- which reads in a test as
@@ -843,21 +853,34 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.waitForTimeout(700);
     return p;
   };
-  const shown = (p) => p.evaluate(() =>
-    ['pane-swim', 'pane-pay', 'pane-msg'].filter(id => !document.getElementById(id).hidden));
+  const ROOMS = ['pane-entry', 'pane-swim', 'pane-pay', 'pane-events',
+                 'pane-news', 'pane-msg'];
+  const shown = (p) => p.evaluate((ids) =>
+    ids.filter(id => !document.getElementById(id).hidden), ROOMS);
 
-  await step('the portal splits the swimmers from the money', async () => {
+  await step('the portal has six rooms and opens exactly one at a time', async () => {
     const p = await portal(MIDWAY);
     if (!(await onScreen(p)).includes('s-portal'))
       throw new Error('never reached the portal: ' + (await onScreen(p)).join(','));
-    for (const id of ['pt-swim', 'pt-pay', 'pt-msg'])
+    for (const id of ['pt-entry', 'pt-swim', 'pt-pay', 'pt-events', 'pt-news', 'pt-msg'])
       if (!(await p.locator('#' + id).isVisible()))
         throw new Error('the portal has no ' + id + ' tab');
 
-    // One room at a time, and Swimmers is the one you land in.
+    // You land on "where you stand", because the first question anybody
+    // arriving has is what they still have to do.
     let open = await shown(p);
-    if (open.length !== 1 || open[0] !== 'pane-swim')
+    if (open.length !== 1 || open[0] !== 'pane-entry')
       throw new Error('landing on the portal shows ' + JSON.stringify(open));
+
+    // Every room opens, and closes the one before it.
+    for (const [btn, pane] of [['pt-events', 'pane-events'], ['pt-news', 'pane-news'],
+                               ['pt-swim', 'pane-swim'], ['pt-entry', 'pane-entry']]) {
+      await p.click('#' + btn);
+      await p.waitForTimeout(200);
+      const o = await shown(p);
+      if (o.length !== 1 || o[0] !== pane)
+        throw new Error('tapping ' + btn + ' shows ' + JSON.stringify(o));
+    }
 
     await p.click('#pt-pay');
     await p.waitForTimeout(250);
@@ -883,6 +906,137 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.close();
   });
 
+  await step('the Events room shows nothing it has not been given', async () => {
+    // THE RULE THIS GUARDS. A dash, a zero, "TBC" or "pending" each read
+    // as a number on its way. Before the programme is drawn there is no
+    // heat and no lane, and the room says so in a sentence that promises
+    // no date -- because nobody has promised one.
+    const p = await portal(MIDWAY);
+    await p.click('#pt-events');
+    await p.waitForTimeout(250);
+    const txt = await p.locator('#pane-events').textContent() || '';
+    if (!/ZZ Loh Jin Tung/.test(txt))
+      throw new Error('the Events room does not name the swimmer: ' + txt.trim());
+    if (!/Ikan Kick!/.test(txt))
+      throw new Error('it does not say what they are entered in');
+    for (const word of ['Heat 0', 'Lane 0', 'TBC', 'To be confirmed', 'Pending', '--:--'])
+      if (txt.includes(word))
+        throw new Error('the room invents ' + JSON.stringify(word)
+          + ' for something the database does not hold');
+    if (!/not drawn yet/i.test(txt))
+      throw new Error('it does not say the heats are not drawn: ' + txt.trim());
+    // And no date is promised for when they will be.
+    if (/(week|day|soon|shortly) before/i.test(txt))
+      throw new Error('the room promises when heats will appear, which nobody has '
+        + 'promised: ' + txt.trim());
+    await p.close();
+  });
+
+  await step('and shows a heat, a lane and a time once there is one', async () => {
+    const p = await portal({
+      swimmers: [{ id: 's1', swimmer_no: 1, full_name: 'ZZ Loh Jin Tung',
+                   dob: '2013-04-02', sex: 'boy',
+                   ikan_entries: [{ id: 'x', event_id: 'e3', withdrawn_at: null,
+                                    program_item_id: 'pi-7', heat_no: 3, lane: 4,
+                                    result: 'finished', result_ms: 62450,
+                                    stroke: 'freestyle' }] }],
+      program: [{ id: 'pi-7', order_no: 7, event_id: 'e3', sex: 'mixed' }],
+      status: { account_no: 5, reference: 'IK2701-0005', due_cents: 12000,
+                paid_cents: 12000, locked: true, submitted_at: '2026-12-31T02:00:00Z' }
+    });
+    await p.click('#pt-events');
+    await p.waitForTimeout(250);
+    const txt = await p.locator('#pane-events').textContent() || '';
+    for (const want of ['Event 7', 'Heat 3', 'Lane 4', 'freestyle'])
+      if (!txt.includes(want))
+        throw new Error('the Events room does not show ' + JSON.stringify(want)
+          + ': ' + txt.trim());
+    // 62450 ms is 1:02.45. A time kept as text could not be sorted;
+    // a time printed as 62450 is not a time.
+    if (!/1:02\.45/.test(txt))
+      throw new Error('the swim time did not come out as 1:02.45: ' + txt.trim());
+    if (/not drawn yet/i.test(txt))
+      throw new Error('it still says the heats are not drawn while showing one');
+    await p.close();
+  });
+
+  await step('Notices show what is published, in the weight the office gave it', async () => {
+    const p = await portal(Object.assign({}, MIDWAY, { news: [
+      { id: 'n1', title: 'Saturday is cancelled', body: 'The pool is shut.',
+        kind: 'alert', pinned: true, published_at: '2027-01-10T01:00:00Z' },
+      { id: 'n2', title: 'Parking', body: 'Use the side gate.',
+        kind: 'highlight', pinned: false, published_at: '2027-01-08T01:00:00Z' },
+      { id: 'n3', title: 'Programme out', body: 'Have a look.',
+        kind: 'info', pinned: false, published_at: '2027-01-05T01:00:00Z' }
+    ] }));
+    await p.click('#pt-news');
+    await p.waitForTimeout(250);
+    const kinds = await p.evaluate(() =>
+      [...document.querySelectorAll('#newsList .ann')].map(e => ({
+        cls: e.className, title: e.querySelector('h3').textContent.trim(),
+        left: getComputedStyle(e).borderLeftColor
+      })));
+    if (kinds.length !== 3)
+      throw new Error('drew ' + kinds.length + ' notices, not three');
+    if (!/alert/.test(kinds[0].cls))
+      throw new Error('the pinned alert is not first or not an alert: '
+        + JSON.stringify(kinds[0]));
+    if (!/Pinned/.test(await p.locator('#newsList .ann').first().textContent()))
+      throw new Error('the pinned notice does not say it is pinned');
+    // The three weights have to be three different colours, or marking
+    // one as an alert does nothing a parent can see.
+    const seen = new Set(kinds.map(k => k.left));
+    if (seen.size !== 3)
+      throw new Error('the three kinds draw ' + seen.size + ' distinct colours: '
+        + JSON.stringify([...seen]));
+    await p.close();
+  });
+
+  await step('and an empty notice board says so rather than looking broken', async () => {
+    const p = await portal(MIDWAY);
+    await p.click('#pt-news');
+    await p.waitForTimeout(250);
+    const txt = await p.locator('#newsList').textContent() || '';
+    if (!txt.trim())
+      throw new Error('the Notices room is blank with nothing in it');
+    if (!/nothing yet/i.test(txt))
+      throw new Error('the empty state does not say there is nothing: ' + txt.trim());
+    await p.close();
+  });
+
+  await step('My entry says where this family stands in words, not a number', async () => {
+    const paid = await portal({
+      swimmers: MIDWAY.swimmers,
+      status: { account_no: 5, reference: 'IK2701-0005', due_cents: 12000,
+                paid_cents: 12000, locked: true, submitted_at: '2026-12-31T02:00:00Z',
+                payments: [{ id: 'p1', status: 'confirmed', confirmed_cents: 12000 }] }
+    });
+    let t = await paid.locator('#pane-entry').textContent() || '';
+    if (!/All clear/i.test(t))
+      throw new Error('a family that has paid in full is not told so: ' + t.trim());
+    if (await paid.locator('#toPayBtn').isVisible())
+      throw new Error('a family that owes nothing is offered the Payment tab anyway');
+    await paid.close();
+
+    const owing = await portal(MIDWAY);
+    t = await owing.locator('#pane-entry').textContent() || '';
+    if (!/RM\s?120 to pay/i.test(t))
+      throw new Error('a family that owes RM120 is not told the amount: ' + t.trim());
+    if (!(await owing.locator('#toPayBtn').isVisible()))
+      throw new Error('a family that owes money is not offered the way to pay it');
+    await owing.close();
+
+    const waiting = await portal({
+      swimmers: MIDWAY.swimmers,
+      status: Object.assign({}, MIDWAY.status, {
+        payments: [{ id: 'p1', status: 'submitted', declared_cents: 12000 }] })
+    });
+    t = await waiting.locator('#pane-entry').textContent() || '';
+    if (!/With us/i.test(t))
+      throw new Error('a family whose slip is being checked is not told: ' + t.trim());
+    await waiting.close();
+  });
+
   await step('and the Next step card carries you to the right room', async () => {
     const p = await portal(MIDWAY);
     const btn = p.locator('#nextBtn');
@@ -899,32 +1053,55 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.close();
   });
 
-  await step('the Next step card stays above every tab', async () => {
-    // It is the only thing on this page that says what to do next. A
-    // parent who wandered onto Messages should not lose it.
+  await step('the Next step card rides every room but the one it duplicates', async () => {
+    // It is the only thing saying what to do next, so a parent who has
+    // wandered onto Messages should not lose it. The exception is My
+    // entry, which IS that card at length -- showing both put the same
+    // sentence and the same button on screen twice.
     const p = await portal(MIDWAY);
-    for (const t of ['pt-pay', 'pt-msg', 'pt-swim']) {
+    for (const t of ['pt-pay', 'pt-msg', 'pt-swim', 'pt-events', 'pt-news']) {
       await p.click('#' + t);
       await p.waitForTimeout(200);
       if (!(await p.locator('#nextCard').isVisible()))
         throw new Error('the Next step card disappeared on ' + t);
     }
+    await p.click('#pt-entry');
+    await p.waitForTimeout(200);
+    if (await p.locator('#nextCard').isVisible())
+      throw new Error('My entry shows the Next step card as well as its own fuller '
+        + 'version, so the same sentence and the same button appear twice');
     await p.close();
   });
 
-  await step('the three tabs fit a phone without a sideways scroll', async () => {
+  await step('all six rooms are reachable on a phone without scrolling sideways', async () => {
+    // A strip that scrolls sideways hides the rooms nobody scrolled to.
+    // Two rows of three is the whole point: every room is on screen.
     const p = await portal(MIDWAY);
-    const over = await p.evaluate(() => ({
-      doc: document.documentElement.scrollWidth, win: window.innerWidth,
-      wrapped: (() => { const r = document.querySelector('.ptabs').getBoundingClientRect();
-                        const t = document.getElementById('pt-swim').getBoundingClientRect();
-                        return r.height > t.height + 4; })()
-    }));
-    if (over.doc > over.win)
-      throw new Error('the portal scrolls sideways at ' + over.win + 'px: '
-        + over.doc + 'px wide');
-    if (over.wrapped)
-      throw new Error('the tab row wrapped onto a second line');
+    const m = await p.evaluate(() => {
+      const tabs = [...document.querySelectorAll('.ptab')];
+      const rows = new Set(tabs.map(t => Math.round(t.getBoundingClientRect().top)));
+      return {
+        doc: document.documentElement.scrollWidth, win: window.innerWidth,
+        count: tabs.length,
+        rows: rows.size,
+        clipped: tabs.filter(t => t.scrollWidth > t.clientWidth + 1).map(t => t.textContent.trim()),
+        offscreen: tabs.filter(t => {
+          const r = t.getBoundingClientRect();
+          return r.left < 0 || r.right > window.innerWidth;
+        }).map(t => t.textContent.trim())
+      };
+    });
+    if (m.count !== 6) throw new Error('found ' + m.count + ' tabs, not six');
+    if (m.doc > m.win)
+      throw new Error('the portal scrolls sideways at ' + m.win + 'px: ' + m.doc + 'px wide');
+    if (m.rows > 2)
+      throw new Error('the tabs take ' + m.rows + ' rows on a phone, which pushes '
+        + 'everything else below the fold');
+    if (m.offscreen.length)
+      throw new Error('a tab hangs off the screen: ' + JSON.stringify(m.offscreen));
+    // A label cut off mid-word is a room nobody can identify.
+    if (m.clipped.length)
+      throw new Error('a tab label is truncated: ' + JSON.stringify(m.clipped));
     await p.close();
   });
 
@@ -941,6 +1118,8 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!(await onScreen(p)).includes('s-portal'))
       throw new Error('a family could not reach their portal with sign-ups closed: '
         + (await onScreen(p)).join(','));
+    await p.click('#pt-swim');
+    await p.waitForTimeout(250);
     const note = p.locator('#shutMsg');
     if (!(await note.isVisible()))
       throw new Error('the add-a-swimmer card says nothing about entries being closed');
@@ -960,6 +1139,8 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.fill('#pass', 'Renang2027');
     await p.click('#inBtn');
     await p.waitForTimeout(600);
+    await p.click('#pt-swim');
+    await p.waitForTimeout(250);
     if (await p.locator('#shutMsg').isVisible())
       throw new Error('the closed notice shows while entries are open');
     if (!(await p.locator('#swName').isVisible()))
@@ -1114,6 +1295,14 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
                    phone: '+60123456789' },
         entries: [{ id: 'x4', event_id: 'e-kick' }] }
     ],
+    news: [
+      { id: 'n1', title: 'Saturday is cancelled', body: 'The pool is shut.',
+        kind: 'alert', pinned: true, published_at: '2027-01-10T01:00:00Z',
+        created_at: '2027-01-10T01:00:00Z' },
+      { id: 'n3', title: 'Programme', body: 'Still being drawn.',
+        kind: 'info', pinned: false, published_at: null,
+        created_at: '2027-01-05T01:00:00Z' }
+    ],
     payments: [
       { id: 'p1', account_id: 'a1', declared_amount_cents: 24000,
         confirmed_amount_cents: 24000, status: 'confirmed', created_at: '2027-01-05T03:00:00Z',
@@ -1164,6 +1353,12 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
           ? db.swimmers.map((w, i) => i ? w
               : Object.assign({}, w, { withdrawn_at: '2027-01-07T01:00:00Z' }))
           : db.swimmers);
+        if (u.indexOf('ikan_announcements') >= 0 && init
+            && (init.method === 'POST' || init.method === 'PATCH')) {
+          window.__patched.push([u + ' ' + init.method, JSON.parse(init.body)]);
+          return reply(null);
+        }
+        if (u.indexOf('ikan_announcements') >= 0) return reply(db.news || []);
         if (u.indexOf('ikan_payments') >= 0 && (!init || init.method !== 'PATCH'))
           return reply(db.payments);
         if (u.indexOf('ikan_payments') >= 0) {
@@ -1369,6 +1564,67 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       e => getComputedStyle(e).opacity);
     if (Number(dim) >= 1)
       throw new Error('the greyed-out row is not actually dimmed (opacity ' + dim + ')');
+    await p.close();
+  });
+
+  await step('the office can write a notice, and a draft is not published', async () => {
+    const p = await openOffice({ session: true, admin: true });
+    await p.click('#t-news');
+    await p.waitForTimeout(300);
+    await p.evaluate(() => { window.confirm = () => true; });
+
+    await p.fill('#nTitle', 'Start time moved to 8:00am');
+    await p.fill('#nBody', 'Warm-up opens at 7:15.');
+    await p.click('.kind[data-kind="alert"]');
+    await p.check('#nPin');
+    // The preview is the parent's own stylesheet. If the office cannot
+    // see what an alert looks like, "how loud" is a word with no effect.
+    const prev = await p.locator('#nPreview .ann').getAttribute('class');
+    if (!/alert/.test(prev || ''))
+      throw new Error('the preview does not draw the chosen weight: ' + prev);
+
+    await p.click('#nDraft');
+    await p.waitForTimeout(400);
+    let wrote = await p.evaluate(() => window.__patched.filter(
+      x => x[0].indexOf('ikan_announcements') >= 0));
+    if (!wrote.length) throw new Error('saving a draft wrote nothing');
+    const draft = wrote[wrote.length - 1][1];
+    if (draft.published_at !== null)
+      throw new Error('"save as a draft" published it: ' + JSON.stringify(draft));
+    if (draft.kind !== 'alert' || draft.pinned !== true)
+      throw new Error('the weight or the pin was dropped: ' + JSON.stringify(draft));
+
+    await p.fill('#nTitle', 'Parking');
+    await p.fill('#nBody', 'Side gate.');
+    await p.click('#nPub');
+    await p.waitForTimeout(400);
+    wrote = await p.evaluate(() => window.__patched.filter(
+      x => x[0].indexOf('ikan_announcements') >= 0));
+    const pub = wrote[wrote.length - 1][1];
+    if (!pub.published_at)
+      throw new Error('"write and publish" saved it as a draft: ' + JSON.stringify(pub));
+    await p.close();
+  });
+
+  await step('and a published notice can be taken down again', async () => {
+    const p = await openOffice({ session: true, admin: true });
+    await p.click('#t-news');
+    await p.waitForTimeout(300);
+    await p.evaluate(() => { window.confirm = () => true; });
+    // The live one offers "take it down"; the draft offers "publish".
+    if (!(await p.locator('#nList button[data-unpub]').count()))
+      throw new Error('a published notice cannot be taken down');
+    if (!(await p.locator('#nList button[data-pub]').count()))
+      throw new Error('a draft offers no way to publish it');
+    await p.locator('#nList button[data-unpub]').first().click();
+    await p.waitForTimeout(400);
+    const wrote = await p.evaluate(() => window.__patched.filter(
+      x => x[0].indexOf('ikan_announcements') >= 0 && x[0].indexOf('PATCH') >= 0));
+    if (!wrote.length) throw new Error('taking it down wrote nothing');
+    if (wrote[0][1].published_at !== null)
+      throw new Error('taking it down sent ' + JSON.stringify(wrote[0][1]));
+    if (/delete/i.test(wrote[0][0]))
+      throw new Error('the notice was deleted rather than unpublished');
     await p.close();
   });
 

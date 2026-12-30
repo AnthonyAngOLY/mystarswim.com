@@ -93,9 +93,13 @@
      flex:1 and nothing else -- no fixed widths, no horizontal scroll.
      At 360px that is about 108px a tab, which holds "Messages" at this
      size with room to spare. */
-  .ptabs{display:flex;gap:6px;margin-top:14px}
-  .ptab{flex:1;min-width:0;background:#fff;border:1.5px solid var(--border);
-        border-radius:999px;padding:9px 6px;font:inherit;font-size:14px;font-weight:800;
+  /* SIX ROOMS DO NOT FIT ON ONE PHONE ROW, and a strip that scrolls
+     sideways hides the rooms nobody scrolled to. A grid shows all six
+     at once: three and three on a phone, one row from 560px up. */
+  .ptabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:14px}
+  @media(min-width:560px){ .ptabs{grid-template-columns:repeat(6,1fr)} }
+  .ptab{min-width:0;background:#fff;border:1.5px solid var(--border);
+        border-radius:999px;padding:9px 4px;font:inherit;font-size:13px;font-weight:800;
         color:var(--primary-dk);cursor:pointer;white-space:nowrap;overflow:hidden;
         text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
   .ptab.on{background:var(--navy);border-color:var(--navy);color:#fff}
@@ -106,6 +110,58 @@
               background:var(--coral,#FB7185);margin-left:5px;vertical-align:middle}
   .ptab .tdot.on{display:inline-block}
   .pane[hidden]{display:none}
+
+  /* ── An announcement has a weight ──────────────────────────────────
+     Three and no more. A palette with eleven colours in it is one where
+     nothing stands out, and the whole job of this is to let a parent
+     tell "the pool opens at 7:30" from "Saturday is cancelled" before
+     reading a word. */
+  .ann{border:1.5px solid var(--border);border-left-width:5px;border-radius:12px;
+       padding:12px 14px;margin-bottom:10px;background:#fff}
+  .ann h3{font-size:15.5px;font-weight:900;color:var(--navy);margin-bottom:3px}
+  .ann .when{font-size:11.5px;font-weight:800;text-transform:uppercase;
+             letter-spacing:.6px;color:var(--text-2);margin-bottom:6px}
+  .ann .body{font-size:14px;line-height:1.5;white-space:pre-wrap}
+  .ann.info{border-left-color:var(--border)}
+  .ann.highlight{border-left-color:var(--gold);background:#FFFBEB}
+  .ann.alert{border-left-color:var(--stop-tx);background:var(--stop-bg)}
+  .ann.alert h3{color:var(--stop-tx)}
+  .ann .pin{display:inline-block;font-size:10.5px;font-weight:900;letter-spacing:.7px;
+            text-transform:uppercase;color:var(--primary-dk);background:var(--foam);
+            border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:middle}
+
+  /* ── One swimmer's day ─────────────────────────────────────────── */
+  .ev-sw{border:1.5px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px}
+  .ev-sw > .nm{font-weight:900;color:var(--navy);font-size:15px;margin-bottom:8px}
+  .ev-row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;
+          padding:8px 0;border-top:1px solid var(--border)}
+  .ev-row:first-of-type{border-top:none}
+  .ev-row .l{min-width:0}
+  .ev-row .l b{font-size:14px;color:var(--text)}
+  .ev-row .l .d{display:block;font-size:12px;color:var(--text-2);margin-top:2px}
+  .ev-row .r{text-align:right;white-space:nowrap}
+  .ev-time{font-weight:900;font-size:16px;color:var(--navy);
+           font-variant-numeric:tabular-nums}
+
+  /* ── Where this family stands, in one word ─────────────────────── */
+  .stand{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;
+         background:var(--foam);margin-bottom:12px}
+  .stand .big{font-weight:900;font-size:16px;color:var(--navy)}
+  .stand .sub2{font-size:12.5px;color:var(--text-2);margin-top:2px}
+  .stand.good{background:var(--good-bg)}
+  .stand.good .big{color:var(--good-tx)}
+  .stand.wait{background:var(--warn-bg)}
+  .stand.wait .big{color:var(--warn-tx)}
+  .stand.owe{background:var(--stop-bg)}
+  .stand.owe .big{color:var(--stop-tx)}
+
+  .facts{font-size:14px}
+  .facts .f{display:flex;justify-content:space-between;gap:12px;padding:7px 0;
+            border-bottom:1px solid var(--border)}
+  .facts .f:last-child{border-bottom:none}
+  .facts .f span{color:var(--text-2)}
+  .facts .f b{text-align:right}
+  .quiet{font-size:13px;color:var(--text-2);line-height:1.5}
   /* The way between the two doors. A link, not a button, because it
      changes which question you are being asked rather than answering
      the one on screen. */
@@ -337,16 +393,48 @@
       <div class="msg" id="nextMsg"></div>
     </div>
 
+    <!-- SIX ROOMS. The order is the order the job is done in: where am I
+         up to, who is swimming, what do I owe, what happens on the day,
+         what have you told me, and talk to me. -->
     <div class="ptabs" role="tablist">
-      <button class="ptab on" id="pt-swim" role="tab" aria-selected="true"
+      <button class="ptab on" id="pt-entry" role="tab" aria-selected="true"
+              aria-controls="pane-entry">My entry</button>
+      <button class="ptab" id="pt-swim" role="tab" aria-selected="false"
               aria-controls="pane-swim">Swimmers</button>
       <button class="ptab" id="pt-pay" role="tab" aria-selected="false"
-              aria-controls="pane-pay">Pay</button>
+              aria-controls="pane-pay">Payment</button>
+      <button class="ptab" id="pt-events" role="tab" aria-selected="false"
+              aria-controls="pane-events">Events</button>
+      <button class="ptab" id="pt-news" role="tab" aria-selected="false"
+              aria-controls="pane-news">Notices<span class="tdot" id="newsDot"></span></button>
       <button class="ptab" id="pt-msg" role="tab" aria-selected="false"
-              aria-controls="pane-msg">Messages<span class="tdot" id="tabDot"></span></button>
+              aria-controls="pane-msg">Message<span class="tdot" id="tabDot"></span></button>
     </div>
 
-    <div class="pane" id="pane-swim" role="tabpanel" aria-labelledby="pt-swim">
+    <!-- ── Where this family stands ──────────────────────────────── -->
+    <div class="pane" id="pane-entry" role="tabpanel" aria-labelledby="pt-entry">
+      <div class="card">
+        <h2>Where you stand</h2>
+        <div class="stand" id="standBox">
+          <div>
+            <div class="big" id="standBig">—</div>
+            <div class="sub2" id="standSub"></div>
+          </div>
+        </div>
+        <div class="facts" id="entryFacts"></div>
+        <button class="btn" id="toPayBtn" style="display:none">Open the Payment tab</button>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+          <h2>The day itself</h2>
+        </div>
+        <div class="facts" id="meetFacts"></div>
+        <p class="quiet" id="meetNote" style="margin-top:10px"></p>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-swim" role="tabpanel" aria-labelledby="pt-swim" hidden>
     <div class="card">
       <h2>Swimmers</h2>
       <p class="lede" id="swLede">Nobody added yet.</p>
@@ -428,6 +516,30 @@
       <div id="payList"></div>
     </div>
     </div><!-- /pane-pay -->
+
+    <!-- ── On the day ───────────────────────────────────────────────
+         NOTHING HERE IS PROMISED. A heat, a lane, an event number and a
+         time are each drawn only when the database actually holds one.
+         No dash, no zero, no "pending" -- every one of those reads as a
+         number that is coming. -->
+    <div class="pane" id="pane-events" role="tabpanel" aria-labelledby="pt-events" hidden>
+      <div class="card">
+        <h2>Events</h2>
+        <p class="lede" id="evLede"></p>
+        <div id="evList"></div>
+        <p class="quiet" id="evNote" style="margin-top:12px"></p>
+      </div>
+    </div>
+
+    <!-- ── What the office has said ─────────────────────────────── -->
+    <div class="pane" id="pane-news" role="tabpanel" aria-labelledby="pt-news" hidden>
+      <div class="card">
+        <h2>Notices</h2>
+        <p class="lede">Anything the organisers need everybody to know. The newest
+          is at the top.</p>
+        <div id="newsList"></div>
+      </div>
+    </div>
 
     <!-- ── Talking to us ────────────────────────────────────────── -->
     <div class="pane" id="pane-msg" role="tabpanel" aria-labelledby="pt-msg" hidden>

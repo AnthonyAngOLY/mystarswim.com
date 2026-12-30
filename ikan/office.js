@@ -48,6 +48,7 @@
 
   var session = null;
   var settings = null;      // ikan_settings — only an admin may read it
+  var news = [];            // ikan_announcements — drafts included, for an admin
   var events = [];
   var groups = [];
   var rows = [];            // one per swimmer, with its account and entries
@@ -156,7 +157,8 @@
       api('/rest/v1/ikan_age_groups?select=*&order=sort_order.asc'),
       api('/rest/v1/ikan_swimmers?select=*,account:ikan_accounts(*),'
           + 'entries:ikan_entries(id,event_id,withdrawn_at)&order=created_at.desc'),
-      api('/rest/v1/ikan_payments?select=*,account:ikan_accounts(*)&order=created_at.desc')
+      api('/rest/v1/ikan_payments?select=*,account:ikan_accounts(*)&order=created_at.desc'),
+      api('/rest/v1/ikan_announcements?select=*&order=pinned.desc,created_at.desc')
     ]).then(function (res) {
       res.forEach(function (r) {
         if (!r.ok) throw new Error(reason(r, 'Could not read the entry list.'));
@@ -165,6 +167,7 @@
       groups   = res[1].body || [];
       rows     = res[2].body || [];
       payments = res[3].body || [];
+      news     = res[4].body || [];
       index();
     });
   }
@@ -546,19 +549,145 @@
     $('whoName').textContent = email || 'Office';
     show('s-desk');
     fillFilters();
-    drawSwitch(); drawTiles(); drawTable(); drawPayments();
+    drawSwitch(); drawTiles(); drawTable(); drawPayments(); drawNews(); drawPreview();
+  }
+
+
+  // ── Notices ───────────────────────────────────────────────────────
+  //
+  // A DRAFT IS INVISIBLE, NOT GREYED OUT. ikan_announcements_read is
+  // `using (published_at is not null)`, so an unpublished notice never
+  // reaches a parent's browser at all -- it is not hidden by a screen
+  // that a stray call could skip. Writing one is safe; publishing is
+  // the deliberate act, and it is one press.
+  //
+  // THE PREVIEW USES THE PARENT'S OWN .ann STYLES, copied into this
+  // page. Two stylesheets drifting apart is how an "alert" ends up
+  // looking like everything else on the phone it was written for.
+  var newsKind = 'info';
+
+  function annHtml(a, draft) {
+    var kind = (a.kind === 'alert' || a.kind === 'highlight') ? a.kind : 'info';
+    var when = a.published_at || a.created_at;
+    return '<div class="ann ' + kind + (draft ? ' draft' : '') + '">'
+      + '<div class="when">' + esc(when ? shortDate(String(when).slice(0, 10)) : 'Not published')
+      + (draft ? ' · DRAFT' : '') + '</div>'
+      + '<h3>' + esc(a.title || 'Untitled') + (a.pinned ? '<span class="pin">Pinned</span>' : '')
+      + '</h3><div class="body">' + esc(a.body || '') + '</div>';
+  }
+
+  function drawPreview() {
+    $('nPreview').innerHTML = annHtml({
+      title: $('nTitle').value || 'Your heading',
+      body: $('nBody').value || 'What it says will appear here.',
+      kind: newsKind, pinned: $('nPin').checked,
+      created_at: new Date().toISOString()
+    }, false) + '</div>';
+  }
+
+  function writeNotice(publish) {
+    var btn = publish ? $('nPub') : $('nDraft');
+    var title = String($('nTitle').value || '').trim();
+    var body = String($('nBody').value || '').trim();
+    say($('nMsg'), '');
+    if (title.length < 2) return say($('nMsg'), 'Give it a heading.', 'bad');
+    if (body.length < 2) return say($('nMsg'), 'A notice with no words is not a notice.', 'bad');
+    if (publish && !window.confirm('Publish "' + title + '"?\n\nEverybody with an entry '
+        + 'sees it the next time they open the portal. You can take it down again.')) return;
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_announcements', {
+      method: 'POST', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ title: title, body: body, kind: newsKind,
+                             pinned: $('nPin').checked,
+                             published_at: publish ? new Date().toISOString() : null })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
+      $('nTitle').value = ''; $('nBody').value = ''; $('nPin').checked = false;
+      drawPreview();
+      return loadNews().then(drawNews);
+    }).then(function () {
+      say($('nMsg'), publish ? 'Published.' : 'Saved as a draft. Nobody can see it yet.', 'ok');
+    }).catch(function (e) { busy(btn, false); say($('nMsg'), e.message, 'bad'); });
+  }
+
+  function setNotice(id, patch, done) {
+    say($('nMsg'), '');
+    api('/rest/v1/ikan_announcements?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(patch)
+    }).then(function (r) {
+      if (!r.ok) throw new Error(reason(r, 'Could not change that.'));
+      return loadNews().then(drawNews);
+    }).then(function () { say($('nMsg'), done, 'ok'); })
+      .catch(function (e) { say($('nMsg'), e.message, 'bad'); });
+  }
+
+  function loadNews() {
+    // An admin sees drafts as well, because _admin_all overrides the
+    // published-only policy. That is the whole point of a draft.
+    return api('/rest/v1/ikan_announcements?select=*&order=pinned.desc,created_at.desc')
+      .then(function (r) { news = (r.ok && r.body) || []; });
+  }
+
+  function drawNews() {
+    var box = $('nList');
+    if (!news.length) {
+      box.innerHTML = '<p class="sub">Nothing written yet.</p>';
+      return;
+    }
+    box.innerHTML = news.map(function (a) {
+      var live = !!a.published_at;
+      return annHtml(a, !live)
+        + '<div class="acts">'
+        + (live
+            ? '<button class="btn stop sm" data-unpub="' + esc(a.id) + '">Take it down</button>'
+            : '<button class="btn sm" data-pub="' + esc(a.id) + '">Publish</button>')
+        + (a.pinned
+            ? '<button class="btn ghost sm" data-unpin="' + esc(a.id) + '">Unpin</button>'
+            : '<button class="btn ghost sm" data-pin="' + esc(a.id) + '">Pin to top</button>')
+        + '</div></div>';
+    }).join('');
   }
 
   function tab(which) {
-    $('t-entries').setAttribute('aria-selected', which === 'entries');
-    $('t-money').setAttribute('aria-selected', which === 'money');
-    $('p-entries').hidden = which !== 'entries';
-    $('p-money').hidden = which !== 'money';
+    ['entries', 'money', 'news'].forEach(function (k) {
+      $('t-' + k).setAttribute('aria-selected', String(k === which));
+      $('p-' + k).hidden = k !== which;
+    });
   }
 
   $('out').addEventListener('click', signOut);
   $('t-entries').addEventListener('click', function () { tab('entries'); });
   $('t-money').addEventListener('click', function () { tab('money'); });
+  $('t-news').addEventListener('click', function () { tab('news'); });
+
+  // ── Writing a notice ──────────────────────────────────────────────
+  $('nKinds').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('.kind') : null;
+    if (!b) return;
+    newsKind = b.dataset.kind;
+    [].forEach.call($('nKinds').querySelectorAll('.kind'), function (x) {
+      x.className = 'kind' + (x === b ? ' on' : '');
+    });
+    drawPreview();
+  });
+  ['nTitle', 'nBody'].forEach(function (id) {
+    $(id).addEventListener('input', drawPreview);
+  });
+  $('nPin').addEventListener('change', drawPreview);
+  $('nPub').addEventListener('click', function () { writeNotice(true); });
+  $('nDraft').addEventListener('click', function () { writeNotice(false); });
+  $('nList').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.dataset.pub) setNotice(b.dataset.pub, { published_at: new Date().toISOString() },
+      'Published. Everybody with an entry can see it now.');
+    else if (b.dataset.unpub) setNotice(b.dataset.unpub, { published_at: null },
+      'Taken down. Nobody can see it any more.');
+    else if (b.dataset.pin) setNotice(b.dataset.pin, { pinned: true }, 'Pinned to the top.');
+    else if (b.dataset.unpin) setNotice(b.dataset.unpin, { pinned: false }, 'Unpinned.');
+  });
   ['q', 'fEvent', 'fGroup', 'fMoney'].forEach(function (id) {
     $(id).addEventListener('input', drawTable);
     $(id).addEventListener('change', drawTable);

@@ -24,6 +24,8 @@
   var swimmers = [];
   var status = null;      // ikan_my_status()
   var messages = [];
+  var news = [];          // ikan_announcements — published only, by policy
+  var program = [];       // ikan_program_items — locked only, by policy
   var picked = {};        // event code -> true, on the add form
 
   // ── Tiny helpers ──────────────────────────────────────────────────
@@ -396,9 +398,30 @@
 
   // ── Swimmers ──────────────────────────────────────────────────────
   function loadSwimmers() {
-    return api('/rest/v1/ikan_swimmers?select=*,ikan_entries(id,event_id,withdrawn_at)'
+    // heat_no, lane, result, result_ms and stroke come back null until
+    // somebody fills them in, and the Events room draws nothing at all
+    // for a null. That is the design: a dash or a "pending" reads as a
+    // number that is on its way.
+    return api('/rest/v1/ikan_swimmers?select=*,ikan_entries(id,event_id,withdrawn_at,'
+             + 'heat_no,lane,result,result_ms,stroke,program_item_id)'
              + '&withdrawn_at=is.null&order=swimmer_no.asc')
       .then(function (r) { swimmers = (r.ok && r.body) || []; });
+  }
+
+  // Only what the office has PUBLISHED. The policy on the table says so
+  // -- a draft is not greyed out here, it never arrives.
+  function loadNews() {
+    return api('/rest/v1/ikan_announcements?select=*'
+             + '&order=pinned.desc,published_at.desc')
+      .then(function (r) { news = (r.ok && r.body) || []; });
+  }
+
+  // Only once it is LOCKED, for the same reason: an order of events
+  // still being shuffled is not something to print in a parent's hand.
+  function loadProgram() {
+    return api('/rest/v1/ikan_program_items?select=id,order_no,event_id,sex,age_group_id'
+             + '&order=order_no.asc')
+      .then(function (r) { program = (r.ok && r.body) || []; });
   }
 
   // One call for everything the screen decides from. Six separate
@@ -415,7 +438,8 @@
   }
 
   function refresh() {
-    return Promise.all([loadSwimmers(), loadStatus(), loadMessages()])
+    return Promise.all([loadSwimmers(), loadStatus(), loadMessages(),
+                        loadNews(), loadProgram()])
       .then(drawPortal);
   }
 
@@ -461,11 +485,12 @@
   // THE CARD ITSELF STAYS ABOVE THE TABS, on every one of them. It is
   // the only thing on this page that says what to do next, and a parent
   // who has wandered onto Messages should not lose it.
-  var TABS = { swim: 'pane-swim', pay: 'pane-pay', msg: 'pane-msg' };
-  var tabNow = 'swim';
+  var TABS = { entry: 'pane-entry', swim: 'pane-swim', pay: 'pane-pay',
+               events: 'pane-events', news: 'pane-news', msg: 'pane-msg' };
+  var tabNow = 'entry';
 
   function tab(which) {
-    if (!TABS[which]) which = 'swim';
+    if (!TABS[which]) which = 'entry';
     tabNow = which;
     Object.keys(TABS).forEach(function (k) {
       var pane = $(TABS[k]), btn = $('pt-' + k);
@@ -473,6 +498,12 @@
       btn.className = 'ptab' + (k === which ? ' on' : '');
       btn.setAttribute('aria-selected', k === which ? 'true' : 'false');
     });
+    if (which === 'news') markNewsSeen();
+    // MY ENTRY IS THE NEXT STEP CARD, AT LENGTH. Showing both put the
+    // same sentence and the same button on the screen twice, which reads
+    // as the page having lost its place. The card stays on the other
+    // five rooms, where it is the reminder it was built to be.
+    $('nextCard').hidden = (which === 'entry');
     // A button offering to open the room you are standing in is noise,
     // so it goes while you are in it and comes back when you leave.
     var nb = $('nextBtn');
@@ -523,6 +554,9 @@
     drawNextStep();
     drawPay();
     drawSummary();
+    drawStanding();
+    drawEvents();
+    drawNews();
     drawMessages();
   }
 
@@ -802,6 +836,196 @@
     $('tabDot').className = 'tdot' + (unread ? ' on' : '');
   }
 
+  // ════════════════════════════════════════════════════════════════════
+  //  THE THREE READING ROOMS
+  //
+  //  One rule runs through all of them: NOTHING IS DRAWN FOR A NULL.
+  //  Not a dash, not a zero, not "pending", not "to be confirmed" --
+  //  every one of those reads as a number that is on its way, and the
+  //  whole point of these rooms is that they can exist before there is
+  //  anything in them without promising a thing.
+  // ════════════════════════════════════════════════════════════════════
+
+  // ── Where you stand, in one line a parent can act on ──────────────
+  function standing() {
+    var st = status || {};
+    var n = swimmers.length;
+    var due = st.due_cents || 0, paid = st.paid_cents || 0;
+    var owing = Math.max(0, due - paid);
+    var sent = (st.payments || []).filter(function (p) { return p.status === 'submitted'; });
+    var no = (st.payments || []).filter(function (p) { return p.status === 'rejected'; });
+
+    if (!n) return { tone: '', big: 'Nothing entered yet',
+      sub: 'Add a swimmer and the rest of this fills itself in.' };
+    if (owing === 0 && paid > 0) return { tone: 'good', big: 'All clear',
+      sub: 'Paid in full. Nothing more for you to do before the day.' };
+    if (sent.length) return { tone: 'wait', big: 'With us',
+      sub: 'We are checking your slip. Usually a day or so.' };
+    if (no.length) return { tone: 'owe', big: 'Slip not matched',
+      sub: 'Have a look at the note on the Payment tab, then send it again.' };
+    if (!st.submitted_at) return { tone: 'wait', big: 'Not finished',
+      sub: 'Confirm your list on the Swimmers tab and we will show you how to pay.' };
+    return { tone: 'owe', big: money(owing) + ' to pay',
+      sub: 'Quote ' + (st.reference || '') + ' on the transfer.' };
+  }
+
+  function drawStanding() {
+    var st = status || {}, w = standing();
+    $('standBox').className = 'stand' + (w.tone ? ' ' + w.tone : '');
+    $('standBig').textContent = w.big;
+    $('standSub').textContent = w.sub;
+
+    var f = [];
+    f.push(['Your account', st.reference || '—']);
+    f.push(['Swimmers entered', String(swimmers.length)]);
+    if (swimmers.length) {
+      f.push(['Entry fee', money(st.due_cents || 0)]);
+      f.push(['Paid so far', money(st.paid_cents || 0)]);
+    }
+    $('entryFacts').innerHTML = f.map(function (r) {
+      return '<div class="f"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
+    }).join('');
+    // Only when there is money to move. A button to a room with nothing
+    // in it for you is a button that teaches people to ignore buttons.
+    $('toPayBtn').style.display = (w.tone === 'owe') ? 'block' : 'none';
+
+    var m = [];
+    if (info && info.meet_date) m.push(['Date', longDate(info.meet_date)]);
+    if (info && info.report_time) m.push(['Reporting time', hhmm(info.report_time)]);
+    if (info && info.venue_name) m.push(['Where', info.venue_name]);
+    if (info && info.entries_close) m.push(['Entries close', longDate(info.entries_close)]);
+    $('meetFacts').innerHTML = m.map(function (r) {
+      return '<div class="f"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
+    }).join('');
+    $('meetNote').textContent = (info && info.venue_note) || '';
+  }
+
+  function hhmm(t) {
+    var p = String(t || '').split(':');
+    if (p.length < 2) return String(t || '');
+    var h = Number(p[0]), ap = h < 12 ? 'am' : 'pm';
+    var h12 = h % 12; if (!h12) h12 = 12;
+    return h12 + ':' + p[1] + ap;
+  }
+
+  // ── What happens on the day ───────────────────────────────────────
+  function swimTime(ms) {
+    if (!ms || ms <= 0) return '';
+    var cs = Math.round(ms / 10);            // hundredths
+    var mins = Math.floor(cs / 6000);
+    var secs = Math.floor((cs % 6000) / 100);
+    var rest = cs % 100;
+    var two = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (mins ? mins + ':' + two(secs) : String(secs)) + '.' + two(rest);
+  }
+
+  var RESULT_WORD = { finished: 'Swam', did_not_finish: 'Did not finish',
+                      no_show: 'Did not start' };
+
+  function orderNoFor(e) {
+    if (!e.program_item_id) return null;
+    var it = program.filter(function (x) { return x.id === e.program_item_id; })[0];
+    return it ? it.order_no : null;
+  }
+
+  function drawEvents() {
+    var box = $('evList');
+    if (!swimmers.length) {
+      $('evLede').textContent = 'Nobody entered yet.';
+      box.innerHTML = '';
+      $('evNote').textContent = 'Add a swimmer and their events will show here.';
+      return;
+    }
+    $('evLede').textContent = 'What each of your swimmers is entered in.';
+    var anyDetail = false;
+    box.innerHTML = swimmers.map(function (sw) {
+      var live = (sw.ikan_entries || []).filter(function (e) { return !e.withdrawn_at; });
+      var rows = live.map(function (e) {
+        var label = eventByIdLabel(e.event_id) || 'Event';
+        var ev = (info.events || []).filter(function (x) { return x.id === e.event_id; })[0];
+        // Left: what they are swimming, and the facts about the day that
+        // actually exist. Each one is omitted entirely when it is null.
+        var bits = [];
+        var ord = orderNoFor(e);
+        if (ord != null) { bits.push('Event ' + ord); anyDetail = true; }
+        if (e.heat_no != null) { bits.push('Heat ' + e.heat_no); anyDetail = true; }
+        if (e.lane != null) { bits.push('Lane ' + e.lane); anyDetail = true; }
+        if (e.stroke) { bits.push(esc(e.stroke)); anyDetail = true; }
+
+        // Right: the time if there is one, otherwise the result word if
+        // there is one, otherwise the quiet "Entered".
+        var t = swimTime(e.result_ms);
+        var right;
+        if (t) { right = '<span class="ev-time">' + esc(t) + '</span>'; anyDetail = true; }
+        else if (e.result) {
+          right = '<span class="pill ' + (e.result === 'finished' ? '' : 'mute') + '">'
+            + esc(RESULT_WORD[e.result] || e.result) + '</span>';
+          anyDetail = true;
+        } else {
+          right = '<span class="chip">Entered</span>';
+        }
+        return '<div class="ev-row"><div class="l"><b>' + esc(label) + '</b>'
+          + (ev ? '<span class="d">' + ev.distance_m + ' m'
+                  + (bits.length ? ' · ' + bits.join(' · ') : '') + '</span>'
+                : (bits.length ? '<span class="d">' + bits.join(' · ') + '</span>' : ''))
+          + '</div><div class="r">' + right + '</div></div>';
+      }).join('');
+      return '<div class="ev-sw"><div class="nm">' + esc(sw.full_name) + '</div>'
+        + (rows || '<p class="hint">No events chosen yet.</p>') + '</div>';
+    }).join('');
+
+    // THE HONEST SENTENCE. It says what is not here; it does not say
+    // when it will be, because nobody has promised a date and a portal
+    // that invents one is a portal the office then has to answer for.
+    $('evNote').textContent = anyDetail ? ''
+      : 'Heats, lanes and the order of events are not drawn yet. When they are, '
+        + 'they appear here.';
+  }
+
+  // ── What the office has said ──────────────────────────────────────
+  var NEWS_SEEN = 'ikan.news.seen.v1';
+
+  function newestNews() {
+    var t = 0;
+    news.forEach(function (a) {
+      var at = Date.parse(a.published_at || a.created_at || 0) || 0;
+      if (at > t) t = at;
+    });
+    return t;
+  }
+
+  function markNewsSeen() {
+    try { localStorage.setItem(NEWS_SEEN, String(newestNews())); } catch (e) {}
+    $('newsDot').className = 'tdot';
+  }
+
+  function drawNews() {
+    var box = $('newsList');
+    if (!news.length) {
+      box.innerHTML = '<p class="hint">Nothing yet. Anything the organisers need '
+        + 'everybody to know will appear here.</p>';
+      $('newsDot').className = 'tdot';
+      return;
+    }
+    box.innerHTML = news.map(function (a) {
+      var kind = (a.kind === 'alert' || a.kind === 'highlight') ? a.kind : 'info';
+      var when = a.published_at || a.created_at;
+      return '<div class="ann ' + kind + '">'
+        + '<div class="when">' + esc(shortDate(String(when).slice(0, 10))) + '</div>'
+        + '<h3>' + esc(a.title) + (a.pinned ? '<span class="pin">Pinned</span>' : '') + '</h3>'
+        + '<div class="body">' + esc(a.body) + '</div></div>';
+    }).join('');
+
+    // The dot is "since you last looked", kept on this phone. A read
+    // receipt on a notice board would be a row per parent per notice,
+    // for nothing anybody would ever read.
+    var seen = 0;
+    try { seen = Number(localStorage.getItem(NEWS_SEEN) || 0) || 0; } catch (e) {}
+    var fresh = newestNews() > seen;
+    $('newsDot').className = 'tdot' + (fresh && tabNow !== 'news' ? ' on' : '');
+    if (tabNow === 'news') markNewsSeen();
+  }
+
   function sendMessage() {
     var btn = $('msgBtn'), body = String($('msgBody').value || '').trim();
     say($('msgMsg'), '');
@@ -940,6 +1164,10 @@
   Object.keys(TABS).forEach(function (k) {
     $('pt-' + k).addEventListener('click', function () { tab(k); });
   });
+  // The summary's own Pay link, and the standing box's prompts, all go
+  // through tab() rather than scrolling: there is nothing below to
+  // scroll to any more.
+  $('toPayBtn').addEventListener('click', function () { tab('pay'); });
   $('toSwimBtn').addEventListener('click', function () { tab('swim'); });
   $('swDob').addEventListener('change', drawAge);
   $('swDob').addEventListener('input', drawAge);

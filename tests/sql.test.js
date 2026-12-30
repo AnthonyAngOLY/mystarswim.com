@@ -6407,6 +6407,98 @@ const FILES = [
                  : `update _test_state set app_user = null`);
     } },
 
+  // ── The portal's six rooms ──────────────────────────────────────────
+  //
+  // Five of them were already served by the schema. This file adds the
+  // three columns the other two need -- and the point of the probe is
+  // the policies, which were already right and are the reason a room
+  // can exist before there is anything in it.
+  { file: 'supabase_ikan_portal_rooms.sql',
+    probe: () => {
+      const asAnon2 = (sql) => q(`begin; set local role anon; ${sql}; rollback;`);
+
+      // ── 1. An announcement has a weight, and only three ──────────
+      q(`insert into ikan_announcements (title, body, kind, published_at)
+           values ('Parking', 'Use the side gate.', 'highlight', now())`);
+      if (q(`select kind from ikan_announcements where title = 'Parking'`) !== 'highlight')
+        throw new Error('kind did not stick');
+      let refused = false;
+      try { q(`insert into ikan_announcements (title, body, kind)
+                 values ('X', 'Y', 'URGENT!!!')`); }
+      catch (e) { refused = true; }
+      if (!refused)
+        throw new Error('any word at all is accepted as a kind, so the portal has no '
+          + 'fixed set of styles to draw');
+      if (q(`select pinned::text from ikan_announcements where title = 'Parking'`) !== 'false')
+        throw new Error('pinned does not default to false');
+
+      // ── 2. A DRAFT IS INVISIBLE, not greyed out ──────────────────
+      // This is the whole "do not promise what we do not have" rule,
+      // and it lives here rather than in a screen.
+      q(`insert into ikan_announcements (title, body) values ('Draft', 'Not ready.')`);
+      const seen = q(`begin; set local role authenticated;
+        set local request.jwt.claims = '{"app_metadata":{}}';
+        select coalesce(string_agg(title, ','), '(none)') from ikan_announcements;
+        rollback;`);
+      if (/Draft/.test(seen))
+        throw new Error('a signed-in parent can read an unpublished announcement: ' + seen);
+      if (!/Parking/.test(seen))
+        throw new Error('a published announcement is not readable by a parent: ' + seen);
+
+      // ── 3. A time is arithmetic, not a string ────────────────────
+      const cols = q(`select string_agg(column_name || ':' || data_type, ', '
+                                        order by column_name)
+                        from information_schema.columns
+                       where table_name = 'ikan_entries'
+                         and column_name in ('result_ms', 'stroke')`);
+      if (!/result_ms:integer/.test(cols))
+        throw new Error('result_ms is not a number, so no time can be sorted or '
+          + 'compared: ' + cols);
+      if (!/stroke:text/.test(cols)) throw new Error('no stroke column: ' + cols);
+
+      // ── 4. The heat, the lane and the running order already existed
+      // Adding a second place to keep them would be the bug.
+      const had = q(`select string_agg(column_name, ', ' order by column_name)
+                       from information_schema.columns
+                      where table_name = 'ikan_entries'
+                        and column_name in ('heat_no','lane','result','program_item_id')`);
+      if (had !== 'heat_no, lane, program_item_id, result')
+        throw new Error('the entry no longer carries heat, lane, result and its '
+          + 'programme item: ' + had);
+
+      // ── 5. An unlocked programme is invisible too ────────────────
+      const ev = q(`select id from ikan_events where code = 'kick'`);
+      q(`insert into ikan_program_items (order_no, event_id, sex)
+           values (901, '${ev}', 'mixed')`);
+      const prog = q(`begin; set local role authenticated;
+        set local request.jwt.claims = '{"app_metadata":{}}';
+        select count(*)::text from ikan_program_items where order_no = 901;
+        rollback;`);
+      if (prog !== '0')
+        throw new Error('a parent can see an unlocked programme item, so the Events '
+          + 'room would print a heat that is still being moved around');
+      q(`update ikan_program_items set locked_at = now() where order_no = 901`);
+      const after = q(`begin; set local role authenticated;
+        set local request.jwt.claims = '{"app_metadata":{}}';
+        select count(*)::text from ikan_program_items where order_no = 901;
+        rollback;`);
+      if (after !== '1')
+        throw new Error('locking the programme did not make it readable: ' + after);
+
+      // ── 6. And none of it reaches the anon key ───────────────────
+      for (const t of ['ikan_announcements', 'ikan_program_items']) {
+        let shut = false;
+        try { asAnon2(`select count(*) from ${t}`); }
+        catch (e) { shut = /permission denied/i.test(e.message); }
+        if (!shut)
+          throw new Error('anon can read ' + t + ' -- the anon key is printed in '
+            + 'every page we serve');
+      }
+
+      q(`delete from ikan_program_items where order_no = 901;
+         delete from ikan_announcements where title in ('Parking', 'Draft')`);
+    } },
+
   { file: 'supabase_ikan_payment.sql',
     probe: () => {
       const one = (sql) => q(sql);

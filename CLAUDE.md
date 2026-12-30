@@ -616,40 +616,82 @@ The way in with a test OTP is *Forgotten your password?*, which is the
 code path, and it ends where every code path ends — at *choose a
 password*.
 
-### The portal is three rooms, not one scroll
+### The portal is six rooms, not one scroll
 
-*Swimmers · Pay · Messages.* The Next step card said **"the details are
-just below"** and the details were below the swimmer list *and* the
-whole add-a-swimmer form, so a parent who had just finished entering a
-child scrolled past a blank form to find the bank account. "Just below"
-was a lie the page told.
+**My entry · Swimmers · Payment · Events · Notices · Message.** It began
+as one scroll: the Next step card said *"the details are just below"*
+and the details were below the swimmer list **and** the whole
+add-a-swimmer form, so a parent who had just entered a child scrolled
+past a blank form to find the bank account. "Just below" was a lie the
+page told.
 
-**The Next step card stays above the tabs, on every one of them.** It is
-the only thing on the page that says what to do next, and a parent who
-has wandered onto Messages should not lose it. Its button opens the room
-it is talking about, and hides itself while you are standing in that
-room — a button offering to take you where you already are is noise.
-Confirming the swimmer list lands you on Pay, because *"show me how to
-pay"* that leaves you where you were is a button that did not do what it
-said.
+The order is the order the job is done in — where am I up to, who is
+swimming, what do I owe, what happens on the day, what have you told me,
+talk to me — and **My entry is where you land**, because the first
+question anybody arriving has is what they still have to do.
 
-**The Pay room always has something in it.** Before the list is
-confirmed there are no bank details to show, so `paySoon` says which
-step is missing and offers the way back. A tab that opens on nothing
-reads as broken.
+**Six do not fit on one phone row, and a strip that scrolls sideways
+hides the rooms nobody scrolled to.** `.ptabs` is a grid: three and
+three on a phone, one row from 560px up. The suite checks all six are on
+screen, that no label is truncated mid-word, that the page does not
+scroll sideways and that the rows never exceed two.
 
-**The unread dot rides the tab, not the heading inside it.** A reply
-that lands while the parent is looking at Swimmers is a reply nobody
-sees.
+**Nothing is drawn for a null.** Not a dash, not a zero, not "pending",
+not "TBC" — every one of those reads as a number on its way, and the
+whole point of these rooms is that they can exist before there is
+anything in them without promising a thing. The Events room prints a
+heat, a lane, an event number, a stroke or a time **only** where the
+database holds one, and its empty sentence says what is missing without
+naming a date, because nobody has promised one. A test asserts each of
+those five words never appears.
 
-**The summary card went with the list it summarises**, not with the
-money — it is a record of what was entered, and its Print button belongs
-beside the swimmers it prints.
+**That rule is enforced in the database, not in a screen**, and it
+already was before any of this:
 
-`.ptab` is `flex:1` and nothing else: no fixed widths, no horizontal
-scroll. The suite checks the row does not wrap and the document does not
-exceed the viewport, because three tabs is the most this can hold before
-something has to give.
+```
+ikan_announcements_read  ... using (published_at is not null)
+ikan_program_read        ... using (locked_at is not null)
+```
+
+A draft notice and an unlocked programme are not greyed out in a
+parent's browser — they never arrive. Which is why writing a notice is
+safe and publishing is the deliberate act.
+
+**The Next step card rides all five other rooms and not My entry**,
+which is that card at length: showing both put the same sentence and the
+same button on screen twice. Its button opens the room it names and
+hides itself while you are in it. Confirming the swimmer list lands you
+on Payment, because *"show me how to pay"* that leaves you where you
+were is a button that did not do what it said.
+
+**The Payment room always has something in it.** Before the list is
+confirmed there are no bank details, so `paySoon` names the missing step
+and offers the way back. A tab that opens on nothing reads as broken.
+
+**Where you stand is a word, not a number**: *All clear · With us · Slip
+not matched · Not finished · RM 120 to pay*. The Payment button under it
+appears only when there is money to move — a button to a room with
+nothing in it for you teaches people to ignore buttons.
+
+**Two dots, two meanings.** Messages uses `status.unread`, which is a
+real per-account count. Notices uses "newest published, against what
+this phone last saw", kept in `localStorage` — a read receipt on a
+notice board would be a row per parent per notice, for something nobody
+would ever read.
+
+**A time is milliseconds, never a string.** `ikan_entries.result_ms`.
+1:02.45 kept as text cannot be sorted, compared or totalled, and
+somebody will want to. `swimTime()` is the only place it becomes words.
+
+**An announcement has three weights and no more** — info, highlight,
+alert — because a palette with eleven colours in it is one where nothing
+stands out. The office's preview uses the parent's own `.ann` styles,
+copied into `office.html`: two stylesheets drifting apart is how an
+alert ends up looking like everything else on the phone it was written
+for. A test fails if the three stop drawing three distinct colours.
+
+**Taking a notice down is `published_at = null`, never a delete** — the
+same rule as everywhere else here.
 
 ### 300 is a scarcity line, not a bolt on the door
 

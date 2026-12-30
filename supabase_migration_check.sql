@@ -947,6 +947,11 @@ select part, action, state, name, detail
     --                                    trigger had been refusing the 301st
     --                                    swimmer; now only the office's own
     --                                    switch closes sign-ups.
+    --     supabase_ikan_portal_rooms.sql the same database: the three columns
+    --                                    the portal's six rooms needed -- an
+    --                                    announcement's weight, and a swim's
+    --                                    time and stroke. Everything else those
+    --                                    rooms read already existed.
     --
     --   a repair whose fix now lives in the file it repaired:
     --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql
