@@ -6031,6 +6031,41 @@ const FILES = [
                  : `update _test_state set app_user = null`);
     } },
 
+  // ── The three events, as the portal reads them ──────────────────────
+  //
+  // The seed is the only thing that writes these rows, and nobody runs a
+  // seed twice, so a wording change made on the pages never reached the
+  // database: the public page said "lap" and the portal said "length"
+  // about the same swim. Then the 50 turned out not to be two of
+  // anything — it is swum in the 50 m pool — and that had already gone
+  // out on a poster.
+  { file: 'supabase_ikan_event_blurbs.sql',
+    probe: () => {
+      const blurb = (code) => q(`select blurb from ikan_events where code = '${code}'`);
+      const doit = blurb('doit');
+      if (/two lap|two length|lengths/i.test(doit))
+        throw new Error('the 50 m still reads as more than one lap: ' + doit);
+      if (!/50 m pool/.test(doit))
+        throw new Error('the 50 m blurb does not name the pool it is swum in, so '
+          + '"one lap" reads as 25 m: ' + doit);
+      for (const c of ['kick', 'swim'])
+        if (/length/i.test(blurb(c)))
+          throw new Error(c + ' still says "length" while the pages say "lap"');
+
+      // Re-runnable, and it does not disturb anything else on the row.
+      const before = q(`select label || '|' || distance_m from ikan_events order by code`);
+      q(fs.readFileSync(path.join(WORK, 'supabase_ikan_event_blurbs.sql'), 'utf8'));
+      if (q(`select label || '|' || distance_m from ikan_events order by code`) !== before)
+        throw new Error('running it again changed a label or a distance');
+
+      // The seed must agree with it, or a fresh install starts wrong and
+      // the next person to run the schema undoes this file.
+      q(fs.readFileSync(path.join(WORK, 'supabase_ikan_schema.sql'), 'utf8'));
+      if (blurb('doit') !== doit)
+        throw new Error('re-running the schema seed puts the old wording back, so the '
+          + 'seed and this correction disagree');
+    } },
+
   { file: 'supabase_ikan_payment.sql',
     probe: () => {
       const one = (sql) => q(sql);

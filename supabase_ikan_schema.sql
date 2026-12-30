@@ -126,12 +126,17 @@ create table if not exists ikan_events (
 );
 
 insert into ikan_events (code, label, distance_m, sort_order, blurb) values
+  -- A lap is one crossing of the pool, which is the word a parent who has
+  -- never been to a meet reads correctly. The 50 is swum in the 50 m pool:
+  -- one lap, no turn. The meet does not run on a single pool, and writing
+  -- it as though it did is how a two-lap 50 reached a printed poster.
   ('kick','Ikan Kick!',25,1,
-   'One length, kicking, holding the kickboard handed out at the start. Any kick. No fins.'),
+   'One lap, kicking, holding the kickboard handed out at the start. Any kick. No fins.'),
   ('swim','Ikan Swim!',25,2,
-   'One length unassisted. Any stroke at all. No board and no equipment.'),
+   'One lap unassisted. Any stroke at all. No board and no equipment.'),
   ('doit','Ikan Race!',50,3,
-   'Two lengths from the block or the deck, one recognisable stroke, without stopping.')
+   'One lap of the 50 m pool, from the block or the deck. One recognisable stroke, '
+   'without stopping, and no turn.')
 on conflict (code) do update
   set label = excluded.label, distance_m = excluded.distance_m,
       blurb = excluded.blurb, sort_order = excluded.sort_order;

@@ -78,8 +78,8 @@ post without the caption.
 > **Ikan Swim! — 25 m swim.** One lap on their own. Any stroke at all,
 > including sidestroke. No board, no equipment.
 >
-> **Ikan Race! — 50 m.** Two laps from the block or the deck, one
-> recognisable stroke, without stopping.
+> **Ikan Race! — 50 m.** One lap of the 50 m pool, from the block or the
+> deck. One recognisable stroke, without stopping — and no turn.
 >
 > The fee is the same whether they swim one or all three, and a
 > finisher medal comes with each one they complete.
@@ -161,7 +161,8 @@ post without the caption.
 >
 > • Ikan Kick! — 25 m, kicking, with a board we provide. No fins.
 > • Ikan Swim! — 25 m on their own. Any stroke at all. No equipment.
-> • Ikan Race! — 50 m from the block or deck, one stroke, without stopping.
+> • Ikan Race! — 50 m, one lap of the 50 m pool. From the block or deck,
+>   one stroke, without stopping. No turn.
 >
 > Every swimmer gets an Ikan Do It! swim cap and a finisher medal for
 > each event they complete. For Ikan Kick! and Ikan Swim!, a Water

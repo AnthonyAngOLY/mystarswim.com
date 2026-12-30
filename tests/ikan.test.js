@@ -300,9 +300,9 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     age_as_of: '2027-01-01', capacity: 300, places_left: 300,
     registration_open: true, contact_phone: '+60123666488',
     events: [
-      { id: 'e1', code: 'kick', label: 'Ikan Kick!', distance_m: 25, blurb: 'One length, kicking.' },
-      { id: 'e2', code: 'swim', label: 'Ikan Swim!', distance_m: 25, blurb: 'One length unassisted.' },
-      { id: 'e3', code: 'doit', label: 'Ikan Race!', distance_m: 50, blurb: 'Two lengths, no stopping.' }
+      { id: 'e1', code: 'kick', label: 'Ikan Kick!', distance_m: 25, blurb: 'One lap, kicking.' },
+      { id: 'e2', code: 'swim', label: 'Ikan Swim!', distance_m: 25, blurb: 'One lap unassisted.' },
+      { id: 'e3', code: 'doit', label: 'Ikan Race!', distance_m: 50, blurb: 'One lap of the 50 m pool, no turn.' }
     ],
     age_groups: [{ label: '6 & under', min_age: 0, max_age: 6 },
                  { label: '7–8', min_age: 7, max_age: 8 },

@@ -901,6 +901,11 @@ select part, action, state, name, detail
     --     supabase_ikan_payment.sql      the same database: confirming an entry,
     --                                    the slips bucket, and the one call the
     --                                    portal draws itself from.
+    --     supabase_ikan_event_blurbs.sql the same database: the three events as
+    --                                    the portal reads them. The 50 is swum
+    --                                    in the 50 m pool, so it is one lap and
+    --                                    no turn -- which had already gone out
+    --                                    on a poster as two.
     --
     --   a repair whose fix now lives in the file it repaired:
     --     supabase_fix_signin_grants.sql         supabase_parent_signin_guard.sql

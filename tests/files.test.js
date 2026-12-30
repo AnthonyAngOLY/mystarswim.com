@@ -571,6 +571,46 @@ step('the roster offers Amend to every role the database accepts', () => {
       + 'HR administrator has lost the screen again');
 });
 
+// ── The 50 is one lap, because it is swum in the 50 m pool ─────────────
+// This went out. The website, the infopack, the A4 poster and a Facebook
+// card all said the 50 m was "two laps", because the copy had been
+// written as though the meet ran on one 25 m pool. It does not. For a
+// novice meet the turn is the frightening part of a 50, so inventing one
+// is not a wording slip — it is the thing a parent decides on.
+//
+// Checked here rather than by eye because the same sentence is repeated
+// in six files and a database seed, and the last time one of them drifted
+// nobody noticed until the images had been posted.
+step('nothing describes the 50 m as more than one lap', () => {
+  const FACES = ['ikan/index.html', 'print/ikan-social.html', 'print/ikan-poster-a4.html',
+                 'print/ikan-infopack.html', 'social/facebook-launch.md',
+                 'supabase_ikan_schema.sql', 'supabase_ikan_event_blurbs.sql'];
+  const bad = [];
+  for (const f of FACES) {
+    const src = read(f);
+    // The blurb file names the wrong shapes on purpose, inside the query
+    // that reports them, so only prose counts there.
+    const prose = f === 'supabase_ikan_event_blurbs.sql'
+      ? src.split('-- ─── Confirm')[0] : src;
+    for (const m of prose.match(/\btwo\s+(laps?|lengths?)\b/gi) || [])
+      bad.push(f + ' says "' + m + '"');
+  }
+  if (bad.length) throw new Error(bad.join('; '));
+});
+
+step('and every one of them says which pool the 50 is swum in', () => {
+  // A bare "one lap" is not the correction: on a 25 m pool one lap is 25 m.
+  // Naming the pool is what makes the sentence true on its own.
+  const bad = [];
+  for (const f of ['ikan/index.html', 'print/ikan-social.html', 'print/ikan-poster-a4.html',
+                   'print/ikan-infopack.html', 'social/facebook-launch.md',
+                   'supabase_ikan_schema.sql', 'supabase_ikan_event_blurbs.sql'])
+    if (!/50 m pool/.test(read(f))) bad.push(f);
+  if (bad.length)
+    throw new Error(bad.join(', ') + ' describe the 50 without naming the pool it is '
+      + 'swum in, so "one lap" reads as 25 m to anyone who assumes one pool');
+});
+
 // ── An archived branch has to reach past the selector ──────────────────
 // Archiving CENTRO used to take the tag out of the picker at the top and
 // change nothing else: its pools went on feeding the weekly grid, its
