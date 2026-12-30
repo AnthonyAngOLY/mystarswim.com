@@ -6227,6 +6227,54 @@ const FILES = [
           + 'seed and this correction disagree');
     } },
 
+  // ── Handing somebody the keys to the meet ───────────────────────────
+  //
+  // THE FAILURE THIS GUARDS IS THE ONE THAT LOOKS LIKE SUCCESS. A bare
+  // update to '{"ikan_role":"admin"}' sets the claim AND throws away
+  // `provider` and `providers` -- so the account can no longer sign in
+  // at all, on the very account you have just given full read and write
+  // over every family in the meet. The file merges; this proves it.
+  { file: 'supabase_ikan_make_admin.sql',
+    probe: () => {
+      // The fixture seeds the signed-in user this file needs, so by the
+      // time the probe runs the file has already installed against it.
+      const uid = '77777777-7777-7777-7777-777777777777';
+      const run = () => q(fs.readFileSync(
+        path.join(WORK, 'supabase_ikan_make_admin.sql'), 'utf8'));
+
+      const meta = () => q(`select raw_app_meta_data::text from auth.users
+                             where id = '${uid}'`);
+      if (q(`select raw_app_meta_data->>'ikan_role' from auth.users
+              where id = '${uid}'`) !== 'admin')
+        throw new Error('the claim was not written: ' + meta());
+      if (!/"provider"\s*:\s*"phone"/.test(meta()))
+        throw new Error('it replaced the metadata instead of merging into it, so the '
+          + 'account it just promoted can no longer sign in: ' + meta());
+      if (!/"providers"/.test(meta()))
+        throw new Error('providers was dropped: ' + meta());
+
+      // Twice in a row. A tool that can only be run once is one that will
+      // be run a second time and do something else.
+      run();
+      if (!/"provider"\s*:\s*"phone"/.test(meta()) ||
+          q(`select raw_app_meta_data->>'ikan_role' from auth.users
+              where id = '${uid}'`) !== 'admin')
+        throw new Error('running it again changed what it had already set: ' + meta());
+
+      // A number nobody has signed in with must stop, loudly, rather than
+      // quietly promoting nobody and reporting success.
+      const edited = fs.readFileSync(path.join(WORK, 'supabase_ikan_make_admin.sql'), 'utf8')
+        .replace("'60125243477'", "'60000000000'");
+      let refused = false;
+      try { q(edited); } catch (e) { refused = true; }
+      if (!refused)
+        throw new Error('a phone number with no auth user behind it was accepted, so '
+          + 'a typo reads as success and nobody can get in');
+
+      // Left in place: the fixture put it there, and the migration check
+      // two entries down installs this file again.
+    } },
+
   // ── The entry list, until there is a screen for it ──────────────────
   //
   // Read-only, so what can go wrong is that it does not RUN: a column

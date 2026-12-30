@@ -474,6 +474,18 @@ alter table admin_employees add column if not exists status text;
 alter table branches add column if not exists terms_content text;
 alter table credit_purchases add column if not exists created_at timestamptz default now();
 alter table auth.users add column if not exists raw_app_meta_data jsonb default '{}'::jsonb;
+alter table auth.users add column if not exists last_sign_in_at timestamptz;
+
+-- THE PRECONDITION supabase_ikan_make_admin.sql STATES: somebody has
+-- signed in on the portal once, which is what creates the auth user.
+-- That file refuses outright when the number is not there -- rightly, or
+-- a typo would read as success and nobody could get in -- so without
+-- this row it cannot be installed here at all, and a tool that is only
+-- ever checked by reading is the thing this suite exists to stop.
+insert into auth.users (id, phone, raw_app_meta_data)
+select '77777777-7777-7777-7777-777777777777', '60125243477',
+       '{"provider":"phone","providers":["phone"]}'::jsonb
+ where not exists (select 1 from auth.users where phone = '60125243477');
 
 -- ── invoice_lines, as the app actually writes it ───────────────────────
 -- This table had `qty` and `unit_price`, and the live one has neither.

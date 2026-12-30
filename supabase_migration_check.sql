@@ -929,6 +929,10 @@ select part, action, state, name, detail
     --     supabase_ikan_payment.sql      the same database: confirming an entry,
     --                                    the slips bucket, and the one call the
     --                                    portal draws itself from.
+    --     supabase_ikan_make_admin.sql   the same database, and a tool: it writes
+    --                                    ikan_role onto one auth user, which is
+    --                                    what the office screen reads. Edited and
+    --                                    run per person, so it has no marker.
     --     supabase_ikan_who_entered.sql  the same database, and read-only: the
     --                                    entry list, because there is no
     --                                    organiser screen yet. The role exists
