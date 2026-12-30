@@ -29,7 +29,7 @@
   // ── Tiny helpers ──────────────────────────────────────────────────
   function $(id) { return document.getElementById(id); }
   function show(id) {
-    ['s-phone', 's-code', 's-pass', 's-you', 's-portal'].forEach(function (s) {
+    ['s-login', 's-register', 's-code', 's-pass', 's-you', 's-portal'].forEach(function (s) {
       $(s).classList.toggle('on', s === id);
     });
     window.scrollTo(0, 0);
@@ -198,20 +198,30 @@
   }
 
   // ── Sign in ───────────────────────────────────────────────────────
-  function sendCode() {
-    var btn = $('sendBtn'), raw = String($('phone').value || '').trim();
+  // ONE CODE PATH, TWO DOORS INTO IT. Registering and having forgotten a
+  // password are the same six digits and the same "choose a password"
+  // afterwards -- the only difference is which box the number was typed
+  // in. Keeping it one function is what stops the two drifting into two
+  // behaviours that then have to be kept in step by hand.
+  function sendCode(fromLogin) {
+    var btn = fromLogin ? $('forgotBtn') : $('sendBtn');
+    var box = fromLogin ? $('phone') : $('regPhone');
+    var out = fromLogin ? $('phoneMsg') : $('regMsg');
+    var raw = String(box.value || '').trim();
     var phone = e164(raw), digits = phone.replace(/\D/g, '');
-    say($('phoneMsg'), '');
+    say(out, '');
     // ANYTHING THAT IS NOT A NUMBER IS REFUSED HERE, in words, rather
     // than passed on for Supabase to answer with "Invalid phone number
     // format (E.164 required)" -- which is a true sentence and a useless
     // one to a parent holding a phone.
-    if (!raw) return say($('phoneMsg'), 'Please type your mobile number.');
+    if (!raw) return say(out, fromLogin
+      ? 'Type your mobile number above and we will send you a code.'
+      : 'Please type your mobile number.');
     if (/[^0-9+\-()\s]/.test(raw))
-      return say($('phoneMsg'), 'That has letters or symbols in it. '
+      return say(out, 'That has letters or symbols in it. '
         + 'A mobile number is digits, and a + if it is not Malaysian.');
     if (digits.length < 10 || digits.length > 15)
-      return say($('phoneMsg'), 'That is ' + digits.length + ' digits. '
+      return say(out, 'That is ' + digits.length + ' digits. '
         + 'A Malaysian mobile number is 10 or 11, like 012 345 6789.');
     busy(btn, true, 'Sending…');
     api('/auth/v1/otp', { method: 'POST', body: JSON.stringify({ phone: phone }) })
@@ -222,15 +232,19 @@
           if (/E\.?164|invalid phone/i.test(m))
             m = 'That number was not accepted. Type it as 012 345 6789, '
               + 'or with + and the country code if it is not Malaysian.';
-          return say($('phoneMsg'), m || 'Could not send a code just now.');
+          return say(out, m || 'Could not send a code just now.');
         }
         window.__ikanPhone = phone;
         $('codeLede').textContent = 'We sent six digits to ' + phone
           + '. It is good for five minutes.';
+        // Where "Use a different number" goes back to, so somebody who
+        // mistyped lands on the door they came in by rather than the
+        // other one.
+        window.__ikanCameFrom = fromLogin ? 's-login' : 's-register';
         show('s-code');
         $('code').focus();
       })
-      .catch(function (e) { busy(btn, false); say($('phoneMsg'), e.message); });
+      .catch(function (e) { busy(btn, false); say(out, e.message); });
   }
 
   function verifyCode() {
@@ -325,7 +339,7 @@
         return;
       }
       return api('/rest/v1/ikan_accounts?select=*&limit=1').then(function (r2) {
-        if (!r2.ok) { clearSession(); show('s-phone'); return; }
+        if (!r2.ok) { clearSession(); show('s-login'); return; }
         account = (r2.body && r2.body[0]) || null;
         if (!account) { show('s-you'); $('yourName').focus(); return; }
         return refresh();
@@ -780,16 +794,38 @@
   $('pass').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') signInWithPassword();
   });
-  $('sendBtn').addEventListener('click', sendCode);
+  $('forgotBtn').addEventListener('click', function () { sendCode(true); });
+  $('sendBtn').addEventListener('click', function () { sendCode(false); });
+  $('regPhone').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') sendCode(false);
+  });
+  // The two doors. The number already typed comes along, because being
+  // sent to the other screen with an empty box reads as having lost it.
+  $('toRegBtn').addEventListener('click', function () {
+    if ($('phone').value && !$('regPhone').value) $('regPhone').value = $('phone').value;
+    say($('regMsg'), ''); show('s-register'); $('regPhone').focus();
+  });
+  $('toLogBtn').addEventListener('click', function () {
+    if ($('regPhone').value && !$('phone').value) $('phone').value = $('regPhone').value;
+    say($('phoneMsg'), ''); show('s-login'); $('phone').focus();
+  });
   $('verifyBtn').addEventListener('click', verifyCode);
   $('passBtn').addEventListener('click', savePassword);
   $('pw2').addEventListener('keydown', function (e) { if (e.key === 'Enter') savePassword(); });
-  $('backBtn').addEventListener('click', function () { show('s-phone'); });
+  $('backBtn').addEventListener('click', function () {
+    show(window.__ikanCameFrom || 's-login');
+  });
+
+  // Arriving from the public page's Register now button, which links
+  // ./app.html#register. Anything else lands on Log in, because after
+  // the first week most people coming here have already entered somebody
+  // and only want to look at what they entered.
+  if (String(window.location.hash || '').toLowerCase() === '#register') show('s-register');
   $('saveYouBtn').addEventListener('click', saveYou);
   $('addBtn').addEventListener('click', addSwimmer);
   $('swDob').addEventListener('change', drawAge);
   $('swDob').addEventListener('input', drawAge);
-  $('outBtn').addEventListener('click', function () { clearSession(); show('s-phone'); });
+  $('outBtn').addEventListener('click', function () { clearSession(); show('s-login'); });
   $('slipBtn').addEventListener('click', sendSlip);
   $('msgBtn').addEventListener('click', sendMessage);
   $('printBtn').addEventListener('click', function () { window.print(); });
@@ -801,7 +837,7 @@
     (info && info.events || []).forEach(function (e) { eventsById[e.id] = e.label; });
     loadSession();
     if (session && session.access_token) {
-      afterSignIn().catch(function () { clearSession(); show('s-phone'); });
+      afterSignIn().catch(function () { clearSession(); show('s-login'); });
     }
   });
 })();

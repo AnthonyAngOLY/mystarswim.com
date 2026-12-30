@@ -523,10 +523,32 @@ one `update` and no deploy.
 three now agree with the words, which they did not between 23 and 26
 December. Nothing needs redrawing.
 
-### One login page, and where it sends you
+### Two doors, one corridor
 
-The meet has **one** way in: `ikan.mystarswim.com/app`, a mobile number
-and a password.
+The portal has **two entrances and one path behind them**.
+
+**Register** — `/app#register`, which is where every *Register now*
+button on the public page points. A mobile number and nothing else. It
+asks for no password, because asking somebody to type one before they
+have an account is a question with no answer; the empty box on the
+combined screen it replaced was read as a required one.
+
+**Log in** — `/app`, the default, because after the first week most
+people arriving have already entered somebody and only want to look.
+A number, a password, and *Forgotten your password?* beside it.
+
+Each screen carries a link to the other, and **the number already typed
+goes with it** — being sent to the other door with an empty box reads as
+having lost what you just typed, and people retype it wrong.
+
+Behind both: `sendCode()` is one function. Registering and having
+forgotten a password are the same six digits and the same *choose a
+password* afterwards; the only difference is which box the number came
+from. Two functions would be two behaviours to keep in step by hand.
+
+`#register` is read once, when the page loads. A hash change on a
+document already open does not re-run it — which is why the test for
+that door loads a fresh page rather than setting `location.hash`.
 
 **A code is how you get in, not how you sign in.** Leave the password
 empty and the page sends six digits — and a code always ends at *choose

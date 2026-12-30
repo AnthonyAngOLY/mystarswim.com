@@ -30,6 +30,8 @@
 
 const { launch, offline } = require('./browser');
 const path = require('path');
+const fs = require('fs');
+const read = (f) => fs.readFileSync(path.resolve(__dirname, '..', f), 'utf8');
 
 const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
 
@@ -379,11 +381,15 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
   await step('a number that is not a number is refused in English', async () => {
     const { ctx, p } = await openApp('Asia/Kuala_Lumpur');
     const said = [];
+    // The register door is where a number is typed with no password
+    // beside it, so that is where this refusal has to read well.
+    await p.click('#toRegBtn');
+    await p.waitForTimeout(200);
     for (const typed of ['60125243477=123456', 'call me', '']) {
-      await p.fill('#phone', typed);
+      await p.fill('#regPhone', typed);
       await p.click('#sendBtn');
       await p.waitForTimeout(250);
-      said.push((await p.locator('#phoneMsg').textContent()).trim());
+      said.push((await p.locator('#regMsg').textContent()).trim());
     }
     await ctx.close();
     said.forEach((m, i) => {
@@ -459,10 +465,12 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       entries_close: '2027-01-23', entry_fee_cents: 12000
     }));
 
-    await p.goto('file://' + path.resolve(__dirname, '..', 'ikan', 'app.html'),
+    // In through the register door, which is where a first-timer lands
+    // from the public page's Register now button.
+    await p.goto('file://' + path.resolve(__dirname, '..', 'ikan', 'app.html') + '#register',
                  { waitUntil: 'domcontentloaded' });
     await p.waitForTimeout(400);
-    await p.fill('#phone', '0125243477');
+    await p.fill('#regPhone', '0125243477');
     await p.click('#sendBtn');
     await p.waitForTimeout(300);
     await p.fill('#code', '123456');
@@ -577,12 +585,63 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.route('**/rest/v1/ikan_payments**', r => json(r, []));
     await p.route('**/rpc/ikan_my_status', r => json(r, { account_no: 9, due_cents: 0,
       paid_cents: 0, payments: [], unread: 0, entry_fee_cents: 12000 }));
-    await p.goto(APP, { waitUntil: 'domcontentloaded' });
+    await p.goto(APP + (o.hash || ''), { waitUntil: 'domcontentloaded' });
     await p.waitForTimeout(400);
     return p;
   };
   const onScreen = (p) => p.evaluate(() =>
     [...document.querySelectorAll('.scr')].filter(x => x.classList.contains('on')).map(x => x.id));
+
+  await step('two doors: Register now opens the first-time one', async () => {
+    // The public page's Register now links ./app.html#register. If that
+    // hash stops being read, the button still works and still goes
+    // somewhere sensible -- which is exactly why it would not be noticed.
+    const plain = await loginPage({ goodPassword: false, admin: false });
+    if (!(await onScreen(plain)).includes('s-login'))
+      throw new Error('arriving with no hash did not land on Log in: '
+        + (await onScreen(plain)).join(','));
+    await plain.close();
+
+    const links = read('ikan/index.html').match(/app\.html#register/g) || [];
+    if (links.length < 3)
+      throw new Error('the public page has ' + links.length + ' Register now buttons '
+        + 'pointing at the register door; it had three');
+
+    // A FRESH LOAD, not a hash change on the page already open: moving
+    // from app.html to app.html#register is a same-document navigation,
+    // so nothing re-runs and the test would be reading the old screen.
+    const p = await loginPage({ goodPassword: false, admin: false, hash: '#register' });
+    if (!(await onScreen(p)).includes('s-register'))
+      throw new Error('#register did not open the first-time screen: '
+        + (await onScreen(p)).join(','));
+    await p.close();
+  });
+
+  await step('the register door asks for no password at all', async () => {
+    // Asking somebody to type a password before they have an account is
+    // a question with no answer, and the empty box on the old combined
+    // screen was read as a required one.
+    const p = await loginPage({ goodPassword: false, admin: false, hash: '#register' });
+    const boxes = await p.locator('#s-register input[type=password]').count();
+    if (boxes) throw new Error('the register screen asks for a password it cannot have');
+    await p.close();
+  });
+
+  await step('and the number typed comes with you through the other door', async () => {
+    // Being sent to the other screen with an empty box reads as having
+    // lost what you just typed, and people retype it wrong.
+    const p = await loginPage({ goodPassword: false, admin: false });
+    await p.fill('#phone', '0125243477');
+    await p.click('#toRegBtn');
+    await p.waitForTimeout(250);
+    if ((await p.locator('#regPhone').inputValue()) !== '0125243477')
+      throw new Error('the number was dropped on the way to Register');
+    await p.click('#toLogBtn');
+    await p.waitForTimeout(250);
+    if (!(await onScreen(p)).includes('s-login'))
+      throw new Error('the way back to Log in does not work');
+    await p.close();
+  });
 
   await step('a number and a password sign in without sending anything', async () => {
     const p = await loginPage({ goodPassword: true, admin: false });
@@ -618,7 +677,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
   await step('a code always ends in choosing a password', async () => {
     const p = await loginPage({ goodPassword: false, admin: false });
     await p.fill('#phone', '0125243477');
-    await p.click('#sendBtn');
+    await p.click('#forgotBtn');
     await p.waitForTimeout(400);
     await p.fill('#code', '123456');
     await p.click('#verifyBtn');
@@ -634,7 +693,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
   await step('and that password is checked before it is saved', async () => {
     const p = await loginPage({ goodPassword: false, admin: false });
     await p.fill('#phone', '0125243477');
-    await p.click('#sendBtn'); await p.waitForTimeout(300);
+    await p.click('#forgotBtn'); await p.waitForTimeout(300);
     await p.fill('#code', '123456');
     await p.click('#verifyBtn'); await p.waitForTimeout(400);
     await p.fill('#pw1', 'short'); await p.fill('#pw2', 'short');

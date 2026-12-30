@@ -56,6 +56,12 @@
   .msg.warn{background:var(--warn-bg);border:1px solid var(--warn-bd);color:var(--warn-tx)}
   .scr{display:none}
   .scr.on{display:block}
+  /* The way between the two doors. A link, not a button, because it
+     changes which question you are being asked rather than answering
+     the one on screen. */
+  .alt{display:flex;flex-wrap:wrap;gap:4px 18px;justify-content:center;margin-top:14px}
+  .linkish{background:none;border:none;padding:4px;font:inherit;font-size:13.5px;
+           font-weight:800;color:var(--primary-dk);cursor:pointer;text-decoration:underline}
 
   .age{margin-top:6px;font-size:13.5px;font-weight:800;color:var(--deep);
        background:var(--foam);border-radius:9px;padding:7px 11px;display:none}
@@ -161,19 +167,42 @@
 <div class="wrap">
 
   <!-- ── 1. Your number ─────────────────────────────────────────── -->
-  <section class="scr on card" id="s-phone">
-    <h2 id="phoneHd">Sign in</h2>
-    <p class="lede" id="phoneLede">Your mobile number and your password.
-      First time here? Leave the password empty and we will send you a code.</p>
+  <!-- ── 1a. Coming back ─────────────────────────────────────────
+       The default, because after the first week most people arriving
+       here have already entered somebody and only want to look. -->
+  <section class="scr on card" id="s-login">
+    <h2>Log in</h2>
+    <p class="lede">Your mobile number and your password.</p>
     <label for="phone">Your mobile number</label>
     <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="012 345 6789" />
     <label for="pass">Password</label>
-    <input id="pass" type="password" autocomplete="current-password" placeholder="Leave empty for a code" />
+    <input id="pass" type="password" autocomplete="current-password" />
+    <button class="btn" id="inBtn">Log in</button>
+    <div class="alt">
+      <button class="linkish" id="forgotBtn">Forgotten your password?</button>
+      <button class="linkish" id="toRegBtn">First time here? Register</button>
+    </div>
+    <div class="msg" id="phoneMsg"></div>
+  </section>
+
+  <!-- ── 1b. First time ──────────────────────────────────────────
+       No password field at all. Asking somebody to invent one before
+       they have an account is asking a question with no answer, and the
+       empty box on the old combined screen was read as a required one. -->
+  <section class="scr card" id="s-register">
+    <h2>Register a swimmer</h2>
+    <p class="lede">Start with your mobile number. We send you a six-digit code,
+      and you choose a password straight after — so this is the only time
+      you wait for a text.</p>
+    <label for="regPhone">Your mobile number</label>
+    <input id="regPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="012 345 6789" />
     <p class="hint">Malaysian numbers can be typed any way you like.
       Outside Malaysia, start with + and your country code.</p>
-    <button class="btn" id="inBtn">Sign in</button>
-    <button class="btn ghost" id="sendBtn">First time, or forgotten it — send me a code</button>
-    <div class="msg" id="phoneMsg"></div>
+    <button class="btn" id="sendBtn">Send me a code</button>
+    <div class="alt">
+      <button class="linkish" id="toLogBtn">Entered before? Log in</button>
+    </div>
+    <div class="msg" id="regMsg"></div>
   </section>
 
   <!-- ── 2. The code ────────────────────────────────────────────── -->
