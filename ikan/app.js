@@ -452,6 +452,36 @@
     $('addBtn').disabled = !!shut;
   }
 
+  // ── Three rooms, not one scroll ───────────────────────────────────
+  //
+  // The Next step card said "the details are just below" and the details
+  // were below the swimmer list AND the add-a-swimmer form. They are a
+  // tab away now, and the card's button opens it.
+  //
+  // THE CARD ITSELF STAYS ABOVE THE TABS, on every one of them. It is
+  // the only thing on this page that says what to do next, and a parent
+  // who has wandered onto Messages should not lose it.
+  var TABS = { swim: 'pane-swim', pay: 'pane-pay', msg: 'pane-msg' };
+  var tabNow = 'swim';
+
+  function tab(which) {
+    if (!TABS[which]) which = 'swim';
+    tabNow = which;
+    Object.keys(TABS).forEach(function (k) {
+      var pane = $(TABS[k]), btn = $('pt-' + k);
+      pane.hidden = k !== which;
+      btn.className = 'ptab' + (k === which ? ' on' : '');
+      btn.setAttribute('aria-selected', k === which ? 'true' : 'false');
+    });
+    // A button offering to open the room you are standing in is noise,
+    // so it goes while you are in it and comes back when you leave.
+    var nb = $('nextBtn');
+    if (nb.dataset.go) nb.style.display = (nb.dataset.go === which) ? 'none' : 'block';
+    // Opening a tab puts you at its top. Carrying the old tab's scroll
+    // over lands somebody in the middle of a form they have not seen.
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+  }
+
   function drawPortal() {
     show('s-portal');
     $('hello').textContent = account.full_name ? 'Hello, ' + account.full_name : 'Your entry';
@@ -508,6 +538,7 @@
     card.className = 'card step-card';
     btn.style.display = 'none';
     btn.onclick = null;
+    delete btn.dataset.go;
     say($('nextMsg'), '');
 
     if (!n) {
@@ -554,8 +585,14 @@
     }
     $('nextKicker').textContent = 'Next step';
     $('nextTitle').textContent = 'Pay ' + money(due) + ' and send us the slip';
-    $('nextText').textContent = 'The details are just below. Quote ' + (st.reference || '')
+    // "Just below" was a lie: the details were below the swimmer list and
+    // the add-a-swimmer form. They are one tap away instead.
+    $('nextText').textContent = 'Quote ' + (st.reference || '')
       + ' on the transfer so we can match it.';
+    btn.textContent = 'Open the Pay tab';
+    btn.dataset.go = 'pay';
+    btn.style.display = (tabNow === 'pay') ? 'none' : 'block';
+    btn.onclick = function () { tab('pay'); };
   }
 
   function submitEntry() {
@@ -567,7 +604,9 @@
     }).then(function (r) {
       busy(btn, false);
       if (!r.ok) return say($('nextMsg'), reason(r, 'Could not save that just now.'));
-      return refresh();
+      // Straight to the money. "Show me how to pay" that leaves you where
+      // you were is a button that did not do what it said.
+      return refresh().then(function () { tab('pay'); });
     }).catch(function (e) { busy(btn, false); say($('nextMsg'), e.message); });
   }
 
@@ -613,7 +652,18 @@
     var st = status || {};
     var on = !!st.submitted_at && swimmers.length > 0;
     $('payCard').style.display = on ? '' : 'none';
-    if (!on) return;
+    // A TAB THAT OPENS ON NOTHING READS AS BROKEN. Before the list is
+    // confirmed there are no bank details to show, so the pane says why
+    // and offers the way back rather than sitting empty.
+    $('paySoon').style.display = on ? 'none' : '';
+    if (!on) {
+      $('paySoonText').textContent = swimmers.length
+        ? 'Check the names and events, then confirm the list. The amount, the '
+          + 'reference and where to send it appear here the moment you do.'
+        : 'Add a swimmer first. Once there is somebody to pay for, the amount and '
+          + 'the bank details appear here.';
+      return;
+    }
 
     var owing = Math.max(0, (st.due_cents || 0) - (st.paid_cents || 0));
     $('payAmount').textContent = money(owing);
@@ -747,6 +797,9 @@
     }
     var unread = (status && status.unread) || 0;
     $('unreadDot').style.display = unread ? 'inline-block' : 'none';
+    // And on the tab, or a reply that lands while the parent is looking
+    // at Swimmers is a reply nobody ever sees.
+    $('tabDot').className = 'tdot' + (unread ? ' on' : '');
   }
 
   function sendMessage() {
@@ -884,6 +937,10 @@
   if (String(window.location.hash || '').toLowerCase() === '#register') show('s-register');
   $('saveYouBtn').addEventListener('click', saveYou);
   $('addBtn').addEventListener('click', addSwimmer);
+  Object.keys(TABS).forEach(function (k) {
+    $('pt-' + k).addEventListener('click', function () { tab(k); });
+  });
+  $('toSwimBtn').addEventListener('click', function () { tab('swim'); });
   $('swDob').addEventListener('change', drawAge);
   $('swDob').addEventListener('input', drawAge);
   $('outBtn').addEventListener('click', function () { clearSession(); show('s-login'); });

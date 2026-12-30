@@ -83,6 +83,29 @@
   .msg.warn{background:var(--warn-bg);border:1px solid var(--warn-bd);color:var(--warn-tx)}
   .scr{display:none}
   .scr.on{display:block}
+
+  /* ── The portal's three rooms ──────────────────────────────────────
+     Swimmers, Pay and Messages used to be one scroll: the Next step card
+     said "the details are just below" and the details were below the
+     swimmer list AND the add-a-swimmer form, which is not "just". Three
+     tabs, in the order the job is done.
+
+     flex:1 and nothing else -- no fixed widths, no horizontal scroll.
+     At 360px that is about 108px a tab, which holds "Messages" at this
+     size with room to spare. */
+  .ptabs{display:flex;gap:6px;margin-top:14px}
+  .ptab{flex:1;min-width:0;background:#fff;border:1.5px solid var(--border);
+        border-radius:999px;padding:9px 6px;font:inherit;font-size:14px;font-weight:800;
+        color:var(--primary-dk);cursor:pointer;white-space:nowrap;overflow:hidden;
+        text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+  .ptab.on{background:var(--navy);border-color:var(--navy);color:#fff}
+  .ptab:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  /* A reply that arrives while the parent is on another tab is a reply
+     nobody sees. The dot rides the tab, not the heading inside it. */
+  .ptab .tdot{display:none;width:7px;height:7px;border-radius:50%;
+              background:var(--coral,#FB7185);margin-left:5px;vertical-align:middle}
+  .ptab .tdot.on{display:inline-block}
+  .pane[hidden]{display:none}
   /* The way between the two doors. A link, not a button, because it
      changes which question you are being asked rather than answering
      the one on screen. */
@@ -314,6 +337,16 @@
       <div class="msg" id="nextMsg"></div>
     </div>
 
+    <div class="ptabs" role="tablist">
+      <button class="ptab on" id="pt-swim" role="tab" aria-selected="true"
+              aria-controls="pane-swim">Swimmers</button>
+      <button class="ptab" id="pt-pay" role="tab" aria-selected="false"
+              aria-controls="pane-pay">Pay</button>
+      <button class="ptab" id="pt-msg" role="tab" aria-selected="false"
+              aria-controls="pane-msg">Messages<span class="tdot" id="tabDot"></span></button>
+    </div>
+
+    <div class="pane" id="pane-swim" role="tabpanel" aria-labelledby="pt-swim">
     <div class="card">
       <h2>Swimmers</h2>
       <p class="lede" id="swLede">Nobody added yet.</p>
@@ -348,7 +381,29 @@
       <div class="msg" id="addMsg"></div>
     </div>
 
+    <!-- ── Your entry, on one sheet ──────────────────────────────── -->
+    <div class="card" id="sumCard" style="display:none">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+        <h2>Your entry summary</h2>
+        <button class="btn ghost sm" id="printBtn">Print / save</button>
+      </div>
+      <p class="lede">Not a receipt — a record of what you have entered. We issue a
+        receipt once the payment is confirmed.</p>
+      <div id="sumBody"></div>
+    </div>
+    </div><!-- /pane-swim -->
+
     <!-- ── Paying ────────────────────────────────────────────────── -->
+    <div class="pane" id="pane-pay" role="tabpanel" aria-labelledby="pt-pay" hidden>
+    <!-- Shown in place of the bank details until the list is confirmed.
+         A tab that opens on nothing reads as broken, so this pane always
+         has something in it. -->
+    <div class="card" id="paySoon" style="display:none">
+      <h2>Pay</h2>
+      <p class="lede" id="paySoonText"></p>
+      <button class="btn ghost" id="toSwimBtn">Back to the swimmers</button>
+    </div>
+
     <div class="card" id="payCard" style="display:none">
       <h2>Pay</h2>
       <p class="lede">Transfer the amount below, then upload the slip. We confirm
@@ -372,19 +427,10 @@
 
       <div id="payList"></div>
     </div>
-
-    <!-- ── Your entry, on one sheet ──────────────────────────────── -->
-    <div class="card" id="sumCard" style="display:none">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
-        <h2>Your entry summary</h2>
-        <button class="btn ghost sm" id="printBtn">Print / save</button>
-      </div>
-      <p class="lede">Not a receipt — a record of what you have entered. We issue a
-        receipt once the payment is confirmed.</p>
-      <div id="sumBody"></div>
-    </div>
+    </div><!-- /pane-pay -->
 
     <!-- ── Talking to us ────────────────────────────────────────── -->
+    <div class="pane" id="pane-msg" role="tabpanel" aria-labelledby="pt-msg" hidden>
     <div class="card" id="msgCard">
       <h2>Messages <span id="unreadDot" class="dot" style="display:none"></span></h2>
       <p class="lede">Anything at all — a change of events, a name spelt wrong, a
@@ -395,6 +441,7 @@
       <button class="btn ghost" id="msgBtn">Send</button>
       <div class="msg" id="msgMsg"></div>
     </div>
+    </div><!-- /pane-msg -->
 
     <p class="foot">Questions? <a href="tel:+60123666488">+6012 366 6488</a> ·
       <a href="./">Back to the event page</a></p>

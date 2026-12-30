@@ -616,6 +616,41 @@ The way in with a test OTP is *Forgotten your password?*, which is the
 code path, and it ends where every code path ends — at *choose a
 password*.
 
+### The portal is three rooms, not one scroll
+
+*Swimmers · Pay · Messages.* The Next step card said **"the details are
+just below"** and the details were below the swimmer list *and* the
+whole add-a-swimmer form, so a parent who had just finished entering a
+child scrolled past a blank form to find the bank account. "Just below"
+was a lie the page told.
+
+**The Next step card stays above the tabs, on every one of them.** It is
+the only thing on the page that says what to do next, and a parent who
+has wandered onto Messages should not lose it. Its button opens the room
+it is talking about, and hides itself while you are standing in that
+room — a button offering to take you where you already are is noise.
+Confirming the swimmer list lands you on Pay, because *"show me how to
+pay"* that leaves you where you were is a button that did not do what it
+said.
+
+**The Pay room always has something in it.** Before the list is
+confirmed there are no bank details to show, so `paySoon` says which
+step is missing and offers the way back. A tab that opens on nothing
+reads as broken.
+
+**The unread dot rides the tab, not the heading inside it.** A reply
+that lands while the parent is looking at Swimmers is a reply nobody
+sees.
+
+**The summary card went with the list it summarises**, not with the
+money — it is a record of what was entered, and its Print button belongs
+beside the swimmers it prints.
+
+`.ptab` is `flex:1` and nothing else: no fixed widths, no horizontal
+scroll. The suite checks the row does not wrap and the document does not
+exceed the viewport, because three tabs is the most this can hold before
+something has to give.
+
 ### 300 is a scarcity line, not a bolt on the door
 
 The poster says *limited to 300 swimmers* to make a parent enter this

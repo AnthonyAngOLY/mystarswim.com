@@ -605,6 +605,11 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.fill('#pw2', 'kolam2027');
     await p.click('#passBtn');
     await p.waitForTimeout(700);
+    // The portal is three rooms now and Pay is not the one you land in.
+    // Opening it here keeps every assertion below about the bank block
+    // rather than about which tab is showing.
+    await p.click('#pt-pay');
+    await p.waitForTimeout(300);
     return { ctx, p };
   };
 
@@ -698,7 +703,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.route('**/rest/v1/ikan_settings**', r => json(r, o.admin ? [{ id: true }] : []));
     await p.route('**/rest/v1/ikan_accounts**', r => json(r,
       [{ id: 'acc-9', account_no: 9, full_name: 'Somebody Else', phone: '+60100000000' }]));
-    await p.route('**/rest/v1/ikan_swimmers**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_swimmers**', r => json(r, o.swimmers || []));
     await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
     // The office reads these the moment an admin lands on it. Without
     // them the catch-all hands back {}, the desk throws on {}.map, and
@@ -707,8 +712,9 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.route('**/rest/v1/ikan_events**', r => json(r, []));
     await p.route('**/rest/v1/ikan_age_groups**', r => json(r, []));
     await p.route('**/rest/v1/ikan_payments**', r => json(r, []));
-    await p.route('**/rpc/ikan_my_status', r => json(r, { account_no: 9, due_cents: 0,
-      paid_cents: 0, payments: [], unread: 0, entry_fee_cents: 12000 }));
+    await p.route('**/rpc/ikan_my_status', r => json(r, Object.assign(
+      { account_no: 9, due_cents: 0, paid_cents: 0, payments: [], unread: 0,
+        entry_fee_cents: 12000 }, o.status || {})));
     await p.goto(APP + (o.hash || ''), { waitUntil: 'domcontentloaded' });
     await p.waitForTimeout(400);
     return p;
@@ -811,6 +817,114 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     if (!(await onScreen(p)).includes('s-pass'))
       throw new Error('a code let somebody straight in without setting a password: '
         + (await onScreen(p)).join(','));
+    await p.close();
+  });
+
+  // ── The portal is three rooms, not one scroll ──────────────────────
+  //
+  // "The details are just below" was not true: the bank details were
+  // below the swimmer list AND the add-a-swimmer form. They are a tab
+  // away now.
+  const MIDWAY = {
+    swimmers: [{ id: 's1', swimmer_no: 1, full_name: 'ZZ Loh Jin Tung',
+                 dob: '2013-04-02', sex: 'boy',
+                 ikan_entries: [{ id: 'x', event_id: 'e1', withdrawn_at: null }] }],
+    status: { account_no: 5, reference: 'IK2701-0005', due_cents: 12000,
+              paid_cents: 0, locked: false, submitted_at: '2026-12-31T02:00:00Z',
+              pay_to: { bank_name: 'Maybank', account_name: 'STAR SWIM SDN. BHD.',
+                        account_no: '558172787025' } }
+  };
+
+  const portal = async (o) => {
+    const p = await loginPage(Object.assign({ goodPassword: true, admin: false }, o));
+    await p.fill('#phone', '011 3579 2468');
+    await p.fill('#pass', 'Renang2027');
+    await p.click('#inBtn');
+    await p.waitForTimeout(700);
+    return p;
+  };
+  const shown = (p) => p.evaluate(() =>
+    ['pane-swim', 'pane-pay', 'pane-msg'].filter(id => !document.getElementById(id).hidden));
+
+  await step('the portal splits the swimmers from the money', async () => {
+    const p = await portal(MIDWAY);
+    if (!(await onScreen(p)).includes('s-portal'))
+      throw new Error('never reached the portal: ' + (await onScreen(p)).join(','));
+    for (const id of ['pt-swim', 'pt-pay', 'pt-msg'])
+      if (!(await p.locator('#' + id).isVisible()))
+        throw new Error('the portal has no ' + id + ' tab');
+
+    // One room at a time, and Swimmers is the one you land in.
+    let open = await shown(p);
+    if (open.length !== 1 || open[0] !== 'pane-swim')
+      throw new Error('landing on the portal shows ' + JSON.stringify(open));
+
+    await p.click('#pt-pay');
+    await p.waitForTimeout(250);
+    open = await shown(p);
+    if (open.length !== 1 || open[0] !== 'pane-pay')
+      throw new Error('tapping Pay shows ' + JSON.stringify(open));
+    // The bank block must actually be IN the Pay room, not merely
+    // further down the one scroll it used to share with everything else.
+    const where = await p.evaluate(() =>
+      document.getElementById('payCard').closest('.pane').id);
+    if (where !== 'pane-pay')
+      throw new Error('the Pay card sits in ' + where);
+    const swimIn = await p.evaluate(() =>
+      document.getElementById('addCard').closest('.pane').id);
+    if (swimIn !== 'pane-swim')
+      throw new Error('the add-a-swimmer form sits in ' + swimIn);
+
+    await p.click('#pt-msg');
+    await p.waitForTimeout(250);
+    open = await shown(p);
+    if (open.length !== 1 || open[0] !== 'pane-msg')
+      throw new Error('tapping Messages shows ' + JSON.stringify(open));
+    await p.close();
+  });
+
+  await step('and the Next step card carries you to the right room', async () => {
+    const p = await portal(MIDWAY);
+    const btn = p.locator('#nextBtn');
+    if (!(await btn.isVisible()))
+      throw new Error('the Next step card offers no way through to the money');
+    await btn.click();
+    await p.waitForTimeout(300);
+    const open = await shown(p);
+    if (open[0] !== 'pane-pay')
+      throw new Error('the Next step button opened ' + JSON.stringify(open));
+    // A button offering the room you are standing in is noise.
+    if (await btn.isVisible())
+      throw new Error('the button still offers to open the tab you are already on');
+    await p.close();
+  });
+
+  await step('the Next step card stays above every tab', async () => {
+    // It is the only thing on this page that says what to do next. A
+    // parent who wandered onto Messages should not lose it.
+    const p = await portal(MIDWAY);
+    for (const t of ['pt-pay', 'pt-msg', 'pt-swim']) {
+      await p.click('#' + t);
+      await p.waitForTimeout(200);
+      if (!(await p.locator('#nextCard').isVisible()))
+        throw new Error('the Next step card disappeared on ' + t);
+    }
+    await p.close();
+  });
+
+  await step('the three tabs fit a phone without a sideways scroll', async () => {
+    const p = await portal(MIDWAY);
+    const over = await p.evaluate(() => ({
+      doc: document.documentElement.scrollWidth, win: window.innerWidth,
+      wrapped: (() => { const r = document.querySelector('.ptabs').getBoundingClientRect();
+                        const t = document.getElementById('pt-swim').getBoundingClientRect();
+                        return r.height > t.height + 4; })()
+    }));
+    if (over.doc > over.win)
+      throw new Error('the portal scrolls sideways at ' + over.win + 'px: '
+        + over.doc + 'px wide');
+    if (over.wrapped)
+      throw new Error('the tab row wrapped onto a second line');
     await p.close();
   });
 
