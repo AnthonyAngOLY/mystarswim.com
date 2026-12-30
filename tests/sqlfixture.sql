@@ -414,6 +414,15 @@ create table if not exists pools (
   name text, branch_id uuid, location_id uuid, capacity integer,
   is_active boolean not null default true);
 
+-- The shop's catalogue. Shaped from the live table, which no migration in
+-- this repository creates -- it was made in the dashboard, so the columns
+-- here are the ones a live PATCH actually meets.
+create table if not exists products (
+  id uuid primary key default gen_random_uuid(),
+  name text not null, price numeric, sku text, image_url text, description text,
+  sort_order integer default 1, is_active boolean default true,
+  created_at timestamptz default now());
+
 create table if not exists invoices (
   id uuid primary key default gen_random_uuid(),
   invoice_number text, account_id uuid, account_name text, account_phone text,

@@ -7762,6 +7762,296 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
     await page.waitForTimeout(100);
   });
 
+  // ══════════════════════════════════════════════════════════════════════
+  // WHOSE STOCK IT IS
+  //
+  // Half the shelf is SwimRev's, sold on their behalf for a margin. The
+  // catalogue could not tell that apart from Star Swim's own stock at all
+  // — the only clue was recognising the SKU — so a sale and a commission
+  // looked like the same row.
+  //
+  // The pairing is the part worth testing. The database refuses a
+  // consignment with no consignor and own stock that carries one, so a
+  // screen that sends either half on its own produces a refused save and
+  // an edit that silently did nothing.
+  // ══════════════════════════════════════════════════════════════════════
+
+  // A FRESH ROOT EVERY TIME. The filters are component state, so rendering
+  // the same element into the same root reuses the instance and carries the
+  // last test's filter into the next one — which showed up as "only two of
+  // the three products are here" three steps later.
+  const mountProducts = () => page.evaluate(() => {
+    const old = document.getElementById('pr-host');
+    if (old) { try { window.__prRoot.unmount(); } catch (_) {} old.remove(); }
+    const host = document.createElement('div'); host.id = 'pr-host';
+    document.body.appendChild(host);
+    const root = (window.__prRoot = ReactDOM.createRoot(host));
+    window.__prodCalls = [];
+    const P = [
+      { id: 'p1', name: 'Junior PU Swim Cap', sku: 'JSC001-BLK', price: 15, is_active: true,
+        supply_type: 'consignment', consignor: 'SwimRev', category: 'Caps' },
+      { id: 'p2', name: 'Active Swim Fins 27-29', sku: 'SF2729-TFGB', price: 58, is_active: true,
+        supply_type: 'own', consignor: null, category: 'Fins' },
+      { id: 'p3', name: 'Baby Swim Diaper', sku: null, price: 5, is_active: true,
+        supply_type: 'own', consignor: null, category: null }
+    ];
+    root.render(React.createElement(ProductsAdminView, {
+      products: P,
+      addProduct: (v) => { window.__prodCalls.push(['add', v]); },
+      updateProduct: (id, patch) => { window.__prodCalls.push(['update', id, patch]); },
+      deleteProduct: () => {}, reorderProducts: () => {}
+    }));
+  });
+  const prHost = () => page.locator('#pr-host');
+  // One Edit button per card, which is the only thing every card has —
+  // filtering on "SKU:" silently skipped the product that has no SKU, so
+  // the count was right twice by luck and wrong on the third.
+  const cards = () => page.locator('#pr-host').getByText('✎ Edit');
+  // The new-product card is above the grid and carries the same controls,
+  // so the editor's own buttons are always the later ones.
+  const editBtn = (name) => prHost().getByRole('button', { name, exact: true }).last();
+
+  await step('the catalogue says whose stock each product is', async () => {
+    await page.goto(BASE + '/app.html', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(900);
+    await mountProducts();
+    await page.waitForTimeout(300);
+    const t = await prHost().textContent();
+    if (!/SwimRev · consignment/.test(t))
+      throw new Error("the consignment does not name SwimRev, so nobody can tell whose "
+        + 'stock it is: ' + t.slice(0, 300));
+    if (!/Star Swim's own/.test(t))
+      throw new Error('own stock is not marked at all, so the absence of a tag is the '
+        + 'only signal — which reads as "not filled in yet"');
+    if (!/1 on consignment/.test(t))
+      throw new Error('the count line does not say how much of the shelf is somebody '
+        + "else's: " + t.slice(0, 300));
+  });
+
+  await step('and the catalogue narrows by type and by category', async () => {
+    const sels = prHost().locator('select');
+    if (await sels.count() !== 2)
+      throw new Error('expected a type filter and a category filter, got ' + await sels.count());
+    await sels.nth(0).selectOption('consignment');
+    await page.waitForTimeout(200);
+    if (await cards().count() !== 1)
+      throw new Error('filtering to consignment left ' + await cards().count() + ' cards');
+    await sels.nth(0).selectOption('all');
+    await sels.nth(1).selectOption('Fins');
+    await page.waitForTimeout(200);
+    if (await cards().count() !== 1)
+      throw new Error('filtering to Fins left ' + await cards().count() + ' cards');
+    // The one with no category at all still has to be reachable, or it is
+    // invisible the moment anybody uses the filter.
+    await sels.nth(1).selectOption('__none');
+    await page.waitForTimeout(200);
+    const t = await prHost().textContent();
+    if (!/Baby Swim Diaper/.test(t))
+      throw new Error('a product with no category cannot be found by filtering, so it '
+        + 'disappears as soon as the categories are used');
+    await prHost().getByText('Clear', { exact: true }).click();
+    await page.waitForTimeout(200);
+    if (await cards().count() !== 3) throw new Error('Clear did not put all three back');
+  });
+
+  await step('marking a product as a consignment makes it say whose', async () => {
+    // p2 is Star Swim's own. Switching it offers the only consignor the
+    // shelf has so far rather than an empty box the database will refuse.
+    await prHost().getByText('✎ Edit').nth(1).click();
+    await page.waitForTimeout(250);
+    await editBtn('Consignment').click();
+    await page.waitForTimeout(200);
+    const box = prHost().locator('input[list="ssb-consignors"]');
+    if (await box.count() !== 1) throw new Error('no box to say whose stock it is');
+    if ((await box.inputValue()) !== 'SwimRev')
+      throw new Error('it was left blank, which the database refuses: '
+        + JSON.stringify(await box.inputValue()));
+    await prHost().getByText('Save', { exact: true }).click();
+    await page.waitForTimeout(250);
+    const call = (await page.evaluate(() => window.__prodCalls)).find(c => c[0] === 'update');
+    if (!call) throw new Error('nothing was saved');
+    if (call[2].supply_type !== 'consignment' || call[2].consignor !== 'SwimRev')
+      throw new Error('the two halves did not travel together: ' + JSON.stringify(call[2]));
+  });
+
+  await step('and turning it back clears the name with it', async () => {
+    await mountProducts();
+    await page.waitForTimeout(250);
+    await prHost().getByText('✎ Edit').nth(0).click();   // p1, the consignment
+    await page.waitForTimeout(250);
+    await editBtn("Star Swim's own").click();
+    await page.waitForTimeout(200);
+    if (await prHost().locator('input[list="ssb-consignors"]').count() !== 0)
+      throw new Error('own stock is still being asked whose it is');
+    await prHost().getByText('Save', { exact: true }).click();
+    await page.waitForTimeout(250);
+    const call = (await page.evaluate(() => window.__prodCalls)).find(c => c[0] === 'update');
+    if (call[2].supply_type !== 'own' || call[2].consignor !== null)
+      throw new Error("SwimRev's name was left on stock that is ours, which the database "
+        + 'refuses outright: ' + JSON.stringify(call[2]));
+  });
+
+  await step('a category typed in another case joins the one already there', async () => {
+    await mountProducts();
+    await page.waitForTimeout(250);
+    await prHost().getByText('✎ Edit').nth(2).click();   // p3, uncategorised
+    await page.waitForTimeout(250);
+    // Both the new-product card and the editor carry this box; the editor's
+    // is the later one.
+    const cat = prHost().locator('input[list="ssb-prod-categories"]').last();
+    await cat.fill('  fins ');
+    await prHost().getByText('Save', { exact: true }).click();
+    await page.waitForTimeout(250);
+    const call = (await page.evaluate(() => window.__prodCalls)).find(c => c[0] === 'update');
+    if (call[2].category !== 'Fins')
+      throw new Error('it saved ' + JSON.stringify(call[2].category) + ' beside the "Fins" '
+        + 'already on the shelf, so the filter grows a second entry for the same thing');
+    await page.evaluate(() => { window.__prRoot.render(null); });
+    await page.waitForTimeout(150);
+  });
+
+  // ══════════════════════════════════════════════════════════════════════
+  // ONE PRODUCT, SEVERAL SIZES
+  //
+  // "Active Swim Fins" was six cards — six photos and six descriptions
+  // saying the same thing except for two numbers and a colour. It is one
+  // product now, with the sizes behind it.
+  //
+  // The rule that has to hold either way: a product with NOTHING to
+  // choose between behaves exactly as it always did. Goggles and a
+  // workshop place do not grow a dialog.
+  // ══════════════════════════════════════════════════════════════════════
+
+  const FINS = {
+    id: 'pf', name: 'Active Swim Fins', sku: null, price: 58, is_active: true,
+    supply_type: 'own', consignor: null, category: 'Fins',
+    variants: [
+      { id: 'v1', product_id: 'pf', label: '27-29 (SALE)', sku: 'SF2729-PURP', price: 35, is_active: true, sort_order: 1 },
+      { id: 'v2', product_id: 'pf', label: '27-29',        sku: 'SF2729-TFGB', price: null, is_active: true, sort_order: 2 },
+      { id: 'v3', product_id: 'pf', label: '33-35',        sku: 'SF3335-LBDB', price: null, is_active: false, sort_order: 3 }
+    ]
+  };
+  const CAP = { id: 'pc', name: 'Junior PU Swim Cap', sku: 'JSC001-BLK', price: 15,
+                is_active: true, supply_type: 'consignment', consignor: 'SwimRev',
+                category: 'Caps', variants: [] };
+
+  await step('a product with sizes says so, and shows the spread', async () => {
+    await page.evaluate((rows) => {
+      const old = document.getElementById('pr-host');
+      if (old) { try { window.__prRoot.unmount(); } catch (_) {} old.remove(); }
+      const host = document.createElement('div'); host.id = 'pr-host';
+      document.body.appendChild(host);
+      window.__prRoot = ReactDOM.createRoot(host);
+      window.__prodCalls = [];
+      window.__prRoot.render(React.createElement(ProductsAdminView, {
+        products: rows,
+        addProduct(){}, updateProduct(){}, deleteProduct(){}, reorderProducts(){},
+        addVariant: (id, v) => { window.__prodCalls.push(['addVariant', id, v]); },
+        updateVariant: (id, patch) => { window.__prodCalls.push(['updateVariant', id, patch]); },
+        deleteVariant(){}, reorderVariants(){}
+      }));
+    }, [FINS, CAP]);
+    await page.waitForTimeout(300);
+    const t = await page.locator('#pr-host').textContent();
+    // Two live sizes; the hidden one is not offered and must not be counted.
+    if (!/2 sizes/.test(t))
+      throw new Error('the card does not say how many sizes are on the shelf, or it '
+        + 'counted the hidden one: ' + t.slice(0, 300));
+    if (!/RM35\.00 – RM58\.00/.test(t))
+      throw new Error('the card shows one price for a product whose sizes cost '
+        + 'different things: ' + t.slice(0, 300));
+    if (!/RM15\.00/.test(t))
+      throw new Error('the product with nothing to choose between lost its plain price');
+  });
+
+  await step('opening it lists the sizes, and an empty price is the product\'s', async () => {
+    await page.locator('#pr-host').getByText('▾ Sizes (3)').click();
+    await page.waitForTimeout(250);
+    const panel = page.locator('#pr-host').getByText('Sizes & variants (3)');
+    if (await panel.count() === 0) throw new Error('the panel did not open');
+    const t = await page.locator('#pr-host').textContent();
+    for (const label of ['27-29 (SALE)', 'SF2729-PURP', '33-35'])
+      if (!t.includes(label)) throw new Error('the panel does not list ' + label);
+    if (!/hidden/.test(t))
+      throw new Error('a size taken off the shop screen is not marked as such here, '
+        + 'which is the only screen that can say so');
+    // The ordinary size states no price of its own. Showing nothing would
+    // read as "not priced yet"; it costs what the product costs.
+    const rows = await page.locator('#pr-host table tr').allTextContents();
+    const plain = rows.find(r => /27-29(?!\s*\(SALE\))/.test(r));
+    if (!plain || !/RM58\.00/.test(plain))
+      throw new Error('a size with no price of its own does not show the product\'s: '
+        + JSON.stringify(plain));
+  });
+
+  await step('adding a size sends it against the right product', async () => {
+    const host = page.locator('#pr-host');
+    await host.getByPlaceholder('e.g. 30-32 · Yellow').fill('36-38');
+    await host.getByPlaceholder('SKU').last().fill('SF3638');
+    await host.getByText('Add', { exact: true }).click();
+    await page.waitForTimeout(250);
+    const call = (await page.evaluate(() => window.__prodCalls)).find(c => c[0] === 'addVariant');
+    if (!call) throw new Error('nothing was added');
+    if (call[1] !== 'pf') throw new Error('it was added to ' + call[1] + ', not to the fins');
+    if (call[2].label !== '36-38' || call[2].sku !== 'SF3638')
+      throw new Error('the size did not travel: ' + JSON.stringify(call[2]));
+    if (call[2].price !== '' && call[2].price != null)
+      throw new Error('an empty price was turned into a number, so this size would stop '
+        + "following the product's price: " + JSON.stringify(call[2].price));
+    await page.evaluate(() => { window.__prRoot.render(null); });
+    await page.waitForTimeout(150);
+  });
+
+  // ── and at the till ──────────────────────────────────────────────────
+  const mountShop = () => page.evaluate((rows) => {
+    const old = document.getElementById('sh-host');
+    if (old) { try { window.__shRoot.unmount(); } catch (_) {} old.remove(); }
+    const host = document.createElement('div'); host.id = 'sh-host';
+    document.body.appendChild(host);
+    window.__shRoot = ReactDOM.createRoot(host);
+    window.__shRoot.render(React.createElement(ShopSale, {
+      accounts: [], products: rows,
+      branches: [{ id: 'b1', name: 'SSGT', code: 'SSGT', is_active: true }],
+      currentBranchId: 'b1', onCreateSale: () => Promise.resolve({}), onViewInvoices(){}
+    }));
+  }, [FINS, CAP]);
+
+  await step('tapping a product with sizes asks which, rather than guessing', async () => {
+    await mountShop();
+    await page.waitForTimeout(400);
+    const said = await clicking(page.locator('#sh-host').getByText('Active Swim Fins').first());
+    if (said.length)
+      throw new Error('it put something in the cart without asking which size: ' + said[0]);
+    const dlg = page.locator('#sh-host .modal-backdrop');
+    if (await dlg.count() !== 1) throw new Error('no size picker opened');
+    const t = await dlg.textContent();
+    if (!/27-29 \(SALE\)/.test(t) || !/RM35\.00/.test(t))
+      throw new Error('the picker does not show the sizes and their prices: ' + t.slice(0, 200));
+    if (/33-35/.test(t))
+      throw new Error('a size taken off the shop screen is still being offered at the till');
+  });
+
+  await step('and the line it adds names the size and carries its own price', async () => {
+    await page.locator('#sh-host .modal-backdrop').getByText('27-29 (SALE)').click();
+    await page.waitForTimeout(300);
+    const t = await page.locator('#sh-host').textContent();
+    if (!/Active Swim Fins — 27-29 \(SALE\)/.test(t))
+      throw new Error('the cart line does not say which size was handed over, which is '
+        + 'the only record of it: ' + t.slice(0, 400));
+    if (!/RM35\.00/.test(t))
+      throw new Error("the sale price was not used — the cart took the product's price");
+  });
+
+  await step('a product with nothing to choose between still goes straight in', async () => {
+    const said = await clicking(page.locator('#sh-host').getByText('Junior PU Swim Cap').first());
+    if (!said.some(m => /Add product to cart/i.test(m)))
+      throw new Error('a single item grew a dialog it does not need: ' + JSON.stringify(said));
+    const t = await page.locator('#sh-host').textContent();
+    if (!/Junior PU Swim Cap/.test(t)) throw new Error('it did not reach the cart');
+    await page.evaluate(() => { window.__shRoot.render(null); });
+    await page.waitForTimeout(150);
+  });
+
   await step('no page errors while filing', async () => {
     if (FILED.pageErrors.length) throw new Error(FILED.pageErrors[0]);
   });

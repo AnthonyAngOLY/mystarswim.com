@@ -115,6 +115,48 @@ afterwards, so there is always a window where the column is not there.
 `missingColumn()` covers it: the venue closes anyway, and the only thing
 lost is the answer the column defaults to.
 
+## The shop: a product, its sizes, and whose stock it is
+
+**An invoice line is plain text.** `confirmSale` writes
+`"Active Swim Fins — 27-29 · SKU: SF2729-PURP"` at the moment of the sale
+and never joins back to the catalogue. That one fact is what makes the
+shop safe to restructure: regrouping, renaming or deleting a product
+cannot change a receipt, an invoice or a revenue figure. It is also why
+removing a product or a variant is removing a card from the shop window,
+not deleting a record — the record is on the invoice, where it belongs.
+
+**Type says whose stock it is.** `own` is Star Swim's; `consignment` is
+somebody else's, sold on their behalf for a margin, and the row has to
+say whose. The database refuses both half-answers — a consignment with no
+consignor, and own stock carrying a supplier's name — because a rule that
+lives only in the screen is one a stray call skips. The editor builds both
+halves in one place, `supplyFields()`, and `tests/files.test.js` fails if
+either save path stops going through it.
+
+**Category is free text, on purpose.** The editor offers what is already
+on the shelf and matches case-insensitively on save, so "fins", "Fins"
+and "FINS" land on one category. No second screen, no list of empty
+categories to tidy. If it ever earns a table, what is typed now is what
+would seed it.
+
+**Variants are optional, and that is the design.** A product with no
+variants behaves exactly as it always did: one card, one price, one tap
+to the cart. Goggles and a workshop place have nothing to choose between,
+and giving them an empty list of choices would be inventing work. Only
+things that genuinely come in sizes get them.
+
+A variant leans on its product for anything it does not state: a null
+price means the product's price, a null image means the product's photo.
+So six sizes at one price are six short rows rather than six copies of
+the same fields — and changing the product's price moves all of them,
+which is the point. Where a size really does cost something else, it says
+so: the purple 27-29 fins are RM35 and the teal ones RM58.
+
+**The catalogue is filtered, never regrouped.** Its order is the one
+Anthony dragged it into. Headings that regrouped the cards would throw
+that away — drop a card into a group it does not belong to and the
+reorder means nothing.
+
 ## The SQL is run, not read
 
 `bash tests/run.sh sql` installs every migration in `tests/sql.test.js`'s

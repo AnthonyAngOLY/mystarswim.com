@@ -1983,8 +1983,42 @@ function App({ currentUser, onLogout }){
   async function loadProducts(){
     try{
       const rows = await selectRows('products','*','&order=sort_order.asc,name.asc').catch(()=>[]);
-      setProducts(rows || []);
+      // Variants are attached here rather than fetched per card, so the
+      // Shop can tell at a glance which products have a choice behind them
+      // without a request for each one. A database that has not had
+      // supabase_product_variants.sql run yet simply returns nothing, and
+      // every product then behaves as the single item it is today.
+      const vars = await selectRows('product_variants','*','&order=sort_order.asc,label.asc').catch(()=>[]);
+      const byProduct = {};
+      for(const v of vars || []) (byProduct[v.product_id] = byProduct[v.product_id] || []).push(v);
+      setProducts((rows || []).map(p => ({ ...p, variants: byProduct[p.id] || [] })));
     } catch(_){ setProducts([]); }
+  }
+  // ── A product's sizes and colours ───────────────────────────────────────
+  async function addVariant(productId, { label, sku, price, imageUrl }){
+    try{
+      const sibs = ((products||[]).find(p=>p.id===productId)||{}).variants || [];
+      await insertRows('product_variants', { product_id: productId, label,
+        sku: sku || null, price: (price===''||price==null) ? null : Number(price),
+        image_url: imageUrl || null, sort_order: sibs.length + 1, is_active: true });
+      await loadProducts();
+    } catch(err){ handleErr(err); alert(err.message || 'Failed to add the variant'); }
+  }
+  async function updateVariant(id, patch){
+    try{ await patchRows('product_variants', {id}, patch); await loadProducts(); }
+    catch(err){ handleErr(err); alert(err.message || 'Failed to update the variant'); }
+  }
+  async function deleteVariant(id, label){
+    // A variant is a line on the shop window, not a record: what was sold
+    // is written in words on the invoice and never joined back to here.
+    if(!confirm(`Remove "${label}" from this product?\n\nIt comes off the shop screen. `
+              + `Anything already sold under it keeps its own wording on the invoice.`)) return;
+    try{ await deleteRows('product_variants', {id}); await loadProducts(); }
+    catch(err){ handleErr(err); alert(err.message || 'Failed to remove the variant'); }
+  }
+  async function reorderVariants(orderedIds){
+    try{ await Promise.all((orderedIds||[]).map((id,idx)=>patchRows('product_variants',{id},{sort_order:idx+1}))); await loadProducts(); }
+    catch(err){ handleErr(err); }
   }
   async function loadContactMessages(){
     try{
@@ -4513,15 +4547,48 @@ function App({ currentUser, onLogout }){
   }
 
   // ── Product catalogue CRUD (Settings › Products) ─────────────────────────
-  async function addCatalogProduct({ name, sku, price, imageUrl, description }){
+  async function addCatalogProduct({ name, sku, price, imageUrl, description, supply_type, consignor, category }){
     try{
       const next = (products||[]).length + 1;
-      await insertRows('products', { name, sku: sku||null, price: (price===''||price==null)?null:Number(price), image_url: imageUrl||null, description: description||null, sort_order: next, is_active: true });
+      await insertRows('products', { name, sku: sku||null, price: (price===''||price==null)?null:Number(price), image_url: imageUrl||null, description: description||null, sort_order: next, is_active: true,
+        supply_type: supply_type || 'own', consignor: consignor || null, category: category || null });
       await loadProducts();
-    } catch(err){ handleErr(err); alert(err.message || 'Failed to add product'); }
+    } catch(err){
+      // The three columns arrive with supabase_product_type_and_category.sql,
+      // and a merge publishes this bundle without running it. Rather than
+      // leave Add Product looking broken for however long that gap is, the
+      // product is added as own stock with no category -- which is what every
+      // product on the shelf already is.
+      if(missingColumn(err, 'supply_type') || missingColumn(err, 'consignor') || missingColumn(err, 'category')){
+        try{
+          await insertRows('products', { name, sku: sku||null, price: (price===''||price==null)?null:Number(price), image_url: imageUrl||null, description: description||null, sort_order: (products||[]).length + 1, is_active: true });
+          await loadProducts();
+          alert('Added — but its type and category were not saved.\n\n'
+              + 'supabase_product_type_and_category.sql has not been run on this '
+              + 'database yet. Run it, then edit the product to set them.');
+          return;
+        } catch(e2){ handleErr(e2); alert(e2.message || 'Failed to add product'); return; }
+      }
+      handleErr(err); alert(err.message || 'Failed to add product');
+    }
   }
   async function updateCatalogProduct(id, patch){
-    try{ await patchRows('products', {id}, patch); await loadProducts(); }
+    try{
+      try{ await patchRows('products', {id}, patch); }
+      catch(e){
+        // Same gap as adding one, and worse here: PostgREST refuses the
+        // WHOLE patch over one unknown key, so an edit to the name would be
+        // lost too. Drop the three new keys and save the rest.
+        const missing = ['supply_type','consignor','category'].filter(k => k in patch && missingColumn(e, k));
+        if(!missing.length) throw e;
+        const rest = { ...patch };
+        for(const k of ['supply_type','consignor','category']) delete rest[k];
+        if(Object.keys(rest).length) await patchRows('products', {id}, rest);
+        alert('Saved — but the type and category were not.\n\n'
+            + 'supabase_product_type_and_category.sql has not been run on this '
+            + 'database yet.');
+      }
+      await loadProducts(); }
     catch(err){ handleErr(err); alert(err.message || 'Failed to update product'); }
   }
   async function deleteCatalogProduct(id){
@@ -6330,6 +6397,8 @@ function App({ currentUser, onLogout }){
             deleteTerm={deleteBillingTerm}
           />}
           {adminSection==='products' && <ProductsAdminView
+            addVariant={addVariant} updateVariant={updateVariant}
+            deleteVariant={deleteVariant} reorderVariants={reorderVariants}
             products={products}
             addProduct={addCatalogProduct}
             updateProduct={updateCatalogProduct}
@@ -27039,13 +27108,22 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
   const [result,setResult]=useState(null);
   const [page,setPage]=useState(0);
   const [catQuery,setCatQuery]=useState('');
+  const [shopCat,setShopCat]=useState('all');
   const [lightboxSrc,setLightboxSrc]=useState(null);
   const [showCustom,setShowCustom]=useState(false);
+  const [picking,setPicking]=useState(null);   // the product whose sizes are being chosen
   const [cDesc,setCDesc]=useState(''); const [cPrice,setCPrice]=useState(''); const [cQty,setCQty]=useState(1);
 
   const activeProducts=(products||[]).filter(p=>p.is_active!==false);
   const term=catQuery.trim().toLowerCase();
-  const catFiltered = term ? activeProducts.filter(p=>(p.name||'').toLowerCase().includes(term)||(p.sku||'').toLowerCase().includes(term)||(p.description||'').toLowerCase().includes(term)) : activeProducts;
+  // The categories staff can narrow to are the ones actually on the shelf
+  // right now, so an empty category never appears at the till.
+  const shopCategories = usedValues(activeProducts, 'category');
+  // The SKU moved onto the variant when a product was grouped, so a search
+  // that only read the product's own columns would stop finding the thing
+  // somebody is holding in their hand.
+  const searched = term ? activeProducts.filter(p=>(p.name||'').toLowerCase().includes(term)||(p.sku||'').toLowerCase().includes(term)||(p.description||'').toLowerCase().includes(term)||(p.category||'').toLowerCase().includes(term)||liveVariants(p).some(v=>(v.label||'').toLowerCase().includes(term)||(v.sku||'').toLowerCase().includes(term))) : activeProducts;
+  const catFiltered = shopCat==='all' ? searched : searched.filter(p=>(p.category||'')===shopCat);
   const PAGE=25;
   const pageCount=Math.max(1,Math.ceil(catFiltered.length/PAGE));
   const curPage=Math.min(page,pageCount-1);
@@ -27058,12 +27136,25 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
   const branchName=(activeBranches.find(b=>b.id===branchId)||{}).name;
   const filteredAccounts = acctQuery.trim() ? (accounts||[]).filter(a=>(a.name||'').toLowerCase().includes(acctQuery.trim().toLowerCase())) : (accounts||[]);
 
-  function addFromCatalogue(p){
-    const ex=cart.find(c=>c.productId===p.id);
+  // Two sizes of the same fin are two lines in the cart, not one with a
+  // quantity of two — the key is the variant, because that is what gets
+  // handed over and what goes on the receipt.
+  function addFromCatalogue(p, v){
+    const key = v ? v.id : p.id;
+    const ex=cart.find(c=>c.variantKey===key);
     if(ex){ setCart(cart.map(c=>c.id===ex.id?{...c,quantity:c.quantity+1}:c)); }
-    else{ setCart([...cart,{id:Math.random().toString(36).slice(2),productId:p.id,sku:p.sku||'',image:p.image_url||'',description:p.name,quantity:1,unitPrice:Number(p.price)||0}]); }
+    else{ setCart([...cart,{id:Math.random().toString(36).slice(2),productId:p.id,variantKey:key,
+      sku:(v?v.sku:p.sku)||'',image:v?variantImage(p,v):(p.image_url||''),
+      description:variantName(p,v),quantity:1,
+      unitPrice:Number(v?variantPrice(p,v):p.price)||0}]); }
   }
-  function addCustom(){ const d=cDesc.trim(); const u=Number(cPrice)||0; const q=Math.max(1,Number(cQty)||1); if(!d||!(u>0))return; setCart([...cart,{id:Math.random().toString(36).slice(2),productId:null,sku:'',image:'',description:d,quantity:q,unitPrice:u}]); setCDesc('');setCPrice('');setCQty(1);setShowCustom(false); }
+  // Tapping a product that has sizes asks which. One that has none goes
+  // straight in, exactly as it always has.
+  function tapProduct(p){
+    if(hasChoices(p)){ setPicking(p); return; }
+    if(window.confirm('Add product to cart?')) addFromCatalogue(p, null);
+  }
+  function addCustom(){ const d=cDesc.trim(); const u=Number(cPrice)||0; const q=Math.max(1,Number(cQty)||1); if(!d||!(u>0))return; const k='custom:'+Math.random().toString(36).slice(2); setCart([...cart,{id:k,productId:null,variantKey:k,sku:'',image:'',description:d,quantity:q,unitPrice:u}]); setCDesc('');setCPrice('');setCQty(1);setShowCustom(false); }
   function setQty(id,q){ setCart(cart.map(c=>c.id===id?{...c,quantity:Math.max(1,q)}:c)); }
   function removeFromCart(id){ setCart(cart.filter(c=>c.id!==id)); }
 
@@ -27139,7 +27230,12 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
       {/* MAIN — product catalogue */}
       <div>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,marginBottom:10,flexWrap:'wrap'}}>
-          <input className="input" style={{flex:1,minWidth:180}} value={catQuery} onChange={e=>{setCatQuery(e.target.value);setPage(0);}} placeholder="Search products by name, SKU or description…" />
+          <input className="input" style={{flex:1,minWidth:180}} value={catQuery} onChange={e=>{setCatQuery(e.target.value);setPage(0);}} placeholder="Search products by name, SKU, description or category…" />
+          {shopCategories.length>0 && <select className="select" style={{width:'auto',minWidth:130}}
+            value={shopCat} onChange={e=>{setShopCat(e.target.value);setPage(0);}}>
+            <option value="all">All categories</option>
+            {shopCategories.map(c=><option key={c} value={c}>{c}</option>)}
+          </select>}
           <button className="btn btn-ghost small" onClick={()=>setShowCustom(s=>!s)}>＋ Custom item</button>
         </div>
         {showCustom && <div className="card" style={{marginBottom:10,display:'flex',gap:8,alignItems:'end',flexWrap:'wrap'}}>
@@ -27149,17 +27245,24 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
           <button className="btn btn-primary small" onClick={addCustom} disabled={!cDesc.trim()||!(Number(cPrice)>0)}>Add to cart</button>
         </div>}
         {catFiltered.length===0
-          ? <div className="empty" style={{padding:30}}>No products found. Add items in Settings › Products.</div>
+          ? <div className="empty" style={{padding:30}}>{(term || shopCat!=='all')
+              ? 'Nothing matches that search or category.'
+              : 'No products found. Add items in Settings › Products.'}</div>
           : <div className="shop-grid">
               {pageItems.map(p=><div key={p.id} className="card" style={{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
                 <div onClick={()=> p.image_url && setLightboxSrc(p.image_url)} title={p.image_url?'Click to enlarge':undefined} style={{height:104,background:'var(--surface-2)',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',cursor:p.image_url?'zoom-in':'default'}}>
                   {p.image_url ? <img src={p.image_url} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} /> : <span className="small subtle">No photo</span>}
                 </div>
-                <div onClick={()=>{ if(window.confirm('Add product to cart?')) addFromCatalogue(p); }} title="Add to cart" style={{padding:'8px 10px',cursor:'pointer',flex:1,display:'flex',flexDirection:'column',gap:2}}>
+                <div onClick={()=>tapProduct(p)} title={hasChoices(p)?'Choose a size':'Add to cart'} style={{padding:'8px 10px',cursor:'pointer',flex:1,display:'flex',flexDirection:'column',gap:2}}>
                   <div style={{fontWeight:700,fontSize:13,lineHeight:1.2}}>{p.name}</div>
-                  {p.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{p.sku}</div>}
+                  {hasChoices(p)
+                    ? <div className="small" style={{fontSize:10,color:'var(--primary)',fontWeight:700}}>{liveVariants(p).length} sizes — tap to choose</div>
+                    : (p.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{p.sku}</div>)}
+                  {/* Quiet, but there: whoever is at the till can see they
+                      are selling somebody else's stock. */}
+                  {isConsignment(p) && <div className="small subtle" style={{fontSize:10,color:'#92400E'}}>{p.consignor}</div>}
                   {p.description && <div className="small subtle" style={{fontSize:11,lineHeight:1.3,maxHeight:29,overflow:'hidden'}}>{p.description}</div>}
-                  <div style={{fontWeight:800,marginTop:'auto',paddingTop:4}}>{p.price!=null?`RM${Number(p.price).toFixed(2)}`:'—'}</div>
+                  <div style={{fontWeight:800,marginTop:'auto',paddingTop:4,fontSize:hasChoices(p)?12:undefined}}>{priceRange(p)}</div>
                 </div>
               </div>)}
             </div>}
@@ -27230,7 +27333,10 @@ function ShopSale({ accounts, products, branches, currentBranchId, onCreateSale,
         </div>
       </div>
     </div>
-    {lightboxSrc && <ImageLightbox src={lightboxSrc} onClose={()=>setLightboxSrc(null)} />}
+    {picking && <VariantPicker product={picking}
+      onPick={(v)=>{ addFromCatalogue(picking, v); setPicking(null); }}
+      onClose={()=>setPicking(null)} />}
+        {lightboxSrc && <ImageLightbox src={lightboxSrc} onClose={()=>setLightboxSrc(null)} />}
   </>;
 }
 
@@ -27299,9 +27405,80 @@ function ShopReturns({ invoices, pmts, onRefund, onViewInvoices }){
 
 
 // Settings › Products — product catalogue (photo, name, SKU, description, price).
+// ── Whose stock it is ───────────────────────────────────────────────────
+// Some of the shelf is Star Swim's own. The rest is SwimRev's, sold on
+// their behalf for a margin — a commission, not a sale, and until now the
+// catalogue could not tell the two apart at all.
+//
+// The consignor is part of the type rather than a note beside it: a row
+// that says "consignment" and not whose cannot be reconciled at the end of
+// the month. The database refuses both halves of that; this is only the
+// screen, and a rule that lives only here is one a stray call skips.
+const SUPPLY_TYPES = [['own', "Star Swim's own"], ['consignment', 'Consignment']];
+function isConsignment(p){ return (p && p.supply_type) === 'consignment'; }
+function supplyLabel(p){
+  return isConsignment(p) ? ((p.consignor || 'Consignment') + ' · consignment')
+                          : "Star Swim's own";
+}
+// Every distinct value already typed into a column, trimmed, in the order
+// a person reads a list: alphabetical. This is what the editor offers, and
+// it is why the category list needs no screen of its own — it is made of
+// what is already on the shelf.
+function usedValues(products, key){
+  const seen = new Map();
+  for(const p of products || []){
+    const v = String((p && p[key]) || '').trim();
+    if(v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+  }
+  return [...seen.values()].sort((a,b) => a.localeCompare(b));
+}
+// "fins", "Fins" and "FINS" are one category, and the spelling that is
+// already on the shelf is the one that wins. Without this the filter grows
+// a new entry every time somebody types the same word differently.
+function normaliseTo(existing, typed){
+  const v = String(typed || '').trim();
+  if(!v) return null;
+  const match = (existing || []).find(x => x.toLowerCase() === v.toLowerCase());
+  return match || v;
+}
+
+// ── A product and the sizes it comes in ─────────────────────────────────
+// "Active Swim Fins" is one product. The shelf holds it in six size and
+// colour combinations, and the catalogue used to carry each of those as a
+// product of its own — six cards saying the same thing except for two
+// numbers and a colour.
+//
+// A PRODUCT WITH NO VARIANTS IS UNCHANGED. Goggles, a cap and a workshop
+// place have nothing to choose between, and giving them an empty list of
+// choices would be inventing work. Everything below treats "no variants"
+// as the ordinary case and the single item as the thing being sold.
+function liveVariants(p){ return ((p && p.variants) || []).filter(v => v.is_active !== false); }
+function hasChoices(p){ return liveVariants(p).length > 0; }
+// A variant leans on its product for anything it does not say itself, so
+// six sizes at one price are six short rows rather than six copies.
+function variantPrice(p, v){
+  const own = v && v.price;
+  return (own === null || own === undefined || own === '') ? p.price : own;
+}
+function variantImage(p, v){ return (v && v.image_url) || (p && p.image_url) || ''; }
+// What goes on the invoice. The line is written in words at the moment of
+// the sale and never joined back to the catalogue, so this sentence is the
+// only record of which one was handed over.
+function variantName(p, v){ return v ? `${p.name} — ${v.label}` : p.name; }
+// The spread a product covers, said in one line: "RM35 – RM58", or just
+// the price when every size costs the same.
+function priceRange(p){
+  const vs = liveVariants(p);
+  if(!vs.length) return p.price != null ? `RM${Number(p.price).toFixed(2)}` : '—';
+  const nums = vs.map(v => Number(variantPrice(p, v))).filter(n => Number.isFinite(n));
+  if(!nums.length) return '—';
+  const lo = Math.min(...nums), hi = Math.max(...nums);
+  return lo === hi ? `RM${lo.toFixed(2)}` : `RM${lo.toFixed(2)} – RM${hi.toFixed(2)}`;
+}
+
 // Stable, top-level edit card (defining it inside ProductsAdminView caused the
 // inputs to remount and lose focus on every keystroke).
-function ProductEditCard({ vals, setVals, onSave, onCancel, saveLabel }){
+function ProductEditCard({ vals, setVals, onSave, onCancel, saveLabel, categories, consignors }){
   const upBox={width:'100%',height:120,borderRadius:10,border:'1px dashed var(--border)',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',background:'var(--surface-2)',cursor:'pointer',fontSize:12,color:'var(--text-3)'};
   async function onPick(file){ if(!file) return; try{ const t=await fileToThumbnail(file); setVals({...vals,image:t}); }catch(_){ alert('Could not read that image.'); } }
   return <div className="card" style={{padding:12,display:'flex',flexDirection:'column',gap:8}}>
@@ -27316,6 +27493,35 @@ function ProductEditCard({ vals, setVals, onSave, onCancel, saveLabel }){
       <input className="input" type="number" min="0" step="0.01" placeholder="Price RM" value={vals.price} onChange={e=>setVals({...vals,price:e.target.value})} style={{width:110}} />
     </div>
     <textarea className="textarea" style={{minHeight:60}} placeholder="Description (optional)" value={vals.description} onChange={e=>setVals({...vals,description:e.target.value})} />
+
+    {/* Whose stock. Two buttons rather than a dropdown because there are
+        two answers and the answer is worth seeing without opening it. */}
+    <div>
+      <div className="small subtle" style={{fontWeight:700,marginBottom:4}}>Type</div>
+      <div style={{display:'flex',gap:6}}>
+        {SUPPLY_TYPES.map(([v,label]) => <button key={v} type="button"
+          className={`btn small ${vals.supplyType===v?'btn-primary':'btn-ghost'}`}
+          style={{flex:1,fontSize:11,padding:'5px 4px'}}
+          onClick={()=>setVals({...vals, supplyType:v,
+            // Switching to consignment offers the only consignor there is
+            // so far; switching back clears it, because the database will
+            // not take own stock with a supplier's name on it.
+            consignor: v==='consignment' ? (vals.consignor || (consignors||[])[0] || 'SwimRev') : ''
+          })}>{label}</button>)}
+      </div>
+    </div>
+    {vals.supplyType==='consignment' && <input className="input"
+      placeholder="Whose stock (e.g. SwimRev)" list="ssb-consignors"
+      value={vals.consignor} onChange={e=>setVals({...vals,consignor:e.target.value})} />}
+
+    <input className="input" placeholder="Category (optional, e.g. Fins)"
+      list="ssb-prod-categories" value={vals.category}
+      onChange={e=>setVals({...vals,category:e.target.value})} />
+    {/* The lists are what is already on the shelf, so the categories grow
+        from use and there is no screen of empty ones to tidy. */}
+    <datalist id="ssb-prod-categories">{(categories||[]).map(c=><option key={c} value={c} />)}</datalist>
+    <datalist id="ssb-consignors">{(consignors||[]).map(c=><option key={c} value={c} />)}</datalist>
+
     <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
       {onCancel && <button className="btn btn-ghost small" onClick={onCancel}>Cancel</button>}
       <button className="btn btn-primary small" disabled={!vals.name.trim()} onClick={onSave}>{saveLabel}</button>
@@ -27323,17 +27529,141 @@ function ProductEditCard({ vals, setVals, onSave, onCancel, saveLabel }){
   </div>;
 }
 
-function ProductsAdminView({ products, addProduct, updateProduct, deleteProduct, reorderProducts }){
-  const blank={name:'',sku:'',price:'',image:'',description:''};
+// What the till shows between tapping a product and it reaching the cart.
+// Only for products that have a choice: one with nothing to choose between
+// goes straight in, because a dialog with one button in it is a dialog
+// that should not have opened.
+function VariantPicker({ product, onPick, onClose }){
+  const esc = useEscapeClose(onClose);
+  const vs = liveVariants(product);
+  return <div className="modal-backdrop"
+    onMouseDown={(e)=>{ if(e.target === e.currentTarget) esc.requestClose(); }}>
+    <div className="modal-card" style={{maxWidth:520}} onMouseDown={(e)=>e.stopPropagation()}>
+      <div className="modal-head">
+        <div style={{fontSize:14,fontWeight:800}}>{product.name}</div>
+        <button className="btn btn-ghost small" onClick={()=>esc.requestClose()}>✕</button>
+      </div>
+      <div className="modal-body">
+        <div className="small subtle" style={{marginBottom:10}}>Which one?</div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))',gap:8}}>
+          {vs.map(v => <button key={v.id} className="btn btn-ghost"
+            onClick={()=>onPick(v)}
+            style={{display:'flex',alignItems:'center',gap:8,padding:8,textAlign:'left',height:'auto'}}>
+            {variantImage(product, v)
+              ? <img src={variantImage(product, v)} alt="" style={{width:42,height:42,objectFit:'cover',borderRadius:6,flexShrink:0}} />
+              : null}
+            <span style={{display:'flex',flexDirection:'column',gap:2,minWidth:0}}>
+              <b style={{fontSize:13}}>{v.label}</b>
+              {v.sku && <span className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{v.sku}</span>}
+              <span style={{fontWeight:800,fontSize:13}}>
+                {variantPrice(product, v)!=null?`RM${Number(variantPrice(product, v)).toFixed(2)}`:'—'}</span>
+            </span>
+          </button>)}
+        </div>
+      </div>
+      <div className="modal-foot">
+        <button className="btn btn-ghost" onClick={()=>esc.requestClose()}>Cancel</button>
+      </div>
+    </div>
+  </div>;
+}
+
+// The sizes behind one product, opened from its card. Inline rather than a
+// dialog because the office adds six of them in a row and a dialog that
+// closes after each one is six dialogs.
+function VariantPanel({ product, addVariant, updateVariant, deleteVariant }){
+  const blank = { label:'', sku:'', price:'' };
+  const [draft, setDraft] = useState(blank);
+  const [editId, setEditId] = useState(null);
+  const [editDraft, setEditDraft] = useState(blank);
+  const vs = (product.variants || []);
+  function startEdit(v){ setEditId(v.id); setEditDraft({ label:v.label||'', sku:v.sku||'', price:v.price!=null?String(v.price):'' }); }
+  const cell = { padding:'4px 6px', fontSize:12 };
+  return <div style={{borderTop:'1px solid var(--border)',padding:'8px 10px',background:'var(--surface-2)'}}>
+    <div className="small subtle" style={{fontWeight:700,marginBottom:6}}>
+      Sizes &amp; variants{vs.length ? ` (${vs.length})` : ''}</div>
+    {vs.length === 0 && <div className="small subtle" style={{marginBottom:6}}>
+      None yet — this sells as a single item. Add one below and the Shop will
+      ask which before it goes in the cart.</div>}
+    {vs.length > 0 && <table style={{width:'100%',borderCollapse:'collapse',marginBottom:6}}>
+      <tbody>
+        {vs.map(v => editId === v.id
+          ? <tr key={v.id}><td colSpan={3} style={cell}>
+              <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+                <input className="input" style={{flex:'1 1 90px',fontSize:12,padding:'3px 6px'}} value={editDraft.label}
+                  onChange={e=>setEditDraft({...editDraft,label:e.target.value})} placeholder="e.g. 27-29 · Purple" />
+                <input className="input" style={{width:92,fontSize:12,padding:'3px 6px'}} value={editDraft.sku}
+                  onChange={e=>setEditDraft({...editDraft,sku:e.target.value})} placeholder="SKU" />
+                <input className="input" style={{width:72,fontSize:12,padding:'3px 6px'}} type="number" min="0" step="0.01" value={editDraft.price}
+                  onChange={e=>setEditDraft({...editDraft,price:e.target.value})} placeholder="RM" title="Leave empty to use the product's price" />
+                <button className="btn btn-primary small" disabled={!editDraft.label.trim()}
+                  onClick={async ()=>{ await updateVariant(v.id, { label:editDraft.label.trim(), sku:editDraft.sku.trim()||null, price: editDraft.price===''?null:Number(editDraft.price) }); setEditId(null); }}>Save</button>
+                <button className="btn btn-ghost small" onClick={()=>setEditId(null)}>Cancel</button>
+              </div></td></tr>
+          : <tr key={v.id} style={{opacity: v.is_active===false ? 0.55 : 1}}>
+              <td style={{...cell,fontWeight:600}}>{v.label}
+                {v.is_active===false && <span className="small subtle"> · hidden</span>}
+                {v.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:10}}>{v.sku}</div>}</td>
+              <td style={{...cell,textAlign:'right',whiteSpace:'nowrap'}}>
+                {/* An empty price is not a missing one: it is this size
+                    costing what the product costs. */}
+                {v.price!=null ? `RM${Number(v.price).toFixed(2)}`
+                  : <span className="subtle" title="Uses the product's price">
+                      {product.price!=null?`RM${Number(product.price).toFixed(2)}`:'—'}</span>}
+              </td>
+              <td style={{...cell,textAlign:'right',whiteSpace:'nowrap'}}>
+                <button className="btn btn-ghost small" style={{padding:'1px 5px',fontSize:11}} onClick={()=>startEdit(v)}>✎</button>
+                <button className="btn btn-ghost small" style={{padding:'1px 5px',fontSize:11}}
+                  title={v.is_active===false?'Put this size back on the shop screen':'Take this size off the shop screen'}
+                  onClick={()=>updateVariant(v.id, { is_active: v.is_active===false })}>{v.is_active===false?'👁':'🚫'}</button>
+                <button className="btn btn-ghost small" style={{padding:'1px 5px',fontSize:11,color:'#DC2626'}}
+                  onClick={()=>deleteVariant(v.id, v.label)}>✕</button>
+              </td>
+            </tr>)}
+      </tbody>
+    </table>}
+    <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+      <input className="input" style={{flex:'1 1 90px',fontSize:12,padding:'3px 6px'}} value={draft.label}
+        onChange={e=>setDraft({...draft,label:e.target.value})} placeholder="e.g. 30-32 · Yellow" />
+      <input className="input" style={{width:92,fontSize:12,padding:'3px 6px'}} value={draft.sku}
+        onChange={e=>setDraft({...draft,sku:e.target.value})} placeholder="SKU" />
+      <input className="input" style={{width:72,fontSize:12,padding:'3px 6px'}} type="number" min="0" step="0.01" value={draft.price}
+        onChange={e=>setDraft({...draft,price:e.target.value})} placeholder="RM" title="Leave empty to use the product's price" />
+      <button className="btn btn-primary small" disabled={!draft.label.trim()}
+        onClick={async ()=>{ await addVariant(product.id, { label:draft.label.trim(), sku:draft.sku.trim()||null, price:draft.price }); setDraft(blank); }}>Add</button>
+    </div>
+    <div className="small subtle" style={{marginTop:6,fontSize:11}}>
+      Leave the price empty and this size costs what the product costs. Fill it in
+      only where it differs.</div>
+  </div>;
+}
+
+function ProductsAdminView({ products, addProduct, updateProduct, deleteProduct, reorderProducts, addVariant, updateVariant, deleteVariant, reorderVariants }){
+  const blank={name:'',sku:'',price:'',image:'',description:'',supplyType:'own',consignor:'',category:''};
   const [form,setForm]=useState(blank);
   const [editingId,setEditingId]=useState(null);
   const [editForm,setEditForm]=useState(blank);
   const [dragId,setDragId]=useState(null);
   const [overId,setOverId]=useState(null);
   const [lightboxSrc,setLightboxSrc]=useState(null);
-  function startEdit(p){ setEditingId(p.id); setEditForm({name:p.name||'',sku:p.sku||'',price:p.price!=null?String(p.price):'',image:p.image_url||'',description:p.description||''}); }
-  async function saveEdit(){ if(!editForm.name.trim()) return; await updateProduct(editingId,{ name:editForm.name.trim(), sku:editForm.sku.trim()||null, price:(editForm.price===''?null:Number(editForm.price)), image_url:editForm.image||null, description:editForm.description.trim()||null }); setEditingId(null); }
-  async function addNew(){ if(!form.name.trim()) return; await addProduct({ name:form.name.trim(), sku:form.sku.trim()||null, price:form.price, imageUrl:form.image||null, description:form.description.trim()||null }); setForm(blank); }
+  // What to filter by, and what to offer in the editor's lists. Both are
+  // made of what is already on the shelf.
+  const [typeFilter,setTypeFilter]=useState('all');
+  const [catFilter,setCatFilter]=useState('all');
+  const [variantsFor,setVariantsFor]=useState(null);
+  const categories = usedValues(products, 'category');
+  const consignors = usedValues(products, 'consignor');
+  function startEdit(p){ setEditingId(p.id); setEditForm({name:p.name||'',sku:p.sku||'',price:p.price!=null?String(p.price):'',image:p.image_url||'',description:p.description||'',supplyType:p.supply_type||'own',consignor:p.consignor||'',category:p.category||''}); }
+  // The two halves the database insists on: a consignment says whose, and
+  // own stock carries no supplier at all. Sending them any other way is a
+  // refused PATCH and a Save that looks broken.
+  function supplyFields(v){
+    return v.supplyType === 'consignment'
+      ? { supply_type:'consignment', consignor:(v.consignor||'').trim() || 'SwimRev' }
+      : { supply_type:'own', consignor:null };
+  }
+  async function saveEdit(){ if(!editForm.name.trim()) return; await updateProduct(editingId,{ name:editForm.name.trim(), sku:editForm.sku.trim()||null, price:(editForm.price===''?null:Number(editForm.price)), image_url:editForm.image||null, description:editForm.description.trim()||null, category:normaliseTo(categories, editForm.category), ...supplyFields(editForm) }); setEditingId(null); }
+  async function addNew(){ if(!form.name.trim()) return; await addProduct({ name:form.name.trim(), sku:form.sku.trim()||null, price:form.price, imageUrl:form.image||null, description:form.description.trim()||null, category:normaliseTo(categories, form.category), ...supplyFields(form) }); setForm(blank); }
   function onDrop(targetId){
     if(dragId && dragId!==targetId && reorderProducts){
       const ids=(products||[]).map(p=>p.id);
@@ -27352,26 +27682,62 @@ function ProductsAdminView({ products, addProduct, updateProduct, deleteProduct,
         ever sold stays on this page, so a line that is off the shelf this term can come back
         next term with its photo, price and history intact.
       </div>
+      <div className="small subtle" style={{marginTop:6}}>
+        <b>Type</b> says whose stock it is. <i>Star Swim's own</i> is a sale;
+        {' '}<i>Consignment</i> is somebody else's stock sold on their behalf for a
+        margin, and it has to say whose. <b>Category</b> is free text — type a new one
+        and it joins the list, or pick one already in use. Both are there to sort by as
+        the range grows.
+      </div>
     </div>
 
     {/* Top row: new product entry */}
     <div style={{marginBottom:18,maxWidth:300}}>
       <div className="small subtle" style={{fontWeight:700,marginBottom:6}}>＋ New product</div>
-      <ProductEditCard vals={form} setVals={setForm} onSave={addNew} onCancel={null} saveLabel="Add Product" />
+      <ProductEditCard vals={form} setVals={setForm} onSave={addNew} onCancel={null} saveLabel="Add Product"
+        categories={categories} consignors={consignors} />
     </div>
 
-    {/* Catalogue grid (starts on the next row) */}
+    {/* Catalogue grid (starts on the next row).
+        FILTERED, NOT GROUPED. The order of this grid is the one Anthony
+        dragged it into, and headings that regrouped the cards would quietly
+        throw that away — drop a card into a group it does not belong to and
+        the reorder means nothing. Narrowing leaves the order alone. */}
     {(products||[]).length>0 && (() => {
       const hidden = (products||[]).filter(p=>p.is_active===false).length;
+      const consigned = (products||[]).filter(isConsignment).length;
       return <div className="small subtle" style={{fontWeight:700,marginBottom:8}}>
         Catalogue ({(products||[]).length})
         {hidden>0 && <span style={{fontWeight:400}}> · {(products||[]).length-hidden} in the Shop,
           {' '}{hidden} hidden</span>}
+        {consigned>0 && <span style={{fontWeight:400}}> · {consigned} on consignment</span>}
       </div>;
     })()}
+    {(products||[]).length>0 && (categories.length>0 || consignors.length>0) &&
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}>
+        <select className="select" style={{width:'auto',padding:'4px 8px',fontSize:12}}
+          value={typeFilter} onChange={e=>setTypeFilter(e.target.value)}>
+          <option value="all">Every type</option>
+          {SUPPLY_TYPES.map(([v,label])=><option key={v} value={v}>{label}</option>)}
+        </select>
+        {categories.length>0 && <select className="select" style={{width:'auto',padding:'4px 8px',fontSize:12}}
+          value={catFilter} onChange={e=>setCatFilter(e.target.value)}>
+          <option value="all">Every category</option>
+          {categories.map(c=><option key={c} value={c}>{c}</option>)}
+          <option value="__none">Uncategorised</option>
+        </select>}
+        {(typeFilter!=='all'||catFilter!=='all') &&
+          <button className="btn btn-ghost small" onClick={()=>{setTypeFilter('all');setCatFilter('all');}}>Clear</button>}
+      </div>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(230px,1fr))',gap:14,alignItems:'start'}}>
-      {(products||[]).map(p => editingId===p.id
-        ? <div key={p.id}><div className="small subtle" style={{fontWeight:700,marginBottom:6}}>Editing</div><ProductEditCard vals={editForm} setVals={setEditForm} onSave={saveEdit} onCancel={()=>setEditingId(null)} saveLabel="Save" /></div>
+      {(products||[]).filter(p => {
+        if(typeFilter!=='all' && (p.supply_type||'own')!==typeFilter) return false;
+        if(catFilter==='__none') return !String(p.category||'').trim();
+        if(catFilter!=='all' && p.category!==catFilter) return false;
+        return true;
+      }).map(p => editingId===p.id
+        ? <div key={p.id}><div className="small subtle" style={{fontWeight:700,marginBottom:6}}>Editing</div><ProductEditCard vals={editForm} setVals={setEditForm} onSave={saveEdit} onCancel={()=>setEditingId(null)} saveLabel="Save"
+            categories={categories} consignors={consignors} /></div>
         : <div key={p.id} className="card"
             onDragOver={e=>{ e.preventDefault(); if(overId!==p.id) setOverId(p.id); }}
             onDrop={e=>{ e.preventDefault(); onDrop(p.id); }}
@@ -27398,9 +27764,24 @@ function ProductsAdminView({ products, addProduct, updateProduct, deleteProduct,
             <div style={{padding:'10px 12px',display:'flex',flexDirection:'column',gap:4,flex:1}}>
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:8}}>
                 <div style={{fontWeight:700,fontSize:14}}>{p.name}</div>
-                <div style={{fontWeight:800,whiteSpace:'nowrap'}}>{p.price!=null?`RM${Number(p.price).toFixed(2)}`:'—'}</div>
+                <div style={{fontWeight:800,whiteSpace:'nowrap',fontSize: hasChoices(p) ? 12 : undefined}}>{priceRange(p)}</div>
               </div>
               {p.sku && <div className="small subtle" style={{fontFamily:'monospace',fontSize:11}}>SKU: {p.sku}</div>}
+              <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+                {/* Consignment is the one worth a colour: it is somebody
+                    else's stock, and the sale is a margin rather than a
+                    sale. Own stock is the ordinary case and says so quietly. */}
+                <span className="pill" style={{fontSize:10,
+                  background: isConsignment(p) ? '#FEF3C7' : 'var(--surface-2)',
+                  color: isConsignment(p) ? '#92400E' : 'var(--text-3)'}}
+                  title={isConsignment(p)
+                    ? `Sold on behalf of ${p.consignor} for a margin`
+                    : "Star Swim's own stock"}>{supplyLabel(p)}</span>
+                {String(p.category||'').trim() && <span className="pill"
+                  style={{fontSize:10,background:'var(--primary-soft)',color:'var(--primary-on-soft)'}}>{p.category}</span>}
+                {hasChoices(p) && <span className="pill" style={{fontSize:10,background:'#DBEAFE',color:'#1E40AF'}}
+                  title={liveVariants(p).map(v=>v.label).join(' · ')}>{liveVariants(p).length} sizes</span>}
+              </div>
               {p.description && <div className="small subtle" style={{fontSize:12,lineHeight:1.4}}>{p.description}</div>}
               <div style={{display:'flex',gap:6,marginTop:'auto',paddingTop:8,flexWrap:'wrap'}}>
                 <button className="btn btn-ghost small" onClick={()=>startEdit(p)}>✎ Edit</button>
@@ -27414,9 +27795,16 @@ function ProductsAdminView({ products, addProduct, updateProduct, deleteProduct,
                   onClick={()=>updateProduct(p.id, { is_active: p.is_active===false })}>
                   {p.is_active===false ? '👁 Show' : '🚫 Hide'}
                 </button>
+                <button className="btn btn-ghost small"
+                  title="The sizes and colours this comes in"
+                  onClick={()=>setVariantsFor(variantsFor===p.id?null:p.id)}>
+                  {variantsFor===p.id ? '▴ Sizes' : `▾ Sizes${(p.variants||[]).length?` (${(p.variants||[]).length})`:''}`}
+                </button>
                 <button className="btn btn-ghost small" style={{color:'#DC2626'}} onClick={()=>deleteProduct(p.id)}>Delete</button>
               </div>
             </div>
+            {variantsFor===p.id && <VariantPanel product={p}
+              addVariant={addVariant} updateVariant={updateVariant} deleteVariant={deleteVariant} />}
           </div>
       )}
     </div>

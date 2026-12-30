@@ -611,6 +611,48 @@ step('and every one of them says which pool the 50 is swum in', () => {
       + 'swum in, so "one lap" reads as 25 m to anyone who assumes one pool');
 });
 
+// ── A consignment says whose, or the database refuses the save ─────────
+// products carries a check constraint with two halves: supply_type
+// 'consignment' must name a consignor, and 'own' must name none. The
+// screen has to send a matched pair or PostgREST refuses the whole PATCH
+// and the edit silently does nothing. One helper builds both halves, and
+// a test that called that helper would pass just as happily with the save
+// path wired past it — so this reads the wiring.
+step('the product editor cannot send half of a consignment', () => {
+  // Scoped to ProductsAdminView: saveEdit is a name three screens use, and
+  // the first one in the file belongs to Branches.
+  const whole = read('app.js');
+  const view = whole.slice(whole.indexOf('function ProductsAdminView('));
+  const src = view.slice(0, view.indexOf('\nfunction ', 1));
+  if (!src || src.length < 500) throw new Error('ProductsAdminView is gone');
+
+  const fn = src.match(/function supplyFields\(v\)\{[\s\S]{0,420}?\n  \}/);
+  if (!fn) throw new Error('supplyFields is gone, or no longer declared where this can find it');
+  if (!/consignor:\s*null/.test(fn[0]))
+    throw new Error('switching a product back to own stock no longer clears the '
+      + "consignor, so the row keeps a supplier's name and the database refuses it");
+  if (!/\|\|\s*'SwimRev'/.test(fn[0]))
+    throw new Error('a consignment with the name left blank is sent blank, which the '
+      + 'database refuses — there is no fallback consignor');
+
+  for (const call of ['saveEdit', 'addNew']) {
+    const i = src.indexOf('async function ' + call + '(){');
+    if (i < 0) throw new Error(call + ' is gone');
+    // Up to the NEXT declaration, so a check that belongs to addNew cannot
+    // stand in for one missing from saveEdit. Both are a single long line
+    // today; the slice survives either shape.
+    const after = src.slice(i + 10);
+    const nextDecl = after.search(/\n  (?:async )?function /);
+    const body = nextDecl > 0 ? src.slice(i, i + 10 + nextDecl) : src.slice(i, i + 900);
+    if (!/\.\.\.supplyFields\(/.test(body))
+      throw new Error(call + ' builds the supply columns itself instead of going through '
+        + 'supplyFields(), so the two halves can drift apart');
+    if (!/normaliseTo\(categories,/.test(body))
+      throw new Error(call + ' saves the category as typed, so "fins" and "Fins" become '
+        + 'two categories on the filter');
+  }
+});
+
 // ── An archived branch has to reach past the selector ──────────────────
 // Archiving CENTRO used to take the tag out of the picker at the top and
 // change nothing else: its pools went on feeding the weekly grid, its

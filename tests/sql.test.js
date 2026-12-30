@@ -5600,6 +5600,167 @@ const FILES = [
         throw new Error('an amendment with a blank reason was accepted');
     } },
 
+  // ── Whose stock it is ───────────────────────────────────────────────
+  //
+  // The type is only worth having if it cannot be half-filled. A row that
+  // says "consignment" and not whose cannot be reconciled at the end of
+  // the month, and a row that says "own" and carries a supplier's name is
+  // a contradiction somebody will believe. Both halves are refused by the
+  // database rather than by the screen, so the probe calls them the way a
+  // stray PATCH would — straight at the table, with no screen in the way.
+  { file: 'supabase_product_type_and_category.sql',
+    probe: () => {
+      const refused = (sql) => { try { q(sql); return false; } catch (e) { return true; } };
+
+      // A product that was already on the shelf keeps the meaning it had.
+      const old = q(`insert into products (name) values ('Junior PU Swim Cap') returning id`);
+      if (q(`select supply_type from products where id = '${old}'`) !== 'own')
+        throw new Error('an existing product was not left as Star Swim\'s own stock');
+      if (q(`select coalesce(consignor,'<null>') from products where id = '${old}'`) !== '<null>')
+        throw new Error('own stock came out carrying a supplier name');
+
+      if (!refused(`update products set supply_type = 'borrowed' where id = '${old}'`))
+        throw new Error('a third kind of stock was accepted, so the two the shop '
+          + 'actually has stop meaning anything');
+
+      // ── a consignment has to say whose ──
+      if (!refused(`update products set supply_type = 'consignment' where id = '${old}'`))
+        throw new Error('a consignment with no consignor was accepted — at the end of '
+          + 'the month there is nobody to pay');
+      if (!refused(`update products set supply_type = 'consignment', consignor = '   '
+                     where id = '${old}'`))
+        throw new Error('a consignor of spaces was accepted');
+      q(`update products set supply_type = 'consignment', consignor = 'SwimRev'
+          where id = '${old}'`);
+      if (q(`select consignor from products where id = '${old}'`) !== 'SwimRev')
+        throw new Error('the consignor did not save');
+
+      // ── and own stock has to say nobody ──
+      if (!refused(`update products set supply_type = 'own' where id = '${old}'`))
+        throw new Error("switching back to own stock left SwimRev's name on it, so the "
+          + 'catalogue reads as owing them a margin on stock that is ours');
+      q(`update products set supply_type = 'own', consignor = null where id = '${old}'`);
+
+      // ── category is free text, and free text is the point ──
+      q(`update products set category = 'Fins' where id = '${old}'`);
+      if (q(`select category from products where id = '${old}'`) !== 'Fins')
+        throw new Error('the category did not save');
+
+      // Re-runnable: the constraints are dropped and re-added, so a second
+      // run must not fail on one that is already there.
+      q(fs.readFileSync(path.join(WORK, 'supabase_product_type_and_category.sql'), 'utf8'));
+      if (q(`select category from products where id = '${old}'`) !== 'Fins')
+        throw new Error('running it again changed a product');
+
+      q(`delete from products where id = '${old}'`);
+    } },
+
+  // ── A product and the sizes it comes in ─────────────────────────────
+  //
+  // The table is the easy half. What is checked here is the half that
+  // would be found out at the till: that a variant leans on its product
+  // for a price it does not state, that taking a product away takes its
+  // choices with it, and that the anon key printed in every page we serve
+  // cannot read or write any of it.
+  { file: 'supabase_product_variants.sql',
+    probe: () => {
+      const rls = q(`select coalesce((select relrowsecurity::text from pg_class c
+                       join pg_namespace n on n.oid = c.relnamespace
+                      where c.relname = 'product_variants' and n.nspname = 'public'),
+                      'NO SUCH TABLE')`);
+      if (rls !== 'true')
+        throw new Error('row security reads ' + JSON.stringify(rls) + ' — with it off, '
+          + 'the anon key in every page we serve can rewrite the shop');
+      for (const cmd of ['r', '*'])
+        if (q(`select count(*) from pg_policy p join pg_class c on c.oid = p.polrelid
+                where c.relname = 'product_variants' and p.polcmd = '${cmd}'`) === '0')
+          throw new Error('product_variants has no ' + (cmd === 'r' ? 'read' : 'write')
+            + ' policy, so the screen that needs it cannot use it');
+
+      const prod = q(`insert into products (name, price) values ('Active Swim Fins', 58)
+                      returning id`);
+      // A label is the one thing a variant cannot do without: it is what
+      // the person at the till is choosing between.
+      let refused = false;
+      try { q(`insert into product_variants (product_id, label) values ('${prod}', '  ')`); }
+      catch (e) { refused = true; }
+      if (!refused) throw new Error('a variant with a blank label was accepted');
+
+      q(`insert into product_variants (product_id, label, sku, sort_order)
+           values ('${prod}', '33-35', 'SF3335-LBDB', 3);
+         insert into product_variants (product_id, label, sku, price, sort_order)
+           values ('${prod}', '27-29 (SALE)', 'SF2729-PURP', 35, 1)`);
+      // The ordinary size says nothing about price, and that is not a gap:
+      // it is this size costing what the product costs.
+      if (q(`select coalesce(price::text,'<null>') from product_variants
+              where sku = 'SF3335-LBDB'`) !== '<null>')
+        throw new Error('a variant that costs the same as its product stored a copy of '
+          + "the price, so changing the product's price would leave it behind");
+      if (q(`select price::text from product_variants where sku = 'SF2729-PURP'`) !== '35')
+        throw new Error('a size that really does cost something else did not keep it');
+
+      // Taking the product away takes the choices with it. Safe because
+      // what was SOLD is text on an invoice and never joined back here.
+      q(`delete from products where id = '${prod}'`);
+      if (q(`select count(*) from product_variants where product_id = '${prod}'`) !== '0')
+        throw new Error('the variants outlived the product they belong to');
+    } },
+
+  // ── The regrouping, run against rows shaped like the live ones ──────
+  { file: 'supabase_product_variants_backfill.sql',
+    probe: () => {
+      const mk = (n, sku, price, so) => q(`insert into products (name, sku, price, sort_order)
+        values ('${n}', '${sku}', ${price}, ${so})`);
+      mk('Active Swim Fins 27-29 (SALE)', 'SF2729-PURP', 35, 4);
+      mk('Active Swim Fins 27-29',        'SF2729-TFGB', 58, 5);
+      mk('Active Swim Fins 30-32',        'SF3032-DBHP', 58, 7);
+      mk('Elite Swim Fins 36-37',         'ESF3637-TCP', 108, 10);
+      // Something that must not be swept up with them.
+      mk('Junior PU Swim Cap',            'JSC001-BLK', 15, 2);
+
+      const run = () => q(fs.readFileSync(
+        path.join(WORK, 'supabase_product_variants_backfill.sql'), 'utf8'));
+      run();
+
+      if (q(`select count(*) from products where name like 'Active Swim Fins %'`) !== '0')
+        throw new Error('a size is still standing on the shelf as a product of its own');
+      const active = q(`select id from products where name = 'Active Swim Fins'`);
+      if (!active) throw new Error('the grouped product is not there');
+      if (q(`select count(*) from product_variants where product_id = '${active}'`) !== '3')
+        throw new Error('expected three sizes behind Active Swim Fins, got '
+          + q(`select count(*) from product_variants where product_id = '${active}'`));
+      // The keeper has to become a variant too, or the size it used to be
+      // is the one size nobody can buy.
+      if (q(`select count(*) from product_variants where sku = 'SF2729-PURP'`) !== '1')
+        throw new Error('the row that became the product did not also become a size, so '
+          + 'that size cannot be sold at all');
+      if (q(`select price::text from product_variants where sku = 'SF2729-PURP'`) !== '35')
+        throw new Error('the sale price was lost in the regrouping');
+      if (q(`select coalesce(price::text,'<null>') from product_variants
+              where sku = 'SF2729-TFGB'`) !== '<null>')
+        throw new Error('a size at the ordinary price kept a copy of it rather than '
+          + 'leaning on the product');
+      const labels = q(`select string_agg(label, '|' order by label)
+                          from product_variants where product_id = '${active}'`);
+      if (!/27-29 \(SALE\)/.test(labels) || !/^|27-29|/.test(labels))
+        throw new Error('the labels do not say what the shelf said: ' + labels);
+      if (q(`select coalesce(sku,'<null>') from products where id = '${active}'`) !== '<null>')
+        throw new Error('the product kept one size\'s SKU, which now names only one of three');
+
+      // Untouched, because it was never in a group.
+      if (q(`select count(*) from products where sku = 'JSC001-BLK'`) !== '1')
+        throw new Error('a product with nothing to group was swept up');
+
+      // Twice in a row: a tool that can only be run once is one that will
+      // be run a second time and do something else.
+      run();
+      if (q(`select count(*) from product_variants where product_id = '${active}'`) !== '3')
+        throw new Error('running it again made more sizes out of the same shelf');
+
+      q(`delete from products where name in ('Active Swim Fins','Elite Swim Fins',
+                                             'Junior PU Swim Cap')`);
+    } },
+
   // ── The public website's own view of the timetable ──────────────────
   //
   // Here as the two files that build what the next one changes. The

@@ -690,6 +690,34 @@ chk (ord, file, adds, state) as (values
   -- A storage policy, not a function: HR may put a file in leave-docs.
   -- Until it is in, the Attach button on the Leave screen refuses with a
   -- row-security error and the chase list can never be cleared.
+  (131, 'supabase_product_variants_backfill.sql',
+         'groups the nine fins cards into two products with their sizes '
+      || 'behind them. Data only, and it keys on SKU, so a second run '
+      || 'finds nothing left to move. Nothing sold is touched: an invoice '
+      || 'line is plain text written at the sale.',
+      -- Derived, not a tick: a fins SKU still standing on a product of its
+      -- own is a card that has not been grouped yet.
+      case when to_regclass('public.product_variants') is null then 'NOT IN'
+           when exists (select 1 from products
+                         where sku in ('SF2729-PURP','SF2729-TFGB','SF3032-YLOW',
+                                       'SF3032-DBHP','SF3335-LBDB','SF3638',
+                                       'ESF3637-TCP','ESF3839-NGRN','ESF4041-BBSB'))
+           then 'NOT IN' else 'IN' end),
+  (130, 'supabase_product_variants.sql',
+         'a product can have sizes and colours behind it: one Active Swim '
+      || 'Fins card instead of six. A product with no variants is '
+      || 'unchanged. CREATES A TABLE — run supabase_rls_guard.sql after it.',
+      case when to_regclass('public.product_variants') is not null
+           then 'IN' else 'NOT IN' end),
+  (129, 'supabase_product_type_and_category.sql',
+         'the shop can say whose stock a product is -- Star Swim''s own, or '
+      || 'somebody else''s sold on their behalf for a margin -- and sort the '
+      || 'catalogue by category as the range grows. Run it BEFORE the build '
+      || 'that goes with it: without the columns, saving a product fails.',
+      case when exists (select 1 from information_schema.columns
+                         where table_schema = 'public' and table_name = 'products'
+                           and column_name = 'supply_type')
+           then 'IN' else 'NOT IN' end),
   (128, 'supabase_venue_retirement.sql',
          'hiding a pool asks what happens to the weeks that already '
       || 'happened, archiving a branch switches off everything tagged '
