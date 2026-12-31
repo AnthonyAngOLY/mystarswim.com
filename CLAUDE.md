@@ -793,6 +793,38 @@ column: plpgsql plans the condition as one SQL expression, so
 `new.club` is resolved even for an `ikan_entries` row that has no such
 column. The table test is an outer `if`.
 
+**A merge publishes the desk; the SQL behind it is Anthony's, after.**
+So there is always a window where a new table is not there — and on the
+first live load of the refunds work the whole desk went dark behind
+*Nothing here is up to date* because `ikan_refunds` 404'd, while the
+entries, the money and the notices were all fine. `loadAll()` now treats
+the first five reads as the desk and the last two as optional: the two
+panels that need the migration name the file to run, and nothing else
+notices. The academy has had `missingColumn()` for this since the venue
+work; this is the same rule, late.
+
+**The office stub's branch order is load bearing.** The refunds URL
+embeds `account:ikan_accounts` and `swimmer:ikan_swimmers`, so a looser
+`indexOf('ikan_swimmers')` above it matched and handed back the swimmer
+list as though it were refunds — and the probe read that as the panel
+working while the table was missing. Specific routes go first.
+
+**On a phone the entry list is one line a swimmer.** The full card is
+right on a desk and three screens of scrolling on a phone, so each row
+collapses to name · reference · money and opens on a tap. `.peek` is
+the only cell without a `data-l` heading, because it says what it is by
+saying the swimmer's name; the test exempts it and `.acts` and nothing
+else.
+
+**The printed list is plain text with two colours.** Unpaid is red and a
+withdrawn line is grey, and that is the lot — a sheet that colours every
+heading costs ink and tells a poolside reader nothing. It prints what is
+on screen, filters and all, and **says at the top which filters were
+applied**, because a list that silently ignored the filter somebody had
+just set is one they would act on wrongly. The medical note and the
+emergency contact are on it, since that is what the sheet is carried
+for. A test fails if the stylesheet grows past four colours.
+
 **A spot is confirmed by payment, not by signing up**, and
 `ikan_entry_summary()` exists to draw that line: signed up · confirmed ·
 awaiting payment · withdrawn · refunds out, plus live counts by event

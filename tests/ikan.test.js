@@ -1475,6 +1475,25 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
           text: () => Promise.resolve(JSON.stringify(body))
         });
         if (u.indexOf('/auth/v1/user') >= 0) return reply({ id: 'u1', phone: '60125243477' });
+        // THESE TWO GO FIRST. The refunds URL embeds
+        // account:ikan_accounts and swimmer:ikan_swimmers, so a looser
+        // branch below matched it and handed back the swimmer list as
+        // though it were refunds -- and the probe read that as the panel
+        // working while the table was missing.
+        if (u.indexOf('ikan_refunds') >= 0 && init
+            && (init.method === 'POST' || init.method === 'PATCH')) {
+          window.__patched.push([u + ' ' + init.method, JSON.parse(init.body)]);
+          return reply(null);
+        }
+        if (u.indexOf('ikan_refunds') >= 0)
+          return o.noRefundTable
+            ? reply({ message: "Could not find the table 'public.ikan_refunds' in the "
+                      + 'schema cache' }, false)
+            : reply(db.refunds || []);
+        if (u.indexOf('ikan_entry_summary') >= 0)
+          return o.noRefundTable
+            ? reply({ message: 'function public.ikan_entry_summary() does not exist' }, false)
+            : reply(db.summary || null);
         if (u.indexOf('ikan_settings') >= 0 && init && init.method === 'PATCH') {
           window.__patched.push([u, JSON.parse(init.body)]);
           return reply(db.settings);
@@ -1497,13 +1516,6 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
           return reply(null);
         }
         if (u.indexOf('ikan_announcements') >= 0) return reply(db.news || []);
-        if (u.indexOf('ikan_refunds') >= 0 && init
-            && (init.method === 'POST' || init.method === 'PATCH')) {
-          window.__patched.push([u + ' ' + init.method, JSON.parse(init.body)]);
-          return reply(null);
-        }
-        if (u.indexOf('ikan_refunds') >= 0) return reply(db.refunds || []);
-        if (u.indexOf('ikan_entry_summary') >= 0) return reply(db.summary || null);
         if (u.indexOf('ikan_payments') >= 0 && (!init || init.method !== 'PATCH'))
           return reply(db.payments);
         if (u.indexOf('ikan_payments') >= 0) {
@@ -1829,13 +1841,124 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.waitForTimeout(200);
     const bare = await p.evaluate(() =>
       [...document.querySelectorAll('#tbl td')]
+        // .acts holds buttons and .peek is the summary line, which says
+        // what it is by saying the swimmer's name. Everything else must
+        // carry its own heading: a bare "RM120.00" says nothing about
+        // which number it is.
         .filter(td => !td.classList.contains('acts')
+                   && !td.classList.contains('peek')
                    && !td.hasAttribute('data-l')
                    && (td.textContent || '').trim())
         .map(td => (td.textContent || '').trim().slice(0, 30)));
     if (bare.length)
       throw new Error('a cell has no heading on a phone, so its value stands alone '
         + 'with nothing saying what it is: ' + JSON.stringify(bare));
+    await p.close();
+  });
+
+  await step('on a phone the entry list is one line a swimmer until tapped', async () => {
+    // The full card is right on a desk and three screens of scrolling on
+    // a phone. A list you cannot skim is a list nobody reads.
+    const p = await openOffice({ session: true, admin: true, phone: true });
+    const first = p.locator('#tbl tbody tr').first();
+    const peek = first.locator('td.peek');
+    if (!(await peek.isVisible()))
+      throw new Error('there is no summary line on a phone');
+    // The line carries the name and the money, which is what is being
+    // looked for; everything else waits.
+    const line = await peek.textContent() || '';
+    if (!/Lim Yu Zhe/.test(line))
+      throw new Error('the summary line does not name the swimmer: ' + line.trim());
+    if (await first.locator('td[data-l="Entered by"]').isVisible())
+      throw new Error('the row is already open, so nothing was saved by collapsing it');
+
+    const shut = (await first.boundingBox()).height;
+    await peek.click();
+    await p.waitForTimeout(200);
+    if (!(await first.locator('td[data-l="Entered by"]').isVisible()))
+      throw new Error('tapping the summary line did not open the row');
+    const open = (await first.boundingBox()).height;
+    if (open <= shut)
+      throw new Error('the row did not grow when opened: ' + shut + ' -> ' + open);
+
+    // And the buttons come with it, not before.
+    if (!(await first.locator('button[data-out]').isVisible()))
+      throw new Error('Withdraw is not reachable once the row is open');
+    await peek.click();
+    await p.waitForTimeout(200);
+    if (await first.locator('td[data-l="Entered by"]').isVisible())
+      throw new Error('tapping again did not close the row');
+    await p.close();
+  });
+
+  await step('the printed entry list says what it is and what it left out', async () => {
+    // A list that silently ignored the filter somebody had just set is
+    // one they would act on wrongly.
+    const p = await openOffice({ session: true, admin: true });
+    const printed = await p.evaluate(() => {
+      let html = '';
+      const real = window.open;
+      window.open = () => ({ document: { write: (h) => { html = h; }, close() {} },
+                             focus() {}, print() {} });
+      document.getElementById('printBtn').click();
+      window.open = real;
+      return html;
+    });
+    if (!printed) throw new Error('nothing was sent to the print window');
+    for (const want of ['Lim Yu Zhe', 'Wong Yee Chein', 'IK2701-0042-1', 'entry list'])
+      if (!printed.includes(want))
+        throw new Error('the printed sheet is missing ' + JSON.stringify(want));
+    if (!/the whole list/.test(printed))
+      throw new Error('the sheet does not say whether it is filtered');
+    // The care line is the reason this gets printed at all.
+    if (!/Asthma/.test(printed))
+      throw new Error('the medical note is not on the sheet a marshal carries');
+    if (!/ICE/.test(printed))
+      throw new Error('the emergency contact is not on the sheet');
+    // PLAIN TEXT, COLOUR ONLY WHERE IT MEANS SOMETHING. Two colours on
+    // the whole sheet: unpaid, and withdrawn.
+    const colours = [...new Set((printed.match(/#[0-9A-Fa-f]{3,6}/g) || []))]
+      .filter(c => !/^#(fff|ffffff|000|000000)$/i.test(c));
+    if (colours.length > 4)
+      throw new Error('the sheet uses ' + colours.length + ' colours: '
+        + JSON.stringify(colours) + ' — it is meant to be plain text with colour '
+        + 'only where it carries meaning');
+    await p.close();
+  });
+
+  await step('a migration not yet run does not take the whole desk down', async () => {
+    // A MERGE PUBLISHES THIS PAGE; THE SQL BEHIND IT IS RUN BY HAND
+    // AFTERWARDS, so there is always a window where a new table is not
+    // there. On the first live load of the refunds work every panel went
+    // dark behind "Nothing here is up to date" because one table 404'd
+    // -- the entries, the money and the notices were all fine.
+    const p = await openOffice({ session: true, admin: true, noRefundTable: true });
+    if (!(await p.locator('#s-desk').isVisible()))
+      throw new Error('the desk did not open at all');
+
+    // Everything that does not depend on the missing table still draws.
+    const vals = await p.locator('#tiles .tile .v').allTextContents();
+    if (!vals.length || vals[0] !== '3')
+      throw new Error('the entry tiles are empty: ' + JSON.stringify(vals));
+    if (!/Lim Yu Zhe/.test(await p.locator('#tbl').textContent() || ''))
+      throw new Error('the entry list is empty while only the refunds table is missing');
+
+    // And the banner does not claim the whole desk is stale.
+    const msg = await p.locator('#deskMsg').textContent() || '';
+    if (/Nothing here is up to date/i.test(msg))
+      throw new Error('one missing table reported the whole desk as stale: ' + msg.trim());
+
+    // The two panels that DO depend on it say what to run.
+    await p.click('#t-money');
+    await p.waitForTimeout(200);
+    const refTxt = await p.locator('#ref').textContent() || '';
+    if (!/supabase_ikan_refunds\.sql/.test(refTxt))
+      throw new Error('the Refunds panel does not name the file to run -> '
+        + JSON.stringify(refTxt.trim().slice(0, 120)));
+    await p.click('#t-list');
+    await p.waitForTimeout(200);
+    if (!/supabase_ikan_refunds\.sql/.test(await p.locator('#sumTiles').textContent() || ''))
+      throw new Error('the Start list panel does not name the file to run');
     await p.close();
   });
 

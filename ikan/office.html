@@ -131,6 +131,9 @@
   .tbl td{border-bottom:1px solid var(--border);padding:8px;vertical-align:top}
   .tbl tr:hover td{background:#FAFDFF}
   .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  /* The summary line exists only on a phone. On a desk the table has
+     room for every column and a line that repeats two of them is noise. */
+  .tbl td.peek{display:none}
 
   /* ── A TABLE IS NOT A PHONE SCREEN ─────────────────────────────────
      Six columns in 358px wrapped every name onto three lines, cut the
@@ -145,6 +148,24 @@
      row a bare "RM120.00" says nothing about which number it is. */
   @media (max-width: 640px) {
     .scroll{overflow-x:visible}
+    /* ── ONE LINE PER SWIMMER, TAP FOR THE REST ────────────────────
+       The full card is right on a desk and three screens of scrolling
+       on a phone. The row collapses to a line you can skim -- name,
+       reference, and the one thing that is usually being looked for,
+       which is the money -- and opens on a tap. */
+    .tbl tr{position:relative}
+    .tbl td.peek{display:block;cursor:pointer;padding:2px 26px 2px 0;border-bottom:none}
+    .tbl td.peek:before{content:none}
+    .tbl td.peek .nm{font-weight:900;color:var(--navy);font-size:14.5px}
+    .tbl td.peek .rf{font-size:11.5px;color:var(--text-2);
+                     font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+    .tbl td.peek .chev{position:absolute;right:2px;top:10px;color:var(--primary-dk);
+                       font-size:13px;font-weight:900;transition:transform .12s ease}
+    .tbl tr.open td.peek .chev{transform:rotate(90deg)}
+    .tbl tr.open td.peek{border-bottom:1px solid var(--border);padding-bottom:8px;
+                         margin-bottom:4px}
+    /* Everything else waits to be asked for. */
+    .tbl tr:not(.open) td:not(.peek){display:none}
     .tbl, .tbl tbody, .tbl tr, .tbl td{display:block;width:auto}
     .tbl thead{position:absolute;left:-9999px}   /* read aloud, not seen */
     .tbl tr{border:1.5px solid var(--border);border-radius:12px;
@@ -258,7 +279,8 @@
         <option value="paid">Paid</option>
       </select></div>
       <div style="flex:0 0 auto"><label>&nbsp;</label>
-        <button class="btn ghost sm" id="csv">Download CSV</button></div>
+        <button class="btn ghost sm" id="csv">Download CSV</button>
+        <button class="btn ghost sm" id="printBtn">Print / PDF</button></div>
     </div>
     <div class="sub" id="count" style="margin-bottom:8px"></div>
     <div class="scroll"><table class="tbl" id="tbl"></table></div>

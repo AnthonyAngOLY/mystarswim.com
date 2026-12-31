@@ -51,6 +51,19 @@
   var news = [];            // ikan_announcements — drafts included, for an admin
   var refunds = [];         // ikan_refunds — money going back out
   var summary = null;       // ikan_entry_summary() — where the meet stands
+  // Whether the migration behind each has been run yet. A merge ships
+  // this page; the SQL is Anthony's, afterwards.
+  var refundsReady = true;
+  var summaryReady = true;
+
+  // The one sentence either panel shows while its file is still to be
+  // run. It names the file, because "not set up" with no next step is a
+  // dead end on a screen somebody is standing in front of.
+  function notYet(file) {
+    return '<p class="sub">Not set up yet. Run <b>' + esc(file) + '</b> in the '
+      + 'Supabase SQL editor and reload this page. Everything else on this desk '
+      + 'works without it.</p>';
+  }
   var events = [];
   var groups = [];
   var rows = [];            // one per swimmer, with its account and entries
@@ -165,7 +178,9 @@
           + 'swimmer:ikan_swimmers(full_name)&order=created_at.desc'),
       api('/rest/v1/rpc/ikan_entry_summary', { method: 'POST', body: '{}' })
     ]).then(function (res) {
-      res.forEach(function (r) {
+      // THE FIRST FIVE ARE THE DESK. Without them there is nothing to
+      // draw and saying so is right.
+      res.slice(0, 5).forEach(function (r) {
         if (!r.ok) throw new Error(reason(r, 'Could not read the entry list.'));
       });
       events   = res[0].body || [];
@@ -173,8 +188,19 @@
       rows     = res[2].body || [];
       payments = res[3].body || [];
       news     = res[4].body || [];
-      refunds  = res[5].body || [];
-      summary  = res[6].body || null;
+
+      // THE LAST TWO MAY NOT EXIST YET, AND THAT IS NORMAL. A merge
+      // publishes this page; the SQL behind it is run by hand
+      // afterwards, so there is always a window where ikan_refunds and
+      // ikan_entry_summary() are not there. Treating that window as a
+      // broken desk is what it did on the first live load: every panel
+      // went dark behind "Nothing here is up to date" because one table
+      // 404'd. The academy has had missingColumn() for this since the
+      // venue work; this is the same rule, late.
+      refundsReady = !!res[5].ok;
+      summaryReady = !!res[6].ok;
+      refunds = refundsReady ? (res[5].body || []) : [];
+      summary = summaryReady ? (res[6].body || null) : null;
       index();
     });
   }
@@ -461,6 +487,8 @@
     }
     var head = '<thead><tr><th>Ref</th><th>Swimmer</th><th>Events</th>'
       + '<th>Entered by</th><th>Money</th><th>On the day</th><th></th></tr></thead>';
+    // The peek column has no header: it is a repeat of two columns that
+    // already have one, shown only where the table cannot fit.
     var body = list.map(function (r) {
       var g = groupOf(r.dob), a = r.account || {}, st = moneyState(r.account_id);
       var acct = byAccount[r.account_id] || { due: 0, paid: 0 };
@@ -472,6 +500,13 @@
       if (!r.photo_consent) care.push('no photos');
       if (r.emergency_phone) care.push('ICE ' + r.emergency_name + ' ' + r.emergency_phone);
       return '<tr class="' + (r.withdrawn_at ? 'gone' : '') + '">'
+        // Phone only. Name, reference and the thing usually being looked
+        // for -- the money -- then the rest on a tap.
+        + '<td class="peek"><div class="nm">' + esc(r.full_name)
+          + (r.withdrawn_at ? ' <span class="pill stop">withdrawn</span>' : '') + '</div>'
+          + '<div class="rf">' + esc(refOf(r)) + ' · '
+          + '<span class="pill ' + MONEY_PILL[st] + '">' + MONEY_LABEL[st] + '</span>'
+          + '</div><span class="chev">›</span></td>'
         + '<td data-l="Ref"><span class="ref">' + esc(refOf(r)) + '</span>'
           + '<div class="sub">' + esc(shortDate(r.created_at)) + '</div></td>'
         + '<td data-l="Swimmer"><b>' + esc(r.full_name) + '</b>'
@@ -542,6 +577,127 @@
   }
 
 
+
+  // ── On paper ──────────────────────────────────────────────────────
+  //
+  // PLAIN TEXT, AND COLOUR ONLY WHERE IT CARRIES MEANING. A sheet that
+  // colours every heading costs ink and tells a reader nothing; the two
+  // things worth a second glance on a poolside printout are a family
+  // that has not paid and a swimmer who is not swimming, so those are
+  // the only two that are coloured.
+  //
+  // It prints WHAT IS ON SCREEN -- the filters apply -- and says so at
+  // the top, because a list that silently ignored the filter somebody
+  // had just set is a list they would act on wrongly.
+  function printEntries() {
+    var list = filtered();
+    if (!list.length) return say($('deskMsg'), 'Nothing to print.', 'bad');
+
+    var when = new Date();
+    var filterBits = [];
+    if ($('q').value.trim()) filterBits.push('search "' + $('q').value.trim() + '"');
+    if ($('fEvent').value !== 'all')
+      filterBits.push((events.filter(function (e) { return e.id === $('fEvent').value; })[0]
+        || {}).label || 'one event');
+    if ($('fGroup').value !== 'all')
+      filterBits.push((groups.filter(function (g) { return g.id === $('fGroup').value; })[0]
+        || {}).label || 'one age group');
+    if ($('fMoney').value !== 'all') filterBits.push($('fMoney').value);
+
+    var live = list.filter(function (r) { return !r.withdrawn_at; });
+    var paidN = live.filter(function (r) { return moneyState(r.account_id) === 'paid'; }).length;
+
+    var rowsHtml = list.map(function (r) {
+      var g = groupOf(r.dob), a = r.account || {}, stt = moneyState(r.account_id);
+      var acct = byAccount[r.account_id] || { due: 0, paid: 0 };
+      var care = [];
+      if (String(r.medical_note || '').trim()) care.push(esc(r.medical_note));
+      if (!r.photo_consent) care.push('no photos');
+      if (r.emergency_phone)
+        care.push('ICE ' + esc(r.emergency_name || '') + ' ' + esc(r.emergency_phone));
+      return '<tr' + (r.withdrawn_at ? ' class="out"' : '') + '>'
+        + '<td class="mono">' + esc(refOf(r)) + '</td>'
+        + '<td><b>' + esc(r.full_name) + '</b>'
+          + (r.withdrawn_at ? ' <span class="no">WITHDRAWN</span>' : '')
+          + (care.length ? '<div class="care">' + care.join(' · ') + '</div>' : '')
+          + '</td>'
+        + '<td>' + esc(r.sex === 'girl' ? 'G' : 'B') + '</td>'
+        + '<td>' + esc(String(ageOf(r.dob))) + '</td>'
+        + '<td>' + esc(g ? g.label : '—') + '</td>'
+        + '<td>' + esc(r.club || '—') + '</td>'
+        + '<td>' + esc(eventNames(r).join(', ') || 'none') + '</td>'
+        + '<td>' + esc(a.full_name || '—')
+          + '<div class="care">' + esc(a.phone || '') + '</div></td>'
+        + '<td class="' + (stt === 'paid' ? '' : 'no') + '">' + esc(MONEY_LABEL[stt])
+          + '<div class="care">' + esc(money(acct.paid)) + ' of ' + esc(money(acct.due))
+          + '</div></td>'
+        + '</tr>';
+    }).join('');
+
+    var doc = '<!doctype html><html><head><meta charset="utf-8">'
+      + '<title>Ikan Do It! entry list</title><style>'
+      + '@page{size:A4 landscape;margin:12mm}'
+      + 'body{font:11px/1.35 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;'
+        + 'color:#000;margin:0}'
+      + 'h1{font-size:16px;margin:0 0 2px}'
+      + '.sub{font-size:10.5px;color:#444;margin-bottom:2px}'
+      + '.counts{font-size:11px;margin:8px 0 10px;padding:6px 0;'
+        + 'border-top:1px solid #000;border-bottom:1px solid #000}'
+      + '.counts b{font-size:13px}'
+      + 'table{width:100%;border-collapse:collapse}'
+      + 'th{text-align:left;font-size:9.5px;text-transform:uppercase;letter-spacing:.5px;'
+        + 'border-bottom:1.5px solid #000;padding:4px 5px}'
+      + 'td{border-bottom:1px solid #ccc;padding:5px;vertical-align:top}'
+      + 'tr{break-inside:avoid}'
+      + '.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px}'
+      + '.care{font-size:9.5px;color:#444}'
+      // The only two colours on the sheet, and each means one thing.
+      + '.no{color:#B91C1C;font-weight:700}'
+      + '.out td{color:#777}'
+      + '.out b{font-weight:600}'
+      + 'tfoot td{border:none;padding-top:10px;font-size:9.5px;color:#444}'
+      + '@media print{.noprint{display:none}}'
+      + '</style></head><body>'
+      + '<h1>' + esc((settings && settings.meet_name) || 'Ikan Do It!') + ' — entry list</h1>'
+      + '<div class="sub">' + esc(fullMeetLine()) + '</div>'
+      + '<div class="sub">Printed ' + esc(when.toLocaleString('en-GB'))
+      + (filterBits.length ? ' · showing only: ' + esc(filterBits.join(' · '))
+                           : ' · the whole list') + '</div>'
+      + '<div class="counts"><b>' + live.length + '</b> swimming · '
+      + '<b>' + paidN + '</b> paid · '
+      + '<b>' + (live.length - paidN) + '</b> awaiting payment · '
+      + '<b>' + (list.length - live.length) + '</b> withdrawn'
+      + (settings && settings.entries_close
+          ? ' · entries close ' + esc(shortDate(settings.entries_close)) : '')
+      + '</div>'
+      + '<table><thead><tr><th>Ref</th><th>Swimmer</th><th>B/G</th><th>Age</th>'
+      + '<th>Group</th><th>Club</th><th>Events</th><th>Entered by</th><th>Money</th>'
+      + '</tr></thead><tbody>' + rowsHtml + '</tbody>'
+      + '<tfoot><tr><td colspan="9">Age is as at '
+      + esc(settings && settings.age_as_of ? shortDate(settings.age_as_of) : 'the meet')
+      + ', not by birthday. A line in grey is a withdrawn swimmer, kept on the sheet '
+      + 'so the reference still means something.</td></tr></tfoot></table>'
+      + '<p class="noprint" style="margin-top:14px">'
+      + '<button onclick="window.print()">Print</button></p>'
+      + '</body></html>';
+
+    var w = window.open('', '_blank');
+    if (!w) return say($('deskMsg'), 'Your browser blocked the print window.', 'bad');
+    w.document.write(doc);
+    w.document.close();
+    // Printing before the document has laid out gives a blank first page.
+    setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 350);
+  }
+
+  function fullMeetLine() {
+    var s2 = settings || {};
+    var bits = [];
+    if (s2.meet_date) bits.push(shortDate(s2.meet_date));
+    if (s2.report_time) bits.push('report ' + String(s2.report_time).slice(0, 5));
+    if (s2.venue_name) bits.push(s2.venue_name);
+    return bits.join(' · ') || 'Perak Novice Swim Series';
+  }
+
   // ── Money going back out ──────────────────────────────────────────
   //
   // THE FAMILY CONFIRMS IT LANDED, NOT THE OFFICE. A refund marked done
@@ -563,6 +719,11 @@
   }
 
   function drawRefunds() {
+    if (!refundsReady) {
+      $('ref').innerHTML = '<tr><td class="empty">'
+        + 'Refunds are not set up yet — run supabase_ikan_refunds.sql.</td></tr>';
+      return;
+    }
     if (!refunds.length) {
       $('ref').innerHTML = '<tr><td class="empty">No refunds raised.</td></tr>';
       return;
@@ -602,6 +763,11 @@
   // Raising one. Called from the withdrawal dialog, where the office
   // already knows the swimmer and the system already knows the money.
   function raiseRefund(accountId, swimmerId, cents, why) {
+    if (!refundsReady) {
+      return Promise.resolve({ ok: false, body: { message:
+        'Refunds are not set up yet. Run supabase_ikan_refunds.sql, then withdraw '
+        + 'again — the swimmer is already withdrawn either way.' } });
+    }
     return api('/rest/v1/ikan_refunds', {
       method: 'POST', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({ account_id: accountId, swimmer_id: swimmerId || null,
@@ -646,6 +812,11 @@
 
   // ── Where the meet stands ─────────────────────────────────────────
   function drawSummary() {
+    if (!summaryReady) {
+      $('sumTiles').innerHTML = notYet('supabase_ikan_refunds.sql');
+      $('grpTbl').innerHTML = '';
+      return;
+    }
     if (!summary) { $('sumTiles').innerHTML = ''; $('grpTbl').innerHTML = ''; return; }
     var r = summary.refunds || {};
     var t = [
@@ -953,11 +1124,18 @@
     $(id).addEventListener('change', drawTable);
   });
   $('csv').addEventListener('click', downloadCsv);
+  $('printBtn').addEventListener('click', printEntries);
   $('swBtn').addEventListener('click', flipSwitch);
   $('edBtn').addEventListener('click', flipEdits);
   // Delegated: the table is redrawn on every filter keystroke, so a
   // listener bound to the buttons themselves would be lost each time.
   $('tbl').addEventListener('click', function (e) {
+    var peek = e.target.closest ? e.target.closest('td.peek') : null;
+    if (peek) {
+      var tr = peek.closest('tr');
+      if (tr) tr.classList.toggle('open');
+      return;
+    }
     var b = e.target.closest ? e.target.closest('button') : null;
     if (!b) return;
     if (b.dataset.out) withdraw(b.dataset.out, true);
