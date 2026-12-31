@@ -185,7 +185,16 @@ select 3, 'entries close',
        coalesce((select to_char(entries_close, 'DD Mon YYYY') from ikan_settings where id),
                 'no date set')
 union all
-select 4, 'what the portal now reads',
-       'edits_open ' || (ikan_my_status() is not null)::text
-       || ' — null here is right: the SQL editor is not a signed-in parent'
+-- THIS LINE USED TO READ "edits_open false" AND IT MEANT NOTHING OF THE
+-- KIND. It printed whether ikan_my_status() returned a row, which in the
+-- SQL editor is always false because there is no signed-in parent to
+-- answer about -- and it sat two rows under part 1 saying families MAY
+-- edit. Two rows of one output contradicting each other is a confirm
+-- block that costs more than it gives. It reports the column now, and
+-- says separately that the function could not be asked here.
+select 4, 'what the portal will read',
+       'edits_open = '
+       || (select edits_open::text from ikan_settings where id)
+       || ' · ikan_my_status() cannot be asked from the SQL editor, which '
+       || 'is not a signed-in parent — that is expected, not a fault'
 order by part;
