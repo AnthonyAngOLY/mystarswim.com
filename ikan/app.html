@@ -490,6 +490,19 @@
       <div class="msg" id="addMsg"></div>
     </div>
 
+    <!-- A MISSPELT CHILD IS WORSE THAN A MISSPELT PARENT: it is the
+         name called across a pool and printed on a certificate. Open
+         until the office locks edits, three days before the meet. -->
+    <div class="card" id="editSwCard" hidden>
+      <h2>Correct a name</h2>
+      <p class="lede" id="editSwWho"></p>
+      <label for="editSwName">Full name, as on the IC or birth certificate</label>
+      <input id="editSwName" type="text" />
+      <button class="btn" id="editSwSave">Save</button>
+      <button class="btn ghost" id="editSwCancel">Cancel</button>
+      <div class="msg" id="editSwMsg"></div>
+    </div>
+
     <!-- ── Your entry, on one sheet ──────────────────────────────── -->
     <div class="card" id="sumCard" style="display:none">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
@@ -536,6 +549,19 @@
 
       <div id="payList"></div>
     </div>
+
+    <!-- ── Money coming back ─────────────────────────────────────────
+         The family confirms it landed. A refund the office marks done
+         and nobody received is the dispute this exists to prevent, so
+         the last word is theirs — and once said, the database closes
+         the row to everybody, including the office. -->
+    <div class="card" id="refCard" style="display:none">
+      <h2>Refunds</h2>
+      <div id="refList"></div>
+      <div class="msg" id="refMsg"></div>
+    </div>
+
+    <p class="quiet" id="refRule" style="margin-top:12px"></p>
     </div><!-- /pane-pay -->
 
     <!-- ── On the day ───────────────────────────────────────────────

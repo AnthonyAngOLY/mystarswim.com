@@ -49,6 +49,8 @@
   var session = null;
   var settings = null;      // ikan_settings — only an admin may read it
   var news = [];            // ikan_announcements — drafts included, for an admin
+  var refunds = [];         // ikan_refunds — money going back out
+  var summary = null;       // ikan_entry_summary() — where the meet stands
   var events = [];
   var groups = [];
   var rows = [];            // one per swimmer, with its account and entries
@@ -158,7 +160,10 @@
       api('/rest/v1/ikan_swimmers?select=*,account:ikan_accounts(*),'
           + 'entries:ikan_entries(id,event_id,withdrawn_at)&order=created_at.desc'),
       api('/rest/v1/ikan_payments?select=*,account:ikan_accounts(*)&order=created_at.desc'),
-      api('/rest/v1/ikan_announcements?select=*&order=pinned.desc,created_at.desc')
+      api('/rest/v1/ikan_announcements?select=*&order=pinned.desc,created_at.desc'),
+      api('/rest/v1/ikan_refunds?select=*,account:ikan_accounts(*),'
+          + 'swimmer:ikan_swimmers(full_name)&order=created_at.desc'),
+      api('/rest/v1/rpc/ikan_entry_summary', { method: 'POST', body: '{}' })
     ]).then(function (res) {
       res.forEach(function (r) {
         if (!r.ok) throw new Error(reason(r, 'Could not read the entry list.'));
@@ -168,6 +173,8 @@
       rows     = res[2].body || [];
       payments = res[3].body || [];
       news     = res[4].body || [];
+      refunds  = res[5].body || [];
+      summary  = res[6].body || null;
       index();
     });
   }
@@ -266,6 +273,41 @@
       : 'The page says the places have gone. You can still enter somebody here.';
     $('swBtn').textContent = open ? 'Close sign-ups' : 'Reopen sign-ups';
     $('swBtn').className = 'btn sm' + (open ? ' stop' : '');
+
+    // THE SECOND SWITCH, and a different question. Sign-ups closed
+    // stops NEW entries; this stops a family touching the ones already
+    // in, once the heats are drawn and the lane cards are printed.
+    var ed = settings.edits_open !== false;
+    $('edState').textContent = ed
+      ? 'Families may correct names and events'
+      : 'Entries are locked';
+    $('edSub').textContent = ed
+      ? 'Lock this once the heats are drawn — three days before, by the rule we publish.'
+      : 'A family cannot change a name or an event. You still can, from this desk.';
+    $('edBtn').textContent = ed ? 'Lock entries' : 'Let families edit again';
+    $('edBtn').className = 'btn sm' + (ed ? ' stop' : '');
+  }
+
+  function flipEdits() {
+    var btn = $('edBtn'), ed = settings.edits_open !== false;
+    if (!window.confirm(ed
+      ? 'Lock entries?\n\nFamilies can no longer correct a swimmer\'s name or '
+        + 'change events. They are told to ring the office.\n\nYou are never locked '
+        + 'out — pool-side corrections on the morning still work from this desk.'
+      : 'Let families edit again?')) return;
+    say($('edMsg'), '');
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_settings?id=eq.true', {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ edits_open: !ed })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) throw new Error(reason(r, 'Could not change that.'));
+      settings.edits_open = !ed;
+      drawSwitch();
+      say($('edMsg'), !ed ? 'Families may edit again.'
+        : 'Entries are locked. Families are told to ring you.', 'ok');
+    }).catch(function (e) { busy(btn, false); say($('edMsg'), e.message, 'bad'); });
   }
 
   function flipSwitch() {
@@ -305,7 +347,8 @@
     var name = (who && who.full_name) || 'this swimmer';
     if (!window.confirm(on
       ? 'Withdraw ' + name + '?\n\nThe row stays, greyed out, and they stop counting '
-        + 'towards what the family owes. You can put them back.'
+        + 'towards what the family owes. The family sees it marked withdrawn in their '
+        + 'own portal. You can put them back.'
       : 'Put ' + name + ' back in?')) return;
     say($('deskMsg'), '');
     api('/rest/v1/ikan_swimmers?id=eq.' + id, {
@@ -315,8 +358,49 @@
       if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
       return loadAll();
     }).then(function () {
-      drawSwitch(); drawTiles(); drawTable(); drawPayments();
-      say($('deskMsg'), on ? name + ' is withdrawn.' : name + ' is back in.', 'ok');
+      // THE MONEY QUESTION IS ASKED HERE, while the office is looking at
+      // the person it is about. Asked on another screen a week later it
+      // is a question nobody connects to anything, and the family rings
+      // instead. The amount is not typed: withdrawing drops what the
+      // account owes, so paid - due IS the refund.
+      if (!on || !who) return null;
+      var owed = refundDue(who.account_id);
+      if (owed <= 0) {
+        // MOVING A PAID PLACE BETWEEN SIBLINGS NEEDS NO MACHINERY, but
+        // it does need saying. Money is per ACCOUNT: withdrawing a paid
+        // child drops what the account owes, so an unpaid sibling is
+        // simply covered now. Silence here reads as the money having
+        // gone missing, and the family rings.
+        var acct = byAccount[who.account_id];
+        if (acct && acct.paid > 0 && acct.due > 0 && acct.paid >= acct.due) {
+          say($('deskMsg'), name + ' is withdrawn. No refund is due — what this '
+            + 'account has already paid now covers the swimmers still in it.', 'ok');
+          return 'said';
+        }
+        return null;
+      }
+      var closes = settings && settings.entries_close;
+      if (closes && new Date().toISOString().slice(0, 10) > closes) {
+        say($('deskMsg'), name + ' is withdrawn. Entries closed on ' + shortDate(closes)
+          + ', so no refund is due — the database refuses one raised after that date.',
+          'warn');
+        return 'said';
+      }
+      if (!window.confirm(name + ' is withdrawn, and this account is now '
+          + money(owed) + ' in credit.\n\nRaise a refund for ' + money(owed) + '?\n\n'
+          + 'You transfer it and attach the slip on the Money tab. The family '
+          + 'confirms it landed, and that is what closes it.')) return null;
+      return raiseRefund(who.account_id, who.id, owed, 'Withdrew ' + name)
+        .then(function (r) {
+          if (!r.ok) throw new Error(reason(r, 'Could not raise the refund.'));
+          return loadAll();
+        }).then(function () { return 'raised'; });
+    }).then(function (what) {
+      drawAll();
+      if (what === 'said') return;
+      say($('deskMsg'), what === 'raised'
+        ? name + ' is withdrawn and a refund is raised — it is on the Money tab.'
+        : (on ? name + ' is withdrawn.' : name + ' is back in.'), 'ok');
     }).catch(function (e) { say($('deskMsg'), e.message, 'bad'); });
   }
 
@@ -436,20 +520,182 @@
         r.medical_note || '', r.emergency_name || '', r.emergency_phone || '',
         r.photo_consent ? 'yes' : 'no', r.withdrawn_at ? 'yes' : 'no'];
     }));
+    csvDownload(lines, 'ikan-entries');
+  }
+
+  // One writer for every CSV this desk makes. The BOM is what makes
+  // Excel open a Malaysian name correctly rather than as mojibake, and
+  // a second copy of this would be a second place to forget it.
+  function csvDownload(lines, stem) {
     var csv = lines.map(function (row) {
       return row.map(function (c) {
         var s = String(c == null ? '' : c);
         return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       }).join(',');
     }).join('\r\n');
-    // The BOM is what makes Excel open a Malaysian name correctly rather
-    // than as mojibake.
     var blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     var a = document.createElement('a');
     a.href = window.URL.createObjectURL(blob);
-    a.download = 'ikan-entries-' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.download = stem + '-' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     window.URL.revokeObjectURL(a.href);
+  }
+
+
+  // ── Money going back out ──────────────────────────────────────────
+  //
+  // THE FAMILY CONFIRMS IT LANDED, NOT THE OFFICE. A refund marked done
+  // by the person who sent it, and never received, is the dispute this
+  // exists to prevent -- so this desk can take a refund as far as "sent"
+  // and no further. received_at is written from the parent's portal, and
+  // once it is, the database closes the row to everybody.
+  var REF_PILL = { requested: 'warn', sent: '', received: 'ok', cancelled: 'stop' };
+  var REF_WORD = { requested: 'refund requested', sent: 'refund made',
+                   received: 'received — closed', cancelled: 'cancelled' };
+
+  function refundDue(accountId) {
+    var a = byAccount[accountId];
+    if (!a) return 0;
+    var raised = refunds.filter(function (r) {
+      return r.account_id === accountId && r.status !== 'cancelled';
+    }).reduce(function (n, r) { return n + (r.amount_cents || 0); }, 0);
+    return Math.max(0, a.paid - a.due - raised);
+  }
+
+  function drawRefunds() {
+    if (!refunds.length) {
+      $('ref').innerHTML = '<tr><td class="empty">No refunds raised.</td></tr>';
+      return;
+    }
+    var head = '<thead><tr><th>Raised</th><th>Account</th><th>For</th>'
+      + '<th>Amount</th><th>Status</th><th>Slip</th><th></th></tr></thead>';
+    var body = refunds.map(function (r) {
+      var a = r.account || {}, w = r.swimmer || {};
+      var k = r.status;
+      return '<tr class="' + (k === 'cancelled' ? 'gone' : '') + '">'
+        + '<td data-l="Raised">' + esc(shortDate(r.requested_at || r.created_at)) + '</td>'
+        + '<td data-l="Account"><b>' + esc(a.full_name || '—') + '</b>'
+          + '<div class="sub">' + esc(a.phone || '') + '</div></td>'
+        + '<td data-l="For">' + esc(w.full_name || 'the account')
+          + (r.reason ? '<div class="sub">' + esc(r.reason) + '</div>' : '') + '</td>'
+        + '<td data-l="Amount"><b>' + money(r.amount_cents) + '</b></td>'
+        + '<td data-l="Status"><span class="pill ' + (REF_PILL[k] || '') + '">'
+          + esc(REF_WORD[k] || k) + '</span>'
+          + (r.received_at ? '<div class="sub">confirmed '
+               + esc(shortDate(r.received_at)) + '</div>' : '')
+          + (r.admin_note ? '<div class="sub">' + esc(r.admin_note) + '</div>' : '')
+          + '</td>'
+        + '<td data-l="Slip">' + (r.slip_path
+            ? '<button class="btn ghost sm" data-rslip="' + esc(r.slip_path) + '">View</button>'
+            : '<span class="sub">none</span>') + '</td>'
+        + '<td class="acts">' + (k === 'requested'
+            ? '<button class="btn sm" data-rsend="' + esc(r.id) + '">I have sent it</button> '
+              + '<button class="btn stop sm" data-rcancel="' + esc(r.id) + '">Cancel</button>'
+            : k === 'sent'
+            ? '<span class="sub">waiting for the family to confirm</span>'
+            : '') + '</td>'
+        + '</tr>';
+    }).join('');
+    $('ref').innerHTML = head + '<tbody>' + body + '</tbody>';
+  }
+
+  // Raising one. Called from the withdrawal dialog, where the office
+  // already knows the swimmer and the system already knows the money.
+  function raiseRefund(accountId, swimmerId, cents, why) {
+    return api('/rest/v1/ikan_refunds', {
+      method: 'POST', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ account_id: accountId, swimmer_id: swimmerId || null,
+                             amount_cents: cents, reason: why || null })
+    });
+  }
+
+  function markSent(id) {
+    var r = refunds.filter(function (x) { return x.id === id; })[0] || {};
+    var note = window.prompt('Transferred ' + money(r.amount_cents) + ' to '
+      + ((r.account || {}).full_name || 'this family') + '?\n\n'
+      + 'Add the bank reference or anything the family should see. '
+      + 'They are asked to confirm it landed, and that is what closes it.', '');
+    if (note === null) return;
+    say($('refMsg'), '');
+    api('/rest/v1/ikan_refunds?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'sent', sent_at: new Date().toISOString(),
+                             admin_note: String(note).trim() || null })
+    }).then(function (res) {
+      if (!res.ok) throw new Error(reason(res, 'Could not save that.'));
+      return loadAll();
+    }).then(function () {
+      drawAll();
+      say($('refMsg'), 'Marked as sent. The family is asked to confirm it landed.', 'ok');
+    }).catch(function (e) { say($('refMsg'), e.message, 'bad'); });
+  }
+
+  function cancelRefund(id) {
+    if (!window.confirm('Cancel this refund?\n\nUse this for one raised by mistake. '
+      + 'The money goes back onto what the account is owed.')) return;
+    say($('refMsg'), '');
+    api('/rest/v1/ikan_refunds?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'cancelled' })
+    }).then(function (res) {
+      if (!res.ok) throw new Error(reason(res, 'Could not cancel that.'));
+      return loadAll();
+    }).then(function () { drawAll(); say($('refMsg'), 'Cancelled.', 'ok'); })
+      .catch(function (e) { say($('refMsg'), e.message, 'bad'); });
+  }
+
+  // ── Where the meet stands ─────────────────────────────────────────
+  function drawSummary() {
+    if (!summary) { $('sumTiles').innerHTML = ''; $('grpTbl').innerHTML = ''; return; }
+    var r = summary.refunds || {};
+    var t = [
+      ['Signed up', summary.signed_up, 'live entries', ''],
+      ['Confirmed', summary.confirmed, 'paid — these are the spots', ''],
+      ['Awaiting payment', summary.awaiting_payment, 'not confirmed yet',
+       summary.awaiting_payment ? 'warn' : ''],
+      ['Withdrawn', summary.withdrawn, 'out of the heats', ''],
+      ['Refunds to send', money(r.cents_owed || 0), (r.requested || 0) + ' raised',
+       (r.requested || 0) ? 'warn' : ''],
+      ['Refunded', money(r.cents_out || 0), (r.received || 0) + ' confirmed by the family', '']
+    ];
+    $('sumTiles').innerHTML = t.map(function (x) {
+      return '<div class="tile ' + x[3] + '"><div class="k">' + esc(x[0]) + '</div>'
+        + '<div class="v">' + esc(String(x[1])) + '</div>'
+        + '<div class="s">' + esc(x[2]) + '</div></div>';
+    }).join('');
+
+    var g = (summary.by_group || []).slice().sort(function (a, b) {
+      return String(a.event).localeCompare(String(b.event))
+          || (a.sort - b.sort) || String(a.group).localeCompare(String(b.group));
+    });
+    if (!g.length) {
+      $('grpTbl').innerHTML = '<tr><td class="empty">Nothing entered yet.</td></tr>';
+      return;
+    }
+    $('grpTbl').innerHTML = '<thead><tr><th>Event</th><th>Age group</th><th>Boys</th>'
+      + '<th>Girls</th><th>Total</th><th>Paid</th></tr></thead><tbody>'
+      + g.map(function (x) {
+          return '<tr>'
+            + '<td data-l="Event"><b>' + esc(x.event) + '</b></td>'
+            + '<td data-l="Age group">' + esc(x.group) + '</td>'
+            + '<td data-l="Boys">' + x.boys + '</td>'
+            + '<td data-l="Girls">' + x.girls + '</td>'
+            + '<td data-l="Total"><b>' + x.total + '</b></td>'
+            + '<td data-l="Paid">' + x.paid
+            + (x.paid < x.total ? '<div class="sub">' + (x.total - x.paid)
+                 + ' not paid</div>' : '') + '</td>'
+            + '</tr>';
+        }).join('') + '</tbody>';
+  }
+
+  function downloadGroups() {
+    var g = summary && summary.by_group || [];
+    if (!g.length) return say($('listMsg'), 'Nothing to download yet.', 'bad');
+    var rows = [['Event', 'Age group', 'Boys', 'Girls', 'Total', 'Paid', 'Not paid']];
+    g.forEach(function (x) {
+      rows.push([x.event, x.group, x.boys, x.girls, x.total, x.paid, x.total - x.paid]);
+    });
+    csvDownload(rows, 'ikan-start-list-counts');
   }
 
   // ── Money ─────────────────────────────────────────────────────────
@@ -515,7 +761,7 @@
       if (!r.ok) throw new Error(reason(r, 'Could not save that.'));
       return loadAll();
     }).then(function () {
-      drawSwitch(); drawTiles(); drawTable(); drawPayments();
+      drawAll();
       say($('payMsg'), status === 'confirmed' ? 'Confirmed.' : 'Rejected, and the family can see why.', 'ok');
     }).catch(function (e) { say($('payMsg'), e.message, 'bad'); });
   }
@@ -545,11 +791,16 @@
         }).join('');
   }
 
+  function drawAll() {
+    drawSwitch(); drawTiles(); drawTable(); drawPayments();
+    drawRefunds(); drawSummary(); drawNews();
+  }
+
   function openDesk() {
     $('whoName').textContent = email || 'Office';
     show('s-desk');
     fillFilters();
-    drawSwitch(); drawTiles(); drawTable(); drawPayments(); drawNews(); drawPreview();
+    drawAll(); drawPreview();
   }
 
 
@@ -651,7 +902,7 @@
   }
 
   function tab(which) {
-    ['entries', 'money', 'news'].forEach(function (k) {
+    ['entries', 'money', 'news', 'list'].forEach(function (k) {
       $('t-' + k).setAttribute('aria-selected', String(k === which));
       $('p-' + k).hidden = k !== which;
     });
@@ -661,6 +912,15 @@
   $('t-entries').addEventListener('click', function () { tab('entries'); });
   $('t-money').addEventListener('click', function () { tab('money'); });
   $('t-news').addEventListener('click', function () { tab('news'); });
+  $('t-list').addEventListener('click', function () { tab('list'); });
+  $('grpCsv').addEventListener('click', downloadGroups);
+  $('ref').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.dataset.rsend) markSent(b.dataset.rsend);
+    else if (b.dataset.rcancel) cancelRefund(b.dataset.rcancel);
+    else if (b.dataset.rslip) viewSlip(b.dataset.rslip);
+  });
 
   // ── Writing a notice ──────────────────────────────────────────────
   $('nKinds').addEventListener('click', function (e) {
@@ -694,6 +954,7 @@
   });
   $('csv').addEventListener('click', downloadCsv);
   $('swBtn').addEventListener('click', flipSwitch);
+  $('edBtn').addEventListener('click', flipEdits);
   // Delegated: the table is redrawn on every filter keystroke, so a
   // listener bound to the buttons themselves would be lost each time.
   $('tbl').addEventListener('click', function (e) {

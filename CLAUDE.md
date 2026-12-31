@@ -728,6 +728,77 @@ for. A test fails if the three stop drawing three distinct colours.
 **Taking a notice down is `published_at = null`, never a delete** — the
 same rule as everywhere else here.
 
+### Withdrawing, refunding, and the sum that needs no machinery
+
+**A swimmer is voided, never deleted — from either side.** `ikan_swimmers`
+refuses a `delete` outright, with a sentence saying to withdraw instead.
+The record that somebody entered and then did not swim is the point: it
+is what a refund hangs off, what the entry list explains, and what
+answers a question in March. A family may withdraw their own; so may the
+office; neither may delete. The withdrawal shows on both screens.
+
+**MOVING A PAID PLACE BETWEEN SIBLINGS NEEDS NO MACHINERY, and this is
+written down so that nobody builds it.** Money here is per **account**:
+`due` is live swimmers × fee, `paid` is confirmed payments. A family with
+one paid child and one unpaid child who withdraws the paid one goes from
+due 240 / paid 120 to due 120 / paid 120 — square, the survivor covered,
+and **no refund offered**, because `paid − due` is zero. The office
+transfers nothing. The arithmetic already did, and `tests/sql.test.js`
+proves it so the sum cannot quietly change.
+
+The desk says so out loud at that moment, because silence there reads as
+the money having gone missing and the family rings.
+
+**A refund is the mirror of a payment and it moves the other way**: the
+office transfers, the office attaches the slip, and **the family
+confirms it landed**. `received_at` is written from the parent's portal
+and nowhere else, and once written the database closes the row to
+everybody — the office included. A refund marked done by the person who
+sent it, and never received, is the dispute the whole table exists to
+prevent.
+
+    requested ──► sent ──► received
+         └──► cancelled (the office, before it is sent)
+
+It is its own table rather than another status on `ikan_payments`,
+because a payment is money in with a slip the family uploaded and a
+refund is money out with a slip the office uploaded. Folded together,
+every query about money in has to remember to exclude money out, and the
+first one that forgets reports a refunded entry as revenue.
+
+**The closing date is a wall and it is in the database.** No refund may
+be raised after `entries_close`: the lane was held and the programme was
+drawn around it. The portal states that rule **before** anybody
+withdraws — a parent who learns of a deadline at the moment they are
+refused is a parent who rings, and rightly.
+
+**Edits lock, withdrawals do not.** `ikan_settings.edits_open` is the
+office's second switch: once the heats are drawn and the lane cards are
+printed, a family may no longer change a name or an event. Saying *we
+are not coming* breaks no heat sheet — the lane simply empties — so an
+update touching nothing but `withdrawn_at` goes through whatever the
+switch says. **The office is never locked out**, because pool-side
+corrections on the morning are what an organiser is for.
+
+It is a trigger and not a policy because a policy cannot explain itself,
+and `new row violates row-level security policy` is not a sentence to
+show a parent. The refusal names the office's phone number.
+
+**Two plpgsql traps, both caught by the suite rather than by reading.**
+A `before delete` trigger that returns `new` returns **null**, which
+cancels the row silently — every admin delete of an entry would have
+done nothing, with no error anywhere. And one trigger function serving
+two tables cannot test the table name in the same `and` chain as a
+column: plpgsql plans the condition as one SQL expression, so
+`new.club` is resolved even for an `ikan_entries` row that has no such
+column. The table test is an outer `if`.
+
+**A spot is confirmed by payment, not by signing up**, and
+`ikan_entry_summary()` exists to draw that line: signed up · confirmed ·
+awaiting payment · withdrawn · refunds out, plus live counts by event
+and age group for seeding the heats. Admin only, and a parent calling it
+gets null.
+
 ### 300 is a scarcity line, not a bolt on the door
 
 The poster says *limited to 300 swimmers* to make a parent enter this

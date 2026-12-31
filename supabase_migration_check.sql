@@ -947,6 +947,14 @@ select part, action, state, name, detail
     --                                    trigger had been refusing the 301st
     --                                    swimmer; now only the office's own
     --                                    switch closes sign-ups.
+    --     supabase_ikan_edit_lock.sql    the same database: a family may fix a
+    --                                    misspelt swimmer until the office
+    --                                    locks edits, three days before.
+    --     supabase_ikan_refunds.sql      the same database: money going back
+    --                                    out, with the family's own
+    --                                    confirmation that it landed, and
+    --                                    the summary the start list is
+    --                                    drawn from.
     --     supabase_ikan_portal_rooms.sql the same database: the three columns
     --                                    the portal's six rooms needed -- an
     --                                    announcement's weight, and a swim's

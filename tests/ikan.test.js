@@ -580,6 +580,7 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
                  dob: '2014-03-02', age_group: '13 & over',
                  ikan_entries: [{ id: 'en-1', event_id: 'e1', withdrawn_at: null }] }]));
     await p.route('**/rest/v1/ikan_messages**', r => json(r, []));
+    await p.route('**/rest/v1/ikan_refunds**', r => json(r, []));
     await p.route('**/rest/v1/ikan_announcements**', r => json(r, []));
     await p.route('**/rest/v1/ikan_program_items**', r => json(r, []));
     await p.route('**/rpc/ikan_my_status', r => json(r, {
@@ -724,7 +725,9 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.route('**/rest/v1/ikan_payments**', r => json(r, []));
     await p.route('**/rpc/ikan_my_status', r => json(r, Object.assign(
       { account_no: 9, due_cents: 0, paid_cents: 0, payments: [], unread: 0,
-        entry_fee_cents: 12000 }, o.status || {})));
+        entry_fee_cents: 12000, edits_open: true, refunds: [],
+        refund_due_cents: 0, entries_close: '2027-01-23',
+        contact_phone: '+60123666488' }, o.status || {})));
     await p.goto(APP + (o.hash || ''), { waitUntil: 'domcontentloaded' });
     await p.waitForTimeout(400);
     return p;
@@ -949,6 +952,78 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       throw new Error('one of two swimmers is withdrawn, so the count should be 1, '
         + 'not ' + JSON.stringify(count));
     await p.close();
+  });
+
+  await step('a family can withdraw, and can never delete', async () => {
+    // Same rule both sides: the record that somebody entered and then
+    // did not swim is what a refund hangs off. The database refuses a
+    // delete outright; the portal does not even offer one.
+    const p = await portal(MIDWAY);
+    await p.click('#pt-swim');
+    await p.waitForTimeout(250);
+    if (!(await p.locator('#swList [data-pull]').count()))
+      throw new Error('a family has no way to withdraw a swimmer');
+    const words = (await p.locator('#swList').textContent() || '').toLowerCase();
+    if (/\bdelete\b|\bremove\b/.test(words))
+      throw new Error('the portal offers to delete a swimmer: ' + words.trim());
+    await p.close();
+  });
+
+  await step('and the refund rule is stated before anybody needs it', async () => {
+    // A parent who finds out about the deadline at the moment they are
+    // refused is a parent who rings, and rightly.
+    const p = await portal(MIDWAY);
+    await p.click('#pt-pay');
+    await p.waitForTimeout(250);
+    const t = await p.locator('#refRule').textContent() || '';
+    if (!/23 January 2027/.test(t))
+      throw new Error('the refund deadline does not name the closing date: ' + t.trim());
+    if (!/no refund/i.test(t))
+      throw new Error('it does not say a late withdrawal earns nothing: ' + t.trim());
+    await p.close();
+  });
+
+  await step('a refund is confirmed by the family and nobody else', async () => {
+    const p = await portal(Object.assign({}, MIDWAY, {
+      status: Object.assign({}, MIDWAY.status, {
+        refunds: [{ id: 'r1', status: 'sent', amount_cents: 12000,
+                    reason: 'Withdrew ZZ Loh Jin Tung',
+                    requested_at: '2026-12-31T01:00:00Z' }] })
+    }));
+    await p.click('#pt-pay');
+    await p.waitForTimeout(250);
+    const t = await p.locator('#refCard').textContent() || '';
+    if (!/Refund sent/i.test(t))
+      throw new Error('a sent refund is not shown to the family: ' + t.trim());
+    if (!(await p.locator('[data-got="r1"]').count()))
+      throw new Error('there is no way for the family to say the money landed — which '
+        + 'is the one step that closes it');
+    await p.close();
+  });
+
+  await step('a name cannot be corrected once the office locks entries', async () => {
+    // The button goes when the database would refuse it. A button the
+    // database is about to refuse is worse than no button, because the
+    // refusal arrives after the typing.
+    const open = await portal(MIDWAY);
+    await open.click('#pt-swim');
+    await open.waitForTimeout(250);
+    if (!(await open.locator('#swList [data-fix]').count()))
+      throw new Error('a family cannot correct a misspelt swimmer while edits are open');
+    await open.close();
+
+    const shut = await portal(Object.assign({}, MIDWAY, {
+      status: Object.assign({}, MIDWAY.status, { edits_open: false }) }));
+    await shut.click('#pt-swim');
+    await shut.waitForTimeout(250);
+    if (await shut.locator('#swList [data-fix]').count())
+      throw new Error('the correct-a-name button is still offered after entries are '
+        + 'locked, so a parent types a change the database then refuses');
+    // ...but withdrawing is not an edit, and must survive the lock.
+    if (!(await shut.locator('#swList [data-pull]').count()))
+      throw new Error('locking entries also took away the way out, so a family that '
+        + 'cannot come has no way to say so');
+    await shut.close();
   });
 
   await step('the account name can be changed afterwards', async () => {
@@ -1422,6 +1497,13 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
           return reply(null);
         }
         if (u.indexOf('ikan_announcements') >= 0) return reply(db.news || []);
+        if (u.indexOf('ikan_refunds') >= 0 && init
+            && (init.method === 'POST' || init.method === 'PATCH')) {
+          window.__patched.push([u + ' ' + init.method, JSON.parse(init.body)]);
+          return reply(null);
+        }
+        if (u.indexOf('ikan_refunds') >= 0) return reply(db.refunds || []);
+        if (u.indexOf('ikan_entry_summary') >= 0) return reply(db.summary || null);
         if (u.indexOf('ikan_payments') >= 0 && (!init || init.method !== 'PATCH'))
           return reply(db.payments);
         if (u.indexOf('ikan_payments') >= 0) {

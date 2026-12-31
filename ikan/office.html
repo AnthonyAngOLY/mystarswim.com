@@ -218,6 +218,18 @@
       <button class="btn sm" id="swBtn">Close sign-ups</button>
     </div>
     <div class="msg" id="swMsg"></div>
+
+    <!-- The second switch. Different question, same card, because they
+         are the two things that change what a family may do. -->
+    <div class="sw-row" style="margin-top:12px;padding-top:12px;
+         border-top:1px solid var(--border)">
+      <div>
+        <div class="sw-state" id="edState">Families may correct names and events</div>
+        <div class="sub" id="edSub"></div>
+      </div>
+      <button class="btn sm" id="edBtn">Lock entries</button>
+    </div>
+    <div class="msg" id="edMsg"></div>
   </div>
 
   <div class="tiles" id="tiles"></div>
@@ -226,6 +238,7 @@
     <button class="tab" id="t-entries" role="tab" aria-selected="true">Entries</button>
     <button class="tab" id="t-money"   role="tab" aria-selected="false">Money</button>
     <button class="tab" id="t-news"    role="tab" aria-selected="false">Notices</button>
+    <button class="tab" id="t-list"    role="tab" aria-selected="false">Start list</button>
   </div>
 
   <!-- Entries -->
@@ -258,9 +271,41 @@
       their entry and what the entry list counts as paid.</p>
     <div class="scroll"><table class="tbl" id="pay"></table></div>
     <div class="msg" id="payMsg"></div>
+
+    <!-- ── Money going back out ──────────────────────────────────────
+         The family confirms it landed, not the office. A refund marked
+         done by the person who sent it, which nobody ever received, is
+         the dispute this whole section exists to prevent. -->
+    <h2 style="margin-top:22px">Refunds</h2>
+    <p class="sub">Raised when a paid swimmer is withdrawn before entries close.
+      You transfer, attach the slip, and the family confirms it landed — that
+      last step is theirs, and it closes the record.</p>
+    <div class="scroll"><table class="tbl" id="ref"></table></div>
+    <div class="msg" id="refMsg"></div>
   </div>
 
-</div>  <!-- ── Notices ───────────────────────────────────────────────────
+</div>  <!-- ── What the start list will be drawn from ────────────────────
+       A SPOT IS CONFIRMED BY PAYMENT, not by signing up, and that is
+       the distinction this whole panel exists to draw. There is no hard
+       cap on 300, so the only way to know where the meet stands is to
+       count the states and show them side by side. -->
+  <div class="card" id="p-list" hidden>
+    <h2>Where the meet stands</h2>
+    <p class="sub">Signed up is not the same as confirmed. A spot is confirmed when
+      the account has paid what it owes.</p>
+    <div class="tiles" id="sumTiles"></div>
+
+    <h2 style="margin-top:20px">By event and age group</h2>
+    <p class="sub">Live entries only — withdrawn swimmers are out of these numbers.
+      This is what the heats are built from.</p>
+    <div class="scroll"><table class="tbl" id="grpTbl"></table></div>
+    <div class="row2">
+      <button class="btn ghost sm" id="grpCsv">Download this as CSV</button>
+    </div>
+    <div class="msg" id="listMsg"></div>
+  </div>
+
+  <!-- ── Notices ───────────────────────────────────────────────────
        A DRAFT IS INVISIBLE, NOT GREYED OUT. ikan_announcements_read is
        `using (published_at is not null)`, so an unpublished notice never
        reaches a parent's browser at all. Writing one is safe. -->

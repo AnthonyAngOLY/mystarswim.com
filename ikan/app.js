@@ -581,7 +581,20 @@
         + '<span class="ref">' + esc(refOf(sw)) + '</span></div>'
         + '<div class="chips">' + (names.length
             ? names.map(function (x) { return '<span class="chip">' + esc(x) + '</span>'; }).join('')
-            : '<span class="chip none">No events chosen yet</span>') + '</div>';
+            : '<span class="chip none">No events chosen yet</span>') + '</div>'
+        // Only while edits are open, and never on a withdrawn swimmer:
+        // a button the database is about to refuse is worse than no
+        // button, because the refusal arrives after the typing.
+        + (sw.withdrawn_at ? '' :
+            '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:2px">'
+            // The name is locked once the heats are drawn; withdrawing
+            // never is. Saying "we are not coming" breaks no heat sheet.
+            + ((status && status.edits_open !== false)
+                ? '<button class="linkish" data-fix="' + esc(sw.id) + '" '
+                  + 'style="padding:4px 0;font-size:13px">Correct this name</button>' : '')
+            + '<button class="linkish" data-pull="' + esc(sw.id) + '" '
+            + 'style="padding:4px 0;font-size:13px;color:var(--stop-tx)">Withdraw</button>'
+            + '</div>');
       list.appendChild(el);
     });
 
@@ -602,6 +615,7 @@
     drawPay();
     drawSummary();
     drawStanding();
+    drawRefunds();
     drawEvents();
     drawNews();
     drawMessages();
@@ -1075,6 +1089,141 @@
     if (tabNow === 'news') markNewsSeen();
   }
 
+
+  // ── Money coming back ─────────────────────────────────────────────
+  //
+  // THE FAMILY HAS THE LAST WORD. A refund the office marks done and
+  // nobody ever received is the dispute this exists to prevent, so
+  // `received_at` is written here and nowhere else -- and once written
+  // the database closes the row to everybody, the office included.
+  var REFUND_SAY = {
+    requested: ['Refund requested', 'We owe you this. It goes out by transfer; '
+                + 'we will tell you here when it has.'],
+    sent: ['Refund sent', 'Check your account, then press the button below. '
+           + 'Nothing is closed until you say it arrived.'],
+    received: ['Refund received', 'You confirmed this arrived. Closed.'],
+    cancelled: ['Cancelled', 'This refund was raised by mistake and withdrawn.']
+  };
+
+  function drawRefunds() {
+    var st = status || {}, list = st.refunds || [];
+    $('refCard').style.display = list.length ? '' : 'none';
+
+    // THE RULE IS STATED BEFORE ANYBODY NEEDS IT, not after. A parent
+    // who finds out about the deadline at the moment they are refused
+    // is a parent who rings, and rightly.
+    var closes = st.entries_close;
+    $('refRule').textContent = closes
+      ? 'Withdrawing before ' + longDate(closes) + ' earns a refund of the entry fee. '
+        + 'After that the lane is held and the programme is drawn around it, so no '
+        + 'refund is possible — ring ' + (st.contact_phone || info.contact_phone || '')
+        + ' if something has happened.'
+      : '';
+
+    if (!list.length) return;
+    $('refList').innerHTML = list.map(function (r) {
+      var k = REFUND_SAY[r.status] || [r.status, ''];
+      return '<div class="ann ' + (r.status === 'received' ? 'info'
+              : r.status === 'cancelled' ? 'info' : 'highlight') + '">'
+        + '<div class="when">' + esc(shortDate(String(r.requested_at
+             || r.created_at || '').slice(0, 10))) + '</div>'
+        + '<h3>' + esc(k[0]) + ' · ' + esc(money(r.amount_cents)) + '</h3>'
+        + '<div class="body">' + esc(k[1])
+        + (r.reason ? '\n' + esc(r.reason) : '')
+        + (r.admin_note ? '\n' + esc(r.admin_note) : '') + '</div>'
+        + (r.status === 'sent'
+            ? '<button class="btn" data-got="' + esc(r.id) + '" '
+              + 'style="margin-top:10px">Yes, I have received it</button>'
+            : '')
+        + '</div>';
+    }).join('');
+  }
+
+  function confirmRefund(id) {
+    var r = (status.refunds || []).filter(function (x) { return x.id === id; })[0] || {};
+    if (!window.confirm('Confirm you have received ' + money(r.amount_cents) + '?\n\n'
+      + 'Only press this once the money is actually in your account. It closes the '
+      + 'record and cannot be undone here.')) return;
+    say($('refMsg'), '');
+    api('/rest/v1/ikan_refunds?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'received', received_at: new Date().toISOString() })
+    }).then(function (res) {
+      if (!res.ok) throw new Error(reason(res, 'Could not save that.'));
+      return refresh();
+    }).then(function () {
+      say($('refMsg'), 'Thank you — that is closed now.', 'ok');
+    }).catch(function (e) { say($('refMsg'), e.message); });
+  }
+
+  // ── Pulling out ───────────────────────────────────────────────────
+  //
+  // A FAMILY MAY WITHDRAW AND MAY NOT DELETE, which is the same rule the
+  // office works under: the record that somebody entered and then did
+  // not swim is the point. It is what a refund hangs off and what
+  // answers a question about them in March. The database refuses a
+  // delete outright, from either side.
+  function pullOut(id) {
+    var sw = swimmers.filter(function (x) { return x.id === id; })[0];
+    if (!sw) return;
+    var st = status || {};
+    var closes = st.entries_close;
+    var late = closes && (new Date().toISOString().slice(0, 10) > closes);
+    var paid = (st.paid_cents || 0) > 0;
+    if (!window.confirm('Withdraw ' + sw.full_name + ' from the meet?\n\n'
+      + (late
+          ? 'Entries closed on ' + longDate(closes) + ', so there is no refund — the '
+            + 'lane is held and the programme is drawn around it.'
+          : paid
+          ? 'You have paid, so the office will raise a refund of the entry fee — unless '
+            + 'it covers another swimmer on this account who has not been paid for.'
+          : 'Nothing has been paid for them, so there is nothing to refund.')
+      + '\n\nThey stay on your list marked withdrawn. Ring the office to put them back.'
+      )) return;
+    api('/rest/v1/ikan_swimmers?id=eq.' + id, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ withdrawn_at: new Date().toISOString() })
+    }).then(function (r) {
+      if (!r.ok) throw new Error(reason(r, 'Could not withdraw them.'));
+      return refresh();
+    }).then(function () {
+      say($('addMsg'), sw.full_name + ' is withdrawn. The office can see it.', 'ok');
+    }).catch(function (e) { say($('addMsg'), e.message); });
+  }
+
+  // ── Correcting a swimmer's name ───────────────────────────────────
+  // ikan_swimmers_own_edit always allowed this and nothing ever called
+  // it. The lock is in the database, not here: this button is hidden
+  // once edits close, but the trigger is what actually refuses.
+  var fixing = null;
+
+  function openFix(id) {
+    var sw = swimmers.filter(function (x) { return x.id === id; })[0];
+    if (!sw) return;
+    fixing = id;
+    $('editSwCard').hidden = false;
+    $('editSwWho').textContent = 'Entered as ' + sw.full_name + ' · ' + refOf(sw);
+    $('editSwName').value = sw.full_name;
+    say($('editSwMsg'), '');
+    $('editSwName').focus();
+  }
+
+  function saveFix() {
+    var btn = $('editSwSave'), name = String($('editSwName').value || '').trim();
+    say($('editSwMsg'), '');
+    if (name.length < 2) return say($('editSwMsg'), 'Please give the full name.');
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_swimmers?id=eq.' + fixing, {
+      method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ full_name: name })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) return say($('editSwMsg'), reason(r, 'Could not save that.'));
+      $('editSwCard').hidden = true;
+      return refresh();
+    }).catch(function (e) { busy(btn, false); say($('editSwMsg'), e.message); });
+  }
+
   function sendMessage() {
     var btn = $('msgBtn'), body = String($('msgBody').value || '').trim();
     say($('msgMsg'), '');
@@ -1210,6 +1359,17 @@
   if (String(window.location.hash || '').toLowerCase() === '#register') show('s-register');
   $('saveYouBtn').addEventListener('click', saveYou);
   $('nameBtn').addEventListener('click', openName);
+  $('editSwSave').addEventListener('click', saveFix);
+  $('editSwCancel').addEventListener('click', function () { $('editSwCard').hidden = true; });
+  // Delegated: both lists are redrawn on every refresh, so a listener
+  // bound to the buttons themselves would be lost each time.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-fix],[data-got],[data-pull]') : null;
+    if (!b) return;
+    if (b.dataset.fix) openFix(b.dataset.fix);
+    else if (b.dataset.got) confirmRefund(b.dataset.got);
+    else if (b.dataset.pull) pullOut(b.dataset.pull);
+  });
   $('nameSave').addEventListener('click', saveName);
   $('nameCancel').addEventListener('click', function () { $('nameCard').hidden = true; });
   $('addBtn').addEventListener('click', addSwimmer);

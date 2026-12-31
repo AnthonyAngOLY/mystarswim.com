@@ -6325,9 +6325,11 @@ const FILES = [
       if (!/unpaid/.test(out))
         throw new Error('a family that has paid nothing does not read as unpaid: ' + out);
 
+      // A SWIMMER CANNOT BE DELETED, from either side -- withdrawn is
+      // the only way out, and the account goes with them. The probes had
+      // to learn that too, which is the rule proving itself.
       q(`delete from ikan_entries where swimmer_id = '${sw}';
-         delete from ikan_swimmers where id = '${sw}';
-         delete from ikan_accounts where id = '${acct}'`);
+         update ikan_swimmers set withdrawn_at = now() where id = '${sw}'`);
     } },
 
   // ── 300 is a scarcity line, not a bolt on the door ──────────────────
@@ -6419,8 +6421,7 @@ const FILES = [
 
       q(`update ikan_settings set capacity = 300, registration_open = true,
                                   entries_close = null where id`);
-      q(`delete from ikan_swimmers where account_id = '${acct}';
-         delete from ikan_accounts where id = '${acct}'`);
+      q(`update ikan_swimmers set withdrawn_at = now() where account_id = '${acct}'`);
       q(prevUser ? `update _test_state set app_user = '${prevUser}'`
                  : `update _test_state set app_user = null`);
     } },
@@ -6517,6 +6518,12 @@ const FILES = [
          delete from ikan_announcements where title in ('Parking', 'Draft')`);
     } },
 
+  // ── Money going the other way ───────────────────────────────────────
+  //
+  // A refund the office marks "done" and nobody ever received is the
+  // dispute this exists to prevent. So received_at is written by the
+  // family and by nobody else, and a confirmed refund is closed to
+  // everybody -- including the office.
   { file: 'supabase_ikan_payment.sql',
     probe: () => {
       const one = (sql) => q(sql);
@@ -6648,6 +6655,247 @@ const FILES = [
   // re-run of phase 1 — which is supposed to be safe — quietly inserts a
   // SECOND category called Regular. Sessions then start landing in it,
   // and the timesheet grows a section nobody asked for.
+  { file: 'supabase_ikan_refunds.sql',
+    probe: () => {
+      const prevUser = q(`select coalesce(app_user::text, '') from _test_state`) || null;
+      const admin = (sql) => q(`begin;
+        set local request.jwt.claims = '{"app_metadata":{"ikan_role":"admin"}}';
+        ${sql};
+        rollback;`);
+
+      q(`insert into ikan_accounts (full_name, phone)
+           values ('Refund Family', '+60191110000')`);
+      const acct = q(`select id from ikan_accounts where phone = '+60191110000'`);
+      q(`update ikan_settings set entries_close = current_date + 7 where id`);
+
+      // ── 1. Row security, before anything else ────────────────────
+      if (q(`select relrowsecurity::text from pg_class where relname = 'ikan_refunds'`) !== 'true')
+        throw new Error('ikan_refunds was created without row security, so the anon '
+          + 'key printed in every page we serve can read it');
+      let shut = false;
+      try { q(`begin; set local role anon; select count(*) from ikan_refunds; rollback;`); }
+      catch (e) { shut = /permission denied/i.test(e.message); }
+      if (!shut) throw new Error('anon can read ikan_refunds');
+
+      // ── 2. The amount falls out of arithmetic already there ──────
+      // Two swimmers, both paid for, one withdrawn: the account is now
+      // owed one fee back without anybody typing a number.
+      const fee = Number(q(`select entry_fee_cents::text from ikan_settings where id`));
+      for (const n of ['Stays In', 'Pulls Out']) {
+        q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+             values ('${acct}', '${n}', date '2017-04-02', 'boy')`);
+      }
+      q(`insert into ikan_payments (account_id, declared_amount_cents,
+                                    confirmed_amount_cents, status, decided_at)
+           values ('${acct}', ${fee * 2}, ${fee * 2}, 'confirmed', now())`);
+      const out = q(`select id from ikan_swimmers
+                      where account_id = '${acct}' and full_name = 'Pulls Out'`);
+      q(`update ikan_swimmers set withdrawn_at = now() where id = '${out}'`);
+      const owed = admin(`select ikan_account_refund_due_cents('${acct}')::text`);
+      if (Number(owed) !== fee)
+        throw new Error('withdrawing one of two paid swimmers should leave one fee '
+          + 'owed back, not ' + owed);
+
+      // ── 3. A family confirms; the office cannot confirm for them ─
+      q(`insert into ikan_refunds (account_id, swimmer_id, amount_cents, status)
+           values ('${acct}', '${out}', ${fee}, 'sent')`);
+      const rid = q(`select id from ikan_refunds where account_id = '${acct}'`);
+      // Raising it takes it off what is still owed, or the same money
+      // is offered back twice.
+      if (Number(admin(`select ikan_account_refund_due_cents('${acct}')::text`)) !== 0)
+        throw new Error('a refund already sent is still counted as owed, so the '
+          + 'office would send it twice');
+
+      q(`update ikan_refunds set status = 'received', received_at = now()
+          where id = '${rid}'`);
+      let refused = '';
+      try {
+        q(`update ikan_refunds set admin_note = 'changed my mind' where id = '${rid}'`);
+      } catch (e) { refused = e.message; }
+      if (!refused)
+        throw new Error('a refund the family has confirmed can still be edited, so the '
+          + 'record of what they confirmed is not a record');
+      if (!/confirmed it received/i.test(refused))
+        throw new Error('the refusal does not say why: ' + refused);
+
+      // ── 4. THE CLOSING DATE IS A WALL, and it is here, not in a
+      // screen. A rule that lives only in the office page is one a
+      // stray call skips.
+      q(`update ikan_settings set entries_close = current_date - 1 where id`);
+      refused = '';
+      try {
+        q(`insert into ikan_refunds (account_id, amount_cents) values ('${acct}', ${fee})`);
+      } catch (e) { refused = e.message; }
+      if (!refused)
+        throw new Error('a refund was raised after entries closed, so the deadline the '
+          + 'portal promises parents is not actually enforced');
+      if (!/closed on/i.test(refused))
+        throw new Error('the refusal does not name the closing date: ' + refused);
+      q(`update ikan_settings set entries_close = null where id`);
+
+      // ── 5. The summary tells paid from merely signed up ──────────
+      const sum = JSON.parse(admin(`select ikan_entry_summary()::text`));
+      if (sum.signed_up < 1)
+        throw new Error('the summary counts nobody signed up: ' + JSON.stringify(sum));
+      if (sum.withdrawn < 1)
+        throw new Error('the summary does not count the withdrawn swimmer');
+      for (const k of ['confirmed', 'awaiting_payment', 'by_group', 'refunds'])
+        if (!(k in sum)) throw new Error('the summary does not report ' + k);
+      if (sum.confirmed + sum.awaiting_payment !== sum.signed_up)
+        throw new Error('paid and awaiting payment do not add up to signed up: '
+          + JSON.stringify(sum));
+
+      // ── 6. And a parent cannot read it ───────────────────────────
+      if (q(`begin; set local request.jwt.claims = '{"app_metadata":{}}';
+             select coalesce(ikan_entry_summary()::text, 'null'); rollback;`) !== 'null')
+        throw new Error('a signed-in parent can read the whole meet summary');
+
+      // ── 7. A SWIMMER IS VOIDED, NEVER DELETED ───────────────────
+      // From either side. The record that somebody entered and then did
+      // not swim is what a refund hangs off and what answers a question
+      // in March; a deleted row answers nothing.
+      refused = '';
+      try { admin(`delete from ikan_swimmers where id = '${out}'`); }
+      catch (e) { refused = e.message; }
+      if (!refused)
+        throw new Error('the office deleted a swimmer, so a withdrawal can be made to '
+          + 'disappear and the refund hanging off it has nothing to point at');
+      if (!/withdrawn, not deleted/i.test(refused))
+        throw new Error('the refusal does not say what to do instead: ' + refused);
+
+      // ── 8. MOVING A PAID PLACE BETWEEN SIBLINGS NEEDS NO MACHINERY
+      // Money is per ACCOUNT. A family with one paid child and one
+      // unpaid child who withdraws the paid one is simply square, with
+      // the survivor covered -- and no refund is offered, because
+      // paid - due is zero. Nothing transfers anything; the arithmetic
+      // already did. This is here so nobody builds that machine.
+      q(`insert into ikan_accounts (full_name, phone)
+           values ('Sibling Family', '+60193330000')`);
+      const sib = q(`select id from ikan_accounts where phone = '+60193330000'`);
+      for (const n of ['Paid Child', 'Unpaid Child']) {
+        q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+             values ('${sib}', '${n}', date '2017-04-02', 'girl')`);
+      }
+      q(`insert into ikan_payments (account_id, declared_amount_cents,
+                                    confirmed_amount_cents, status, decided_at)
+           values ('${sib}', ${fee}, ${fee}, 'confirmed', now())`);
+      if (Number(admin(`select ikan_account_due_cents('${sib}')::text`)) !== fee * 2)
+        throw new Error('two live swimmers should owe two fees');
+      q(`update ikan_swimmers set withdrawn_at = now()
+          where account_id = '${sib}' and full_name = 'Paid Child'`);
+      const due2 = Number(admin(`select ikan_account_due_cents('${sib}')::text`));
+      const paid2 = Number(admin(`select ikan_account_paid_cents('${sib}')::text`));
+      const back = Number(admin(`select ikan_account_refund_due_cents('${sib}')::text`));
+      if (due2 !== fee || paid2 !== fee)
+        throw new Error('withdrawing the paid child should leave one fee owed and one '
+          + 'fee paid, not ' + due2 + '/' + paid2);
+      if (back !== 0)
+        throw new Error('a refund of ' + back + ' is being offered when the money has '
+          + 'simply moved to the sibling who was not paid for — the office would send '
+          + 'it and then chase the same family for the same fee');
+      if (admin(`select ikan_account_locked('${sib}')::text`) !== 'true')
+        throw new Error('the surviving sibling is not counted as paid for, so they '
+          + 'would show as unconfirmed on the start list');
+
+      q(`update ikan_swimmers set withdrawn_at = now() where account_id = '${sib}'`);
+      q(`delete from ikan_payments where account_id = '${sib}'`);
+
+      q(`delete from ikan_refunds where account_id = '${acct}';
+         update ikan_swimmers set withdrawn_at = now() where account_id = '${acct}';
+         delete from ikan_payments where account_id = '${acct}'`);
+      q(prevUser ? `update _test_state set app_user = '${prevUser}'`
+                 : `update _test_state set app_user = null`);
+    } },
+
+  // ── A family may fix a name, until the heats are drawn ──────────────
+  //
+  // A misspelt child is worse than a misspelt parent: it is the name
+  // called across a pool and printed on a certificate. But a name
+  // changed after the lane cards are printed is a name that does not
+  // match the paper in a marshal's hand.
+  { file: 'supabase_ikan_edit_lock.sql',
+    probe: () => {
+      const asParent = (sql) => q(`begin;
+        set local request.jwt.claims = '{"app_metadata":{}}'; ${sql}; rollback;`);
+      const asAdmin = (sql) => q(`begin;
+        set local request.jwt.claims = '{"app_metadata":{"ikan_role":"admin"}}';
+        ${sql}; rollback;`);
+
+      q(`update ikan_settings set edits_open = true, contact_phone = '+60123666488'
+          where id`);
+      q(`insert into ikan_accounts (full_name, phone)
+           values ('Lock Family', '+60192220000')`);
+      const acct = q(`select id from ikan_accounts where phone = '+60192220000'`);
+      q(`insert into ikan_swimmers (account_id, full_name, dob, sex)
+           values ('${acct}', 'Mispelt Nmae', date '2017-04-02', 'boy')`);
+      const sw = q(`select id from ikan_swimmers where account_id = '${acct}'`);
+      // EVERYTHING IS SEEDED WHILE EDITS ARE OPEN. The seeding runs with
+      // no claims, which is not an admin, so a row inserted after the
+      // lock goes on would be refused by the very trigger under test.
+      const ev = q(`select id from ikan_events where code = 'kick'`);
+      q(`insert into ikan_entries (swimmer_id, event_id) values ('${sw}','${ev}')`);
+
+      try {
+      // ── 1. Open: the correction goes through ─────────────────────
+      asParent(`update ikan_swimmers set full_name = 'Correct Name' where id = '${sw}'`);
+
+      // ── 2. Locked: it does not, and it SAYS WHY ──────────────────
+      // `new row violates row-level security policy` is not a sentence
+      // to show a parent, which is why this is a trigger and not a
+      // policy.
+      q(`update ikan_settings set edits_open = false where id`);
+      let refused = '';
+      try {
+        asParent(`update ikan_swimmers set full_name = 'Too Late' where id = '${sw}'`);
+      } catch (e) { refused = e.message; }
+      if (!refused)
+        throw new Error('a family changed a swimmer after edits were locked, so the '
+          + 'lane cards and the database disagree');
+      if (!/heats are drawn/i.test(refused) || !/60123666488/.test(refused))
+        throw new Error('the refusal does not say why or who to ring: ' + refused);
+
+      // Events are locked the same way, in all three directions: adding
+      // a swimmer to a seeded heat is as bad as taking one out. The
+      // entry was seeded above, because a delete that matches no row
+      // fires no trigger and would pass for free.
+      for (const [sql, what] of [
+        [`insert into ikan_entries (swimmer_id, event_id)
+            select '${sw}', id from ikan_events where code = 'swim'`, 'add'],
+        [`delete from ikan_entries where swimmer_id = '${sw}'`, 'remove'],
+        [`update ikan_entries set event_id = '${ev}' where swimmer_id = '${sw}'`, 'move']]) {
+        let no = false, why = '(no error at all)';
+        try { asParent(sql); }
+        catch (e) { why = e.message; no = /heats are drawn/i.test(e.message); }
+        if (!no) throw new Error('a family could still ' + what
+          + ' an event with edits locked -> ' + why);
+      }
+
+      // AND THE OFFICE CAN STILL DELETE ONE. A before-delete trigger
+      // that returns `new` returns null, which cancels the row without
+      // an error anywhere -- so the office would press Remove, see no
+      // complaint, and the entry would still be there.
+      const gone = asAdmin(`delete from ikan_entries where swimmer_id = '${sw}';
+        select count(*)::text from ikan_entries where swimmer_id = '${sw}'`);
+      if (gone !== '0')
+        throw new Error('the office deleted an entry and it is still there, with no '
+          + 'error raised: ' + gone + ' left');
+
+      // ── 3. THE OFFICE IS NEVER LOCKED OUT ────────────────────────
+      // Pool-side corrections on the morning are what an organiser is
+      // for, and a lock that stopped them too is one the office would
+      // have to keep turning off.
+      asAdmin(`update ikan_swimmers set full_name = 'Office Fixed It' where id = '${sw}'`);
+
+      } finally {
+        // WHATEVER HAPPENED ABOVE, PUT THE SWITCH BACK. A probe that
+        // dies holding this lock locks every probe after it, and the
+        // suite then reports a fault in a file that is fine.
+        q(`update ikan_settings set edits_open = true where id`);
+        q(`delete from ikan_entries where swimmer_id = '${sw}';
+           update ikan_swimmers set withdrawn_at = now() where id = '${sw}'`);
+      }
+    } },
+
   { file: 'supabase_shift_category_full_time.sql',
     probe: () => {
       const rerun = () => q(fs.readFileSync(
