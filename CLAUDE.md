@@ -646,6 +646,25 @@ swimming, what do I owe, what happens on the day, what have you told me,
 talk to me — and **My entry is where you land**, because the first
 question anybody arriving has is what they still have to do.
 
+**The office desk is a phone screen too, and that was missed.** Six
+columns in 358px wrapped every name onto three lines, cut an email off
+mid-word, and parked Money, On the day and Withdraw to the right inside
+a box that scrolls sideways — which nobody thinks to do. On the Money
+tab it was worse: **Confirm and Reject were off-screen**, so a slip
+could not be confirmed from a phone at all, which is the one thing the
+office does away from a desk.
+
+Below 640px each row becomes a card, every cell carrying its own heading
+in `data-l` — without the header row a bare "RM120.00" says nothing
+about which number it is. The label sits **above** the value, both
+ranged left: the first attempt put the label left and the value right,
+which reads beautifully for a one-value cell and falls apart the moment
+a cell holds two, sending an account's name one way and its phone the
+other. The `<thead>` is parked at `-9999px` rather than hidden, so
+anything reading the page aloud still gets the real headers — the test
+knows to exempt it, because off-screen by design is not the same fault
+as off-screen by accident.
+
 **Six do not fit on one phone row, and a strip that scrolls sideways
 hides the rooms nobody scrolled to.** `.ptabs` is a grid: three and
 three on a phone, one row from 560px up. The suite checks all six are on
@@ -756,6 +775,26 @@ anyway, with a sentence saying why.
 never a delete. The row stays, greys out, keeps its reference and stops
 counting towards what the family owes. *Put back* is the same field set
 to null.
+
+**And the family sees it, which they did not at first.** `loadSwimmers()`
+filtered `withdrawn_at=is.null`, so a child the office had withdrawn
+disappeared from the parent's portal altogether and it read *Nothing
+entered yet* — which nobody reads as "withdrawn". They read it as the
+system having lost their child. Anthony hit it himself and took it for a
+broken link between parent and swimmer, which is how little the old
+screen gave him to go on.
+
+Withdrawn swimmers are loaded and drawn, greyed, with a **Withdrawn**
+chip and a line offering the phone number. **Counting and listing are
+different questions**, and the bug was answering both from one array:
+`liveSwimmers()` is what the fee, the tiles and *where you stand* go
+through, while the lists show everybody.
+
+**The account's name is editable.** `ikan_accounts_own_update` always
+allowed it and nothing ever called it, so the name was write-once: typed
+on the way in, with no way back. Somebody who typed their phone number
+into that box — which has happened — was stuck with it, and so was the
+office, short of SQL.
 
 **A test caught `[hidden]` losing to `.msg.show`.** The closed notice
 carried `display:block` from the page's own stylesheet, which beats the

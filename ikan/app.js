@@ -367,6 +367,35 @@
     });
   }
 
+  // ── Changing the name afterwards ──────────────────────────────────
+  // ikan_accounts_own_update has always allowed this; nothing in the
+  // portal ever called it. The name is typed once on the way in, and
+  // somebody who put their phone number in that box had no way back to
+  // it -- nor did the office, short of SQL.
+  function openName() {
+    $('nameCard').hidden = false;
+    $('newName').value = (account && account.full_name) || '';
+    say($('nameMsg'), '');
+    $('newName').focus();
+  }
+
+  function saveName() {
+    var btn = $('nameSave'), name = String($('newName').value || '').trim();
+    say($('nameMsg'), '');
+    if (name.length < 2) return say($('nameMsg'), 'Please give your name.');
+    busy(btn, true, 'Saving…');
+    api('/rest/v1/ikan_accounts?id=eq.' + account.id, {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ full_name: name })
+    }).then(function (r) {
+      busy(btn, false);
+      if (!r.ok) return say($('nameMsg'), reason(r, 'Could not save that.'));
+      account.full_name = name;
+      $('nameCard').hidden = true;
+      drawPortal();
+    }).catch(function (e) { busy(btn, false); say($('nameMsg'), e.message); });
+  }
+
   function saveYou() {
     var btn = $('saveYouBtn'), name = String($('yourName').value || '').trim();
     say($('youMsg'), '');
@@ -402,9 +431,15 @@
     // somebody fills them in, and the Events room draws nothing at all
     // for a null. That is the design: a dash or a "pending" reads as a
     // number that is on its way.
+    // WITHDRAWN SWIMMERS COME BACK TOO, and that is the fix. Filtering
+    // them out here meant a family whose child the office had withdrawn
+    // opened the portal to "Nothing entered yet" -- which reads as the
+    // system having lost their child, not as a withdrawal. Anthony hit
+    // exactly that himself and took it for a broken link between parent
+    // and swimmer. They are drawn, greyed, and said to be withdrawn.
     return api('/rest/v1/ikan_swimmers?select=*,ikan_entries(id,event_id,withdrawn_at,'
              + 'heat_no,lane,result,result_ms,stroke,program_item_id)'
-             + '&withdrawn_at=is.null&order=swimmer_no.asc')
+             + '&order=swimmer_no.asc')
       .then(function (r) { swimmers = (r.ok && r.body) || []; });
   }
 
@@ -441,6 +476,14 @@
     return Promise.all([loadSwimmers(), loadStatus(), loadMessages(),
                         loadNews(), loadProgram()])
       .then(drawPortal);
+  }
+
+  // Everything that COUNTS -- the fee, the tiles, "where you stand" --
+  // counts live swimmers. Everything that LISTS shows all of them, with
+  // the withdrawn ones marked. The two are different questions and the
+  // bug was answering both with one array.
+  function liveSwimmers() {
+    return swimmers.filter(function (sw) { return !sw.withdrawn_at; });
   }
 
   function refOf(sw) {
@@ -528,9 +571,10 @@
       var live = (sw.ikan_entries || []).filter(function (e) { return !e.withdrawn_at; });
       var names = live.map(function (e) { return eventsById[e.event_id] || 'Event'; });
       var el = document.createElement('div');
-      el.className = 'sw';
+      el.className = 'sw' + (sw.withdrawn_at ? ' gone' : '');
       el.innerHTML = '<div class="top"><div>'
-        + '<div class="nm">' + esc(sw.full_name) + '</div>'
+        + '<div class="nm">' + esc(sw.full_name)
+        + (sw.withdrawn_at ? ' <span class="chip stop">Withdrawn</span>' : '') + '</div>'
         + '<div class="meta">' + esc(sw.sex === 'girl' ? 'Girl' : 'Boy')
         + ' · age ' + ageAsOf(sw.dob) + (bandFor(ageAsOf(sw.dob)) ? ' · ' + esc(bandFor(ageAsOf(sw.dob))) : '')
         + (sw.club ? ' · ' + esc(sw.club) : '') + '</div></div>'
@@ -541,12 +585,15 @@
       list.appendChild(el);
     });
 
-    $('swLede').textContent = swimmers.length
-      ? (swimmers.length === 1 ? 'One swimmer entered.' : swimmers.length + ' swimmers entered.')
-      : 'Nobody added yet. Add your first swimmer below.';
+    var n = liveSwimmers().length, out = swimmers.length - n;
+    $('swLede').textContent = (n
+      ? (n === 1 ? 'One swimmer entered.' : n + ' swimmers entered.')
+      : 'Nobody entered. Add your first swimmer below.')
+      + (out ? ' ' + (out === 1 ? 'One other has' : out + ' others have')
+               + ' been withdrawn — ring us if that is wrong.' : '');
 
     var fee = (info && info.entry_fee_cents) || 0;
-    var due = status ? status.due_cents : swimmers.length * fee;
+    var due = status ? status.due_cents : n * fee;
     $('total').textContent = money(due);
     $('feeHint').textContent = money(fee) + ' per swimmer, whether they swim one event or '
       + 'all three.';
@@ -568,7 +615,7 @@
   function drawNextStep() {
     var card = $('nextCard'), btn = $('nextBtn');
     var st = status || {};
-    var n = swimmers.length, paid = st.paid_cents || 0, due = st.due_cents || 0;
+    var n = liveSwimmers().length, paid = st.paid_cents || 0, due = st.due_cents || 0;
     card.className = 'card step-card';
     btn.style.display = 'none';
     btn.onclick = null;
@@ -684,14 +731,14 @@
 
   function drawPay() {
     var st = status || {};
-    var on = !!st.submitted_at && swimmers.length > 0;
+    var on = !!st.submitted_at && liveSwimmers().length > 0;
     $('payCard').style.display = on ? '' : 'none';
     // A TAB THAT OPENS ON NOTHING READS AS BROKEN. Before the list is
     // confirmed there are no bank details to show, so the pane says why
     // and offers the way back rather than sitting empty.
     $('paySoon').style.display = on ? 'none' : '';
     if (!on) {
-      $('paySoonText').textContent = swimmers.length
+      $('paySoonText').textContent = liveSwimmers().length
         ? 'Check the names and events, then confirm the list. The amount, the '
           + 'reference and where to send it appear here the moment you do.'
         : 'Add a swimmer first. Once there is somebody to pay for, the amount and '
@@ -793,10 +840,10 @@
   // ── The entry on one sheet ────────────────────────────────────────
   function drawSummary() {
     var st = status || {};
-    var on = swimmers.length > 0;
+    var on = liveSwimmers().length > 0;
     $('sumCard').style.display = on ? '' : 'none';
     if (!on) return;
-    var rows = swimmers.map(function (sw) {
+    var rows = liveSwimmers().map(function (sw) {
       var live = (sw.ikan_entries || []).filter(function (e) { return !e.withdrawn_at; });
       return '<div class="sum"><div class="r"><b>' + esc(sw.full_name) + '</b>'
         + '<span>' + esc(refOf(sw)) + '</span></div>'
@@ -849,7 +896,7 @@
   // ── Where you stand, in one line a parent can act on ──────────────
   function standing() {
     var st = status || {};
-    var n = swimmers.length;
+    var n = liveSwimmers().length;
     var due = st.due_cents || 0, paid = st.paid_cents || 0;
     var owing = Math.max(0, due - paid);
     var sent = (st.payments || []).filter(function (p) { return p.status === 'submitted'; });
@@ -877,8 +924,8 @@
 
     var f = [];
     f.push(['Your account', st.reference || '—']);
-    f.push(['Swimmers entered', String(swimmers.length)]);
-    if (swimmers.length) {
+    f.push(['Swimmers entered', String(liveSwimmers().length)]);
+    if (liveSwimmers().length) {
       f.push(['Entry fee', money(st.due_cents || 0)]);
       f.push(['Paid so far', money(st.paid_cents || 0)]);
     }
@@ -970,7 +1017,9 @@
                 : (bits.length ? '<span class="d">' + bits.join(' · ') + '</span>' : ''))
           + '</div><div class="r">' + right + '</div></div>';
       }).join('');
-      return '<div class="ev-sw"><div class="nm">' + esc(sw.full_name) + '</div>'
+      return '<div class="ev-sw' + (sw.withdrawn_at ? ' gone' : '') + '">'
+        + '<div class="nm">' + esc(sw.full_name)
+        + (sw.withdrawn_at ? ' <span class="chip stop">Withdrawn</span>' : '') + '</div>'
         + (rows || '<p class="hint">No events chosen yet.</p>') + '</div>';
     }).join('');
 
@@ -1160,6 +1209,9 @@
   // and only want to look at what they entered.
   if (String(window.location.hash || '').toLowerCase() === '#register') show('s-register');
   $('saveYouBtn').addEventListener('click', saveYou);
+  $('nameBtn').addEventListener('click', openName);
+  $('nameSave').addEventListener('click', saveName);
+  $('nameCancel').addEventListener('click', function () { $('nameCard').hidden = true; });
   $('addBtn').addEventListener('click', addSwimmer);
   Object.keys(TABS).forEach(function (k) {
     $('pt-' + k).addEventListener('click', function () { tab(k); });

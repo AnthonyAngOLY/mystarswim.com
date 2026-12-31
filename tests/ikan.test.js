@@ -906,6 +906,67 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
     await p.close();
   });
 
+  await step('a withdrawn swimmer is greyed out, not made to vanish', async () => {
+    // THE BUG THIS LOCKS DOWN. The portal filtered withdrawn swimmers
+    // out of its own query, so a family whose child the office had
+    // withdrawn opened it to "Nothing entered yet" -- which reads as the
+    // system having lost their child. Anthony hit it himself and took it
+    // for a broken link between parent and swimmer.
+    const p = await portal({
+      swimmers: [
+        { id: 's1', swimmer_no: 1, full_name: 'ZZ Loh Jin Tung', dob: '2013-04-02',
+          sex: 'boy', withdrawn_at: '2026-12-31T03:22:03Z',
+          ikan_entries: [{ id: 'x', event_id: 'e1' }] },
+        { id: 's2', swimmer_no: 2, full_name: 'Still Swimming', dob: '2015-04-02',
+          sex: 'girl', ikan_entries: [{ id: 'y', event_id: 'e2' }] }
+      ],
+      status: { account_no: 5, reference: 'IK2701-0005', due_cents: 12000,
+                paid_cents: 0, submitted_at: '2026-12-31T02:00:00Z' }
+    });
+    await p.click('#pt-swim');
+    await p.waitForTimeout(250);
+    const txt = await p.locator('#swList').textContent() || '';
+    if (!/ZZ Loh Jin Tung/.test(txt))
+      throw new Error('the withdrawn swimmer vanished from the portal, which reads as '
+        + 'the system having lost the child');
+    if (!/Withdrawn/i.test(txt))
+      throw new Error('the withdrawn swimmer is shown but not marked, so it looks '
+        + 'like a live entry: ' + txt.trim());
+    const dim = await p.locator('#swList .sw.gone').count();
+    if (!dim) throw new Error('nothing is greyed out, so withdrawn reads as entered');
+
+    // BUT IT MUST NOT COUNT. One live swimmer, not two.
+    await p.click('#pt-entry');
+    await p.waitForTimeout(250);
+    // Read the row, not the whole strip: "Swimmers entered" and "1" run
+    // together as "entered1" in textContent, where \b cannot match.
+    const count = await p.evaluate(() => {
+      const row = [...document.querySelectorAll('#entryFacts .f')]
+        .find(f => /swimmers entered/i.test(f.querySelector('span').textContent));
+      return row ? row.querySelector('b').textContent.trim() : null;
+    });
+    if (count !== '1')
+      throw new Error('one of two swimmers is withdrawn, so the count should be 1, '
+        + 'not ' + JSON.stringify(count));
+    await p.close();
+  });
+
+  await step('the account name can be changed afterwards', async () => {
+    // It was write-once: typed on the way in with no way back to it. A
+    // parent who put their phone number in that box was stuck with it,
+    // and so was the office, short of SQL.
+    const p = await portal(MIDWAY);
+    if (!(await p.locator('#nameBtn').isVisible()))
+      throw new Error('there is no way to change the name on the account');
+    await p.click('#nameBtn');
+    await p.waitForTimeout(200);
+    if (!(await p.locator('#newName').isVisible()))
+      throw new Error('the name editor did not open');
+    if ((await p.locator('#newName').inputValue()) !== 'Somebody Else')
+      throw new Error('the editor did not start from the name already on the account');
+    await p.close();
+  });
+
   await step('the Events room shows nothing it has not been given', async () => {
     // THE RULE THIS GUARDS. A dash, a zero, "TBC" or "pending" each read
     // as a number on its way. Before the programme is drawn there is no
@@ -1317,7 +1378,9 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
   // which is exactly what the real database does for a signed-in person
   // who is not an admin, because that table holds the bank account.
   const openOffice = async (opts) => {
-    const p = await b.newPage();
+    const p = opts.phone
+      ? await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage()
+      : await b.newPage();
     await offline(p);
     p.on('pageerror', e => errs.push('office: ' + e.message));
     await p.addInitScript(([db, o]) => {
@@ -1625,6 +1688,72 @@ const URL = 'file://' + path.resolve(__dirname, '..', 'ikan', 'index.html');
       throw new Error('taking it down sent ' + JSON.stringify(wrote[0][1]));
     if (/delete/i.test(wrote[0][0]))
       throw new Error('the notice was deleted rather than unpublished');
+    await p.close();
+  });
+
+  await step('the office works on a phone, Confirm and all', async () => {
+    // SIX COLUMNS DO NOT FIT 358px. The entries table wrapped every name
+    // onto three lines and cut the email off mid-word; on the Money tab
+    // Confirm and Reject were off to the right inside a box that scrolls
+    // sideways, so a slip could not be confirmed from a phone at all --
+    // which is the one thing the office does away from a desk.
+    const p = await openOffice({ session: true, admin: true, phone: true });
+
+    for (const [tab, what] of [['t-entries', 'Entries'], ['t-money', 'Money'],
+                               ['t-news', 'Notices']]) {
+      await p.click('#' + tab);
+      await p.waitForTimeout(250);
+      const m = await p.evaluate(() => {
+        const vw = window.innerWidth, out = { over: [], btns: [], doc: 0 };
+        out.doc = document.documentElement.scrollWidth;
+        document.querySelectorAll('body *').forEach(el => {
+          const r = el.getBoundingClientRect();
+          if (!r.width && !r.height) return;
+          // The header row is parked at -9999px ON PURPOSE: the cards
+          // carry their own labels, but anything reading the page aloud
+          // still wants the real <th>s. Off-screen by design is not the
+          // same fault as off-screen by accident.
+          if (el.closest('thead')) return;
+          if (r.right > vw + 1 || r.left < -1)
+            out.over.push(el.tagName.toLowerCase()
+              + (el.id ? '#' + el.id : '') + ' [' + Math.round(r.left)
+              + '→' + Math.round(r.right) + ']');
+        });
+        // Every control has to be reachable by a thumb, not just present
+        // in the DOM. A button inside a sideways-scrolling box counts as
+        // out of reach: nobody thinks to scroll a table.
+        document.querySelectorAll('button').forEach(el => {
+          const r = el.getBoundingClientRect();
+          if (!r.width && !r.height) return;
+          if (r.right > vw + 1 || r.left < -1)
+            out.btns.push((el.textContent || '').trim() || el.id);
+        });
+        return out;
+      });
+      if (m.doc > 390)
+        throw new Error(what + ' scrolls sideways on a phone: ' + m.doc + 'px wide');
+      if (m.btns.length)
+        throw new Error(what + ' has controls a thumb cannot reach: '
+          + JSON.stringify([...new Set(m.btns)]));
+      if (m.over.length)
+        throw new Error(what + ' hangs off the screen: '
+          + JSON.stringify([...new Set(m.over)].slice(0, 6)));
+    }
+
+    // AND THE CARDS HAVE TO BE READABLE. Without the header row a bare
+    // "RM120.00" says nothing about which number it is, so every cell
+    // carries its own heading -- except the one that holds buttons.
+    await p.click('#t-entries');
+    await p.waitForTimeout(200);
+    const bare = await p.evaluate(() =>
+      [...document.querySelectorAll('#tbl td')]
+        .filter(td => !td.classList.contains('acts')
+                   && !td.hasAttribute('data-l')
+                   && (td.textContent || '').trim())
+        .map(td => (td.textContent || '').trim().slice(0, 30)));
+    if (bare.length)
+      throw new Error('a cell has no heading on a phone, so its value stands alone '
+        + 'with nothing saying what it is: ' + JSON.stringify(bare));
     await p.close();
   });
 

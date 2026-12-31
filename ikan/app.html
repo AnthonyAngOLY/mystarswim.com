@@ -192,6 +192,11 @@
   .chip{font-size:12px;font-weight:800;border-radius:999px;padding:4px 10px;
         background:var(--foam);color:var(--deep)}
   .chip.none{background:#F1F5F9;color:#64748B;font-weight:600}
+  .chip.stop{background:var(--stop-bg);color:var(--stop-tx)}
+  /* Withdrawn: still there, plainly not counted. Greying it out rather
+     than removing it is the whole point -- a family whose child has been
+     withdrawn should read "withdrawn", not "nothing entered yet". */
+  .sw.gone, .ev-sw.gone{opacity:.62;background:#F8FAFC}
 
   .total{display:flex;justify-content:space-between;align-items:baseline;
          border-top:2px solid var(--border);margin-top:14px;padding-top:12px}
@@ -377,6 +382,11 @@
         <div>
           <h2 id="hello">Your entry</h2>
           <div id="acctLine" style="font-size:13px;color:var(--text-2)"></div>
+          <!-- THE NAME WAS WRITE-ONCE. It is typed on the way in and
+               there was no way back to it, so somebody who typed their
+               phone number into the name box -- which has happened --
+               was stuck with it, and so was the office. -->
+          <button class="linkish" id="nameBtn" style="padding:0;font-size:13px">Change my name</button>
         </div>
         <button class="btn ghost sm" id="outBtn">Sign out</button>
       </div>
@@ -396,6 +406,17 @@
     <!-- SIX ROOMS. The order is the order the job is done in: where am I
          up to, who is swimming, what do I owe, what happens on the day,
          what have you told me, and talk to me. -->
+    <div class="card" id="nameCard" hidden>
+      <h2>Your name</h2>
+      <p class="lede">The name on the account — yours, not the swimmer's. It is what
+        we call you in a message and what the office sees beside your entry.</p>
+      <label for="newName">Your full name</label>
+      <input id="newName" type="text" autocomplete="name" placeholder="Tan Mei Ling" />
+      <button class="btn" id="nameSave">Save</button>
+      <button class="btn ghost" id="nameCancel">Cancel</button>
+      <div class="msg" id="nameMsg"></div>
+    </div>
+
     <div class="ptabs" role="tablist">
       <button class="ptab on" id="pt-entry" role="tab" aria-selected="true"
               aria-controls="pane-entry">My entry</button>

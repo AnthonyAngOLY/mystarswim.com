@@ -131,6 +131,47 @@
   .tbl td{border-bottom:1px solid var(--border);padding:8px;vertical-align:top}
   .tbl tr:hover td{background:#FAFDFF}
   .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+  /* ── A TABLE IS NOT A PHONE SCREEN ─────────────────────────────────
+     Six columns in 358px wrapped every name onto three lines, cut the
+     email off mid-word, and parked Money, On the day and Withdraw off
+     to the right inside a box that scrolls sideways -- which nobody
+     thinks to do. On the Money tab it was worse: Confirm and Reject
+     were off-screen, so a slip could not be confirmed from a phone at
+     all, which is the one thing the office does away from a desk.
+
+     So below 640px each row becomes a card. Every cell carries its own
+     heading in data-l, printed beside it, because without the header
+     row a bare "RM120.00" says nothing about which number it is. */
+  @media (max-width: 640px) {
+    .scroll{overflow-x:visible}
+    .tbl, .tbl tbody, .tbl tr, .tbl td{display:block;width:auto}
+    .tbl thead{position:absolute;left:-9999px}   /* read aloud, not seen */
+    .tbl tr{border:1.5px solid var(--border);border-radius:12px;
+            padding:10px 12px;margin-bottom:10px;background:#fff}
+    .tbl tr.gone{background:#F8FAFC}
+    .tbl tr:hover td{background:transparent}
+    /* LABEL ABOVE, VALUE BELOW, both ranged left. The first version put
+       the label left and the value right, which reads beautifully for a
+       one-value cell and falls apart the moment a cell holds two things:
+       the account's name went left and its phone went right, as though
+       they belonged to different people. A cell can hold any number of
+       children, so the layout must not depend on it holding one. */
+    .tbl td{border-bottom:1px solid var(--border);padding:8px 0;
+            display:block;text-align:left}
+    .tbl td:last-child{border-bottom:none;padding-bottom:0}
+    .tbl td:first-child{padding-top:0}
+    .tbl td:before{content:attr(data-l);display:block;font-size:10.5px;font-weight:800;
+                   text-transform:uppercase;letter-spacing:.6px;color:var(--text-2);
+                   margin-bottom:2px}
+    /* A heading with no answer under it is worse than no heading. */
+    .tbl td:empty{display:none}
+    .tbl td:not([data-l]):before{content:none}
+    /* The row's buttons get the full width, because a Confirm the thumb
+       cannot reach is a Confirm that is not there. */
+    .tbl td.acts:before{content:none}
+    .tbl td.acts .btn{display:block;width:100%;margin-top:8px;text-align:center}
+  }
   .ref{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--deep);font-weight:700}
   .sub{font-size:11.5px;color:var(--text-2)}
   .pill{display:inline-block;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;

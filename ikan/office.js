@@ -388,26 +388,26 @@
       if (!r.photo_consent) care.push('no photos');
       if (r.emergency_phone) care.push('ICE ' + r.emergency_name + ' ' + r.emergency_phone);
       return '<tr class="' + (r.withdrawn_at ? 'gone' : '') + '">'
-        + '<td><span class="ref">' + esc(refOf(r)) + '</span>'
+        + '<td data-l="Ref"><span class="ref">' + esc(refOf(r)) + '</span>'
           + '<div class="sub">' + esc(shortDate(r.created_at)) + '</div></td>'
-        + '<td><b>' + esc(r.full_name) + '</b>'
+        + '<td data-l="Swimmer"><b>' + esc(r.full_name) + '</b>'
           + '<div class="sub">' + esc(r.sex) + ' · ' + esc(String(ageOf(r.dob)))
           + (g ? ' · ' + esc(g.label) : '')
           + (r.club ? ' · ' + esc(r.club) : '') + '</div></td>'
-        + '<td>' + (evs.length
+        + '<td data-l="Events">' + (evs.length
             ? evs.map(function (n) { return '<span class="pill">' + esc(n) + '</span>'; }).join(' ')
             : '<span class="pill mute">none yet</span>') + '</td>'
-        + '<td>' + esc(a.full_name || '—')
+        + '<td data-l="Entered by">' + esc(a.full_name || '—')
           + '<div class="sub">' + esc(a.phone || '')
           + (a.email ? '<br>' + esc(a.email) : '') + '</div></td>'
-        + '<td><span class="pill ' + MONEY_PILL[st] + '">' + MONEY_LABEL[st] + '</span>'
+        + '<td data-l="Money"><span class="pill ' + MONEY_PILL[st] + '">' + MONEY_LABEL[st] + '</span>'
           + '<div class="sub">' + money(acct.paid) + ' of ' + money(acct.due) + '</div></td>'
-        + '<td>' + (r.withdrawn_at ? '<span class="pill stop">withdrawn</span>'
+        + '<td data-l="On the day">' + (r.withdrawn_at ? '<span class="pill stop">withdrawn</span>'
               : r.checked_in_at ? '<span class="pill ok">checked in</span>'
               : '<span class="pill mute">not yet</span>')
           + (care.length ? '<div class="sub med">' + esc(care.join(' · ')) + '</div>' : '')
           + '</td>'
-        + '<td>' + (r.withdrawn_at
+        + '<td class="acts">' + (r.withdrawn_at
             ? '<button class="btn ghost sm" data-back="' + esc(r.id) + '">Put back</button>'
             : '<button class="btn stop sm" data-out="' + esc(r.id) + '">Withdraw</button>')
           + '</td>'
@@ -465,19 +465,19 @@
       var acct = byAccount[p.account_id] || { due: 0, paid: 0 };
       var pend = p.status === 'submitted';
       return '<tr>'
-        + '<td>' + esc(shortDate(p.created_at)) + '</td>'
-        + '<td><b>' + esc(a.full_name || '—') + '</b>'
+        + '<td data-l="When">' + esc(shortDate(p.created_at)) + '</td>'
+        + '<td data-l="Account"><b>' + esc(a.full_name || '—') + '</b>'
           + '<div class="sub">' + esc(a.phone || '') + ' · owes ' + money(acct.due)
           + ', paid ' + money(acct.paid) + '</div></td>'
-        + '<td>' + money(p.declared_amount_cents) + '</td>'
-        + '<td class="sub">' + esc(p.reference || '—') + '</td>'
-        + '<td>' + (p.slip_path
+        + '<td data-l="Declared">' + money(p.declared_amount_cents) + '</td>'
+        + '<td class="sub" data-l="Reference">' + esc(p.reference || '—') + '</td>'
+        + '<td data-l="Slip">' + (p.slip_path
             ? '<button class="btn ghost sm" data-slip="' + esc(p.slip_path) + '">View</button>'
             : '<span class="sub">none</span>') + '</td>'
-        + '<td><span class="pill ' + (p.status === 'confirmed' ? 'ok'
+        + '<td data-l="Status"><span class="pill ' + (p.status === 'confirmed' ? 'ok'
               : p.status === 'submitted' ? 'warn' : 'stop') + '">' + esc(p.status) + '</span>'
           + (p.admin_note ? '<div class="sub">' + esc(p.admin_note) + '</div>' : '') + '</td>'
-        + '<td>' + (pend
+        + '<td class="acts">' + (pend
             ? '<button class="btn sm" data-ok="' + p.id + '">Confirm</button> '
               + '<button class="btn stop sm" data-no="' + p.id + '">Reject</button>'
             : '') + '</td>'
