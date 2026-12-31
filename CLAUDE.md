@@ -131,6 +131,35 @@ afterwards, so there is always a window where the column is not there.
 `missingColumn()` covers it: the venue closes anyway, and the only thing
 lost is the answer the column defaults to.
 
+## Dormant is a question the office asks, not a number we chose
+
+"Dormant" used to be one constant: no payment for 50 days. Both halves
+were wrong for the question actually being asked.
+
+**The basis is the last invoice, not the last payment.** A family on a
+package pays once and swims for ten weeks; by the old rule they went
+dormant halfway through a term they had already paid for. What says
+somebody has stopped coming is that nothing has been **billed** to them.
+
+**The window is the office's to set**, from the toolbar on Active &
+dormant: 1, 2, 3 or 4 months. The default is 2. The choice is kept in
+`localStorage` under `ssb.dormantMonths.v1`, because it is how one person
+likes to look at the list, not a fact about the academy — and the nav
+badge listens on a `CustomEvent` so it never disagrees with the tile the
+toolbar is sitting under.
+
+**Credits are fixed at zero and are not offered.** A family with credits
+in hand has not left; they have lessons owing to them. A threshold there
+would only ever be a way to call somebody dormant who is still owed
+something.
+
+Months, not days: `monthsBack()` walks the calendar back, so February
+does not quietly become a longer gap than March.
+
+The figure Anthony sees moved when this landed — a different basis and a
+different default — so the tile says what it is counting in words:
+`0 credits and no invoice for 2 month(s)`.
+
 ## The shop: a product, its sizes, and whose stock it is
 
 **An invoice line is plain text.** `confirmSale` writes

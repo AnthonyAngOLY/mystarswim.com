@@ -5106,9 +5106,11 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
                                              swimmers, isActive: swimmers.some(s => s.isActive !== false) });
       const sw = (id, lessonTypeIds, isActive) => ({ id, lessonTypeIds, isActive });
       const parentGroups = [
-        // 0 credits, paid 60 days ago → the thing we are looking for.
+        // 0 credits, last invoiced 100 days ago → the thing we look for.
         pg('a', 'Gone Quietly', [sw('s1', ['lt-swim'], true)]),
-        // 0 credits but paid 20 days ago → mid-term, not finished.
+        // 0 credits, last invoiced 45 days ago. INSIDE two months and
+        // OUTSIDE one, which is what makes the selector testable in
+        // both directions rather than just "more or fewer".
         pg('b', 'Just Paid', [sw('s2', ['lt-swim'], true)]),
         // Credits left, paid 60 days ago → the two-makeup-classes case.
         // Visible, sorts to the top by days, NOT flagged.
@@ -5129,26 +5131,31 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         { student_id: 's6', remaining_balance: 0 }
       ];
       const invoices = [
-        { id: 'i1', account_id: 'a', issue_date: ago(61) },
-        { id: 'i2', account_id: 'b', issue_date: ago(21) },
-        { id: 'i3', account_id: 'c', issue_date: ago(61) },
-        { id: 'i4', account_id: 'd', issue_date: ago(61) }
+        { id: 'i1', account_id: 'a', issue_date: ago(100) },
+        { id: 'i2', account_id: 'b', issue_date: ago(45) },
+        { id: 'i3', account_id: 'c', issue_date: ago(100) },
+        { id: 'i4', account_id: 'd', issue_date: ago(100) }
       ];
       const pmts = [
-        { invoice_id: 'i1', payment_date: ago(60) },
-        { invoice_id: 'i2', payment_date: ago(20) },
-        { invoice_id: 'i3', payment_date: ago(60) },
-        { invoice_id: 'i4', payment_date: ago(60) }
+        { invoice_id: 'i1', payment_date: ago(99) },
+        { invoice_id: 'i2', payment_date: ago(44) },
+        { invoice_id: 'i3', payment_date: ago(99) },
+        { invoice_id: 'i4', payment_date: ago(99) }
       ];
       const lessonTypeById = {
         'lt-swim':  { id: 'lt-swim',  programme_type: 'lessons' },
         'lt-train': { id: 'lt-train', programme_type: 'training' }
       };
+      const at = (m) => accountActivityRows({ parentGroups, creditBalances, invoices,
+                                              pmts, lessonTypeById, todayMs: today,
+                                              dormantMonths: m })
+        .filter(x => x.dormant).map(x => x.name).sort().join(',');
       const rows = accountActivityRows({ parentGroups, creditBalances, invoices, pmts,
                                          lessonTypeById, todayMs: today });
       const by = {}; rows.forEach(x => { by[x.name] = x; });
       return {
         dormant: rows.filter(x => x.dormant).map(x => x.name).sort(),
+        windows: { one: at(1), two: at(2), four: at(4), bad: at(99) },
         days: { gone: by['Gone Quietly'].days, paid: by['Just Paid'].days },
         neverSort: by['Never Paid'].sortDays,
         neverDays: by['Never Paid'].days,
@@ -5158,12 +5165,30 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       };
     });
 
-    // ONLY the one that meets both conditions.
+    // ONLY the ones that meet both halves, at the default window.
     if (r.dormant.join(',') !== 'Gone Quietly,Never Paid')
       throw new Error('the flagged set is ' + JSON.stringify(r.dormant)
-        + ' — it should be exactly the 0-credit accounts with no payment for '
-        + 'over 50 days');
-    if (r.days.gone !== 60 || r.days.paid !== 20)
+        + ' — it should be exactly the 0-credit accounts with no invoice for '
+        + 'two months');
+
+    // THE WINDOW MOVES THE SET IN BOTH DIRECTIONS, which is the whole
+    // point of offering it. A selector that only ever grows the list is
+    // one somebody would stop trusting the first time it did not shrink.
+    if (r.windows.one !== 'Gone Quietly,Just Paid,Never Paid')
+      throw new Error('one month should also catch the account invoiced 45 days ago: '
+        + r.windows.one);
+    if (r.windows.two !== 'Gone Quietly,Never Paid')
+      throw new Error('two months is wrong: ' + r.windows.two);
+    if (r.windows.four !== 'Never Paid')
+      throw new Error('four months should leave only the account never invoiced: '
+        + r.windows.four);
+    // A window nobody offered falls back to the default rather than
+    // flagging everybody or nobody.
+    if (r.windows.bad !== r.windows.two)
+      throw new Error('an unknown window did not fall back to the default: '
+        + r.windows.bad);
+
+    if (r.days.gone !== 99 || r.days.paid !== 44)
       throw new Error('days since payment is wrong: ' + JSON.stringify(r.days));
     // NEVER PAID IS NOT "0 DAYS AGO". It is the longest gap there is, and
     // if it sorted as zero the worst cases would hide at the bottom.
@@ -5185,6 +5210,9 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
       const today = new Date(new Date().toISOString().slice(0, 10)).getTime();
       const ago = n => new Date(today - n * DAY).toISOString().slice(0, 10);
       const archived = [];
+      // The window is remembered per machine, so a value left by an
+      // earlier test would decide this one. Start from the default.
+      try{ localStorage.removeItem('ssb.dormantMonths.v1'); }catch(_){}
       let host = document.getElementById('act-host');
       if (host) host.remove();
       host = document.createElement('div'); host.id = 'act-host';
@@ -5205,14 +5233,17 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
           { student_id: 's4', remaining_balance: 0 }
         ],
         invoices: [
-          { id: 'i1', account_id: 'a', issue_date: ago(61) },
-          { id: 'i2', account_id: 'b', issue_date: ago(21) },
-          { id: 'i4', account_id: 'd', issue_date: ago(61) }
+          // 100 and 45 days, not 61 and 21: two calendar months back is
+          // 61 days in some months and 62 in others, so a fixture sitting
+          // on the boundary passes or fails by the date it is run on.
+          { id: 'i1', account_id: 'a', issue_date: ago(100) },
+          { id: 'i2', account_id: 'b', issue_date: ago(45) },
+          { id: 'i4', account_id: 'd', issue_date: ago(100) }
         ],
         pmts: [
-          { invoice_id: 'i1', payment_date: ago(60) },
-          { invoice_id: 'i2', payment_date: ago(20) },
-          { invoice_id: 'i4', payment_date: ago(60) }
+          { invoice_id: 'i1', payment_date: ago(99) },
+          { invoice_id: 'i2', payment_date: ago(44) },
+          { invoice_id: 'i4', payment_date: ago(99) }
         ],
         lessonTypeById: {
           'lt-swim':  { programme_type: 'lessons' },
@@ -5252,6 +5283,46 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8904';
         .map(td => td.innerText.split('\n')[0]));
     if (tinted.join(',') !== 'Gone Quietly')
       throw new Error('the tinted rows are ' + JSON.stringify(tinted));
+
+    // ── THE WINDOW IS THE OFFICE'S TO CHOOSE ──────────────────────
+    // Credits is not offered and must not be: a family with classes
+    // left has not finished, whatever the calendar says. Only the
+    // months move, and the figure above has to move with them.
+    const months = await page.evaluate(() =>
+      [...document.querySelectorAll('#act-host button')]
+        .filter(b => /^\d month/.test(b.textContent.trim()))
+        .map(b => b.textContent.trim()));
+    if (months.join(',') !== '1 month,2 months,3 months,4 months')
+      throw new Error('the window selector offers ' + JSON.stringify(months));
+
+    const pick = async (label) => {
+      await page.evaluate((l) => {
+        const b = [...document.querySelectorAll('#act-host button')]
+          .find(x => x.textContent.trim() === l);
+        if (b) b.click();
+      }, label);
+      await page.waitForTimeout(400);
+      return page.evaluate(() =>
+        [...document.querySelectorAll('#act-host tr.act-dormant td:first-child')]
+          .map(td => td.innerText.split('\n')[0]).sort().join(','));
+    };
+
+    // One month also catches the account invoiced 45 days ago.
+    if (await pick('1 month') !== 'Gone Quietly,Just Paid')
+      throw new Error('one month did not widen the set');
+    // Four months leaves nobody: both invoices are inside it.
+    if (await pick('4 months') !== '')
+      throw new Error('four months did not narrow the set to nothing');
+    if (await pick('2 months') !== 'Gone Quietly')
+      throw new Error('two months did not come back to where it started');
+
+    // The figure at the top is drawn from the same rows, so it cannot
+    // disagree with the tinting -- and the sentence under it says the
+    // window out loud rather than leaving somebody to guess.
+    const fig = await page.locator('#act-host').innerText();
+    if (!/0 credits and no invoice for 2 months/.test(fig))
+      throw new Error('the tile does not state the rule it is using: '
+        + fig.slice(0, 400));
 
     // ARCHIVE ASKS FIRST, and switches every swimmer off.
     page.once('dialog', d => d.accept());

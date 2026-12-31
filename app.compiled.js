@@ -7785,6 +7785,16 @@ function App({
   // a throw from the line underneath it.
   // The badge on the Accounts nav. Same rule as the screen itself, from
   // the same function, so the number and the list can never disagree.
+  // The window is chosen on the Accounts screen and kept in
+  // localStorage. The badge has to move with it or the two disagree,
+  // which is the one thing the comment above promises they cannot --
+  // so the screen announces the change and this listens for it.
+  const [dormMonths, setDormMonths] = useState(dormantMonthsSaved);
+  useEffect(() => {
+    const onPick = () => setDormMonths(dormantMonthsSaved());
+    window.addEventListener(DORMANT_MONTHS_EVENT, onPick);
+    return () => window.removeEventListener(DORMANT_MONTHS_EVENT, onPick);
+  }, []);
   const dormantCount = useMemo(() => {
     try {
       return accountActivityRows({
@@ -7793,13 +7803,14 @@ function App({
         invoices,
         pmts,
         lessonTypeById,
-        todayMs: new Date(todayStr()).getTime()
+        todayMs: new Date(todayStr()).getTime(),
+        dormantMonths: dormMonths
       }).filter(r => r.dormant).length;
     } catch (_) {
       return 0;
     }
     // eslint-disable-next-line
-  }, [parentGroups, creditBalances, invoices, pmts, lessonTypeById]);
+  }, [parentGroups, creditBalances, invoices, pmts, lessonTypeById, dormMonths]);
 
   // All accounts across every branch (NOT branch-filtered) — for the Sales module's
   // "invoice to" account picker. Just name/email/phone per guardian account.
@@ -18737,10 +18748,45 @@ function BranchFilterPills({
 // difference -- and then the list underneath, so the number can be acted
 // on in the same visit rather than written down and lost.
 //
-// DORMANT_DAYS is 50 on Anthony's instruction: "anything above 50 would be
-// considered closing to 2 months". A family who paid 35 days ago is mid
-// term. One who paid 55 days ago and has nothing left has stopped.
-const DORMANT_DAYS = 50;
+// THE RULE IS NOW A SETTING, because the right window is a judgement the
+// office makes against the term it is in, not a constant in a file.
+//
+// Two halves, and only one of them moves:
+//
+//   CREDITS = 0 is fixed and not offered as a choice. A family with
+//   classes left has not finished, whatever the calendar says, and a
+//   threshold above zero would flag people mid-term.
+//
+//   THE WINDOW is measured on the LAST INVOICE and is chosen from one,
+//   two, three or four months. It was 50 days against the last PAYMENT
+//   -- Anthony's "anything above 50 would be considered closing to 2
+//   months" -- and the basis moved with the selector: an invoice is
+//   when we last asked them to carry on, which is the better mark of
+//   somebody drifting away than when they last happened to pay.
+//
+// Two months is the default because it is where 50 days was pointing.
+// The choice is kept on the machine it was made on: it is how one
+// person wants to read the list, not a decision about the data.
+const DORMANT_MONTHS = [1, 2, 3, 4];
+const DORMANT_MONTHS_DEFAULT = 2;
+const DORMANT_MONTHS_KEY = 'ssb.dormantMonths.v1';
+const DORMANT_MONTHS_EVENT = 'ssb:dormant-months';
+function dormantMonthsSaved() {
+  try {
+    const n = Number(localStorage.getItem(DORMANT_MONTHS_KEY));
+    return DORMANT_MONTHS.includes(n) ? n : DORMANT_MONTHS_DEFAULT;
+  } catch (_) {
+    return DORMANT_MONTHS_DEFAULT;
+  }
+}
+
+// Calendar months, not 30-day blocks. "Three months" to the office means
+// the same date three months back, and 90 days is not that in February.
+function monthsBack(months, todayMs) {
+  const d = new Date(todayMs);
+  d.setMonth(d.getMonth() - months);
+  return d.getTime();
+}
 function daysSince(dateStr, todayMs) {
   if (!dateStr) return null;
   const t = new Date(dateStr).getTime();
@@ -18757,8 +18803,11 @@ function accountActivityRows({
   invoices,
   pmts,
   lessonTypeById,
-  todayMs
+  todayMs,
+  dormantMonths
 }) {
+  const months = DORMANT_MONTHS.includes(Number(dormantMonths)) ? Number(dormantMonths) : DORMANT_MONTHS_DEFAULT;
+  const cutoffMs = monthsBack(months, todayMs);
   // Payment date by account. A payment points at an invoice and the
   // invoice carries the account, so the join is through invoices --
   // there is no account on a payment row.
@@ -18794,6 +18843,8 @@ function accountActivityRows({
     const isTraining = live.some(s => (s.lessonTypeIds || []).some(id => ((lessonTypeById || {})[id] || {}).programme_type === 'training'));
     const lastPaid = pg.accountId ? lastPaidByAcct[pg.accountId] || null : null;
     const days = daysSince(lastPaid, todayMs);
+    const lastInv = pg.accountId ? lastInvByAcct[pg.accountId] || null : null;
+    const invDays = daysSince(lastInv, todayMs);
     // Never paid at all is not "0 days ago". It sorts as the longest
     // gap there is, because it is.
     const sortDays = days == null ? Infinity : days;
@@ -18807,11 +18858,21 @@ function accountActivityRows({
       credits,
       isTraining,
       lastPaid,
-      lastInvoice: pg.accountId ? lastInvByAcct[pg.accountId] || null : null,
+      lastInvoice: lastInv,
+      invDays,
+      // STILL REPORTED, and not because the flag uses them. The table
+      // has a "Days since payment" column that sorts, and dropping
+      // these when the flag moved to invoices emptied it silently --
+      // the column still drew, with nothing in it.
       days,
       sortDays,
-      // THE FLAG. Both conditions, and never a training family.
-      dormant: pg.isActive && !isTraining && credits === 0 && sortDays > DORMANT_DAYS
+      // THE FLAG. Both halves, and never a training family.
+      //
+      // NEVER INVOICED AT ALL IS NOT "NOT YET DUE". An account that has
+      // been switched on for a year with no invoice against it is the
+      // clearest case on the whole list, so a null invoice counts as
+      // older than any window rather than falling through as unknown.
+      dormant: pg.isActive && !isTraining && credits === 0 && (!lastInv || new Date(lastInv).getTime() < cutoffMs)
     };
   });
 }
@@ -18829,6 +18890,9 @@ function AccountActivityView({
     dir: 'desc'
   });
   const [onlyDormant, setOnlyDormant] = useState(false);
+  // Kept on this machine: it is how one person wants to read the list,
+  // not a decision about the data.
+  const [dormantMonths, setDormantMonths] = useState(dormantMonthsSaved);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState('');
   const todayMs = useMemo(() => new Date(todayStr()).getTime(), []);
@@ -18838,8 +18902,20 @@ function AccountActivityView({
     invoices,
     pmts,
     lessonTypeById,
-    todayMs
-  }), [parentGroups, creditBalances, invoices, pmts, lessonTypeById, todayMs]);
+    todayMs,
+    dormantMonths
+  }), [parentGroups, creditBalances, invoices, pmts, lessonTypeById, todayMs, dormantMonths]);
+  const pickMonths = n => {
+    setDormantMonths(n);
+    try {
+      localStorage.setItem(DORMANT_MONTHS_KEY, String(n));
+    } catch (_) {}
+    // The nav badge is drawn by a different component from the same
+    // function. Telling it is what stops the two disagreeing.
+    try {
+      window.dispatchEvent(new CustomEvent(DORMANT_MONTHS_EVENT));
+    } catch (_) {}
+  };
   const live = rows.filter(r => r.isActive);
   const noCredits = live.filter(r => !r.isTraining && r.credits === 0);
   const dormant = rows.filter(r => r.dormant);
@@ -18926,7 +19002,7 @@ function AccountActivityView({
     }
   }, "An account is active while any of its swimmers is switched on — and nothing switches one off on its own. These three numbers are how far apart \"active\" and \"still swimming\" have drifted."), /*#__PURE__*/React.createElement("div", {
     className: "act-figs"
-  }, fig(live.length, 'Accounts marked active', 'at least one swimmer switched on'), fig(noCredits.length, 'of those, nothing left to swim', '0 credits — training families excluded, they never hold any'), fig(live.length - noCredits.length, 'still holding credits', 'the number to trust'), fig(dormant.length, 'Likely finished with us', `0 credits and no payment for over ${DORMANT_DAYS} days`, dormant.length ? {
+  }, fig(live.length, 'Accounts marked active', 'at least one swimmer switched on'), fig(noCredits.length, 'of those, nothing left to swim', '0 credits — training families excluded, they never hold any'), fig(live.length - noCredits.length, 'still holding credits', 'the number to trust'), fig(dormant.length, 'Likely finished with us', `0 credits and no invoice for ${dormantMonths} month${dormantMonths === 1 ? '' : 's'}`, dormant.length ? {
     bg: '#FFFBEB',
     bd: '#FDE68A',
     tx: '#B45309'
@@ -18970,6 +19046,41 @@ function AccountActivityView({
       marginLeft: 'auto'
     }
   }, shown.length, " shown")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 8,
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      padding: '0 12px 10px',
+      fontSize: 13
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, "Likely finished\xA0=\xA0"), /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontWeight: 700
+    }
+  }, "0 credits left"), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, "and no invoice for"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      gap: 4
+    }
+  }, DORMANT_MONTHS.map(n => /*#__PURE__*/React.createElement("button", {
+    key: n,
+    type: "button",
+    className: "btn sm",
+    onClick: () => pickMonths(n),
+    "aria-pressed": dormantMonths === n,
+    style: dormantMonths === n ? {
+      background: '#0C4A6E',
+      borderColor: '#0C4A6E',
+      color: '#fff'
+    } : undefined
+  }, n, " month", n === 1 ? '' : 's'))), /*#__PURE__*/React.createElement("span", {
+    className: "small subtle"
+  }, "Never invoiced counts as the longest gap there is.")), /*#__PURE__*/React.createElement("div", {
     className: "table-wrap",
     style: {
       border: 'none',
