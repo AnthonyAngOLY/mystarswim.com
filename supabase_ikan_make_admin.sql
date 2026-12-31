@@ -3,9 +3,20 @@
 -- ════════════════════════════════════════════════════════════════════════
 --  ⚠ THE **IKAN** PROJECT'S SQL EDITOR, not the academy one.
 --
---  EDIT ONE LINE — the phone number on the `who` line below — then run
---  the whole file. Safe to re-run, and safe to run for somebody who is
---  already an admin.
+--  RUN THE WHOLE FILE, EXACTLY AS IT IS. Do not edit it, and do not run
+--  part of it: Copy raw file, paste the lot, press Run. Safe to re-run,
+--  and safe on somebody who is already an admin.
+--
+--  THE NUMBERS ARE ALREADY IN IT, on the `who` line below. If the person
+--  you want is not on that list, ask for a new copy of this file rather
+--  than editing this one.
+--
+--  WHY NOT JUST EDIT THE LINE
+--  Because it is one line inside a `do $$ ... $$` block, and a block is
+--  not a list of statements you can take one of. Pasted on its own it is
+--  not SQL at all, and Postgres answers `syntax error at or near "who"`,
+--  which reads like the file being broken. That has happened, and it
+--  cost two rounds on one promotion.
 --
 --  WHY THIS IS A FILE AND NOT FOUR CLICKS
 --  The dashboard shows app_metadata on a user's Raw JSON tab and will
@@ -34,39 +45,53 @@
 
 do $$
 declare
-  -- ── THE ONE LINE TO EDIT ──────────────────────────────────────────
+  -- ── WHO IS AN OFFICE ACCOUNT ──────────────────────────────────────
   --  E.164, the way the auth table stores it: digits only, no +, no
   --  spaces. 012 524 3477 is 60125243477.
-  who    text := '60125243477';
+  --
+  --  Every number here is promoted. A number already an admin is left
+  --  alone rather than written to again.
+  who    text[] := array[
+           '60125243477',   -- Anthony
+           '60123052040'    -- co-organiser
+         ];
   -- ──────────────────────────────────────────────────────────────────
+  num    text;
   uid    uuid;
   before jsonb;
+  done   int := 0;
+  same   int := 0;
 begin
-  select id, coalesce(raw_app_meta_data, '{}'::jsonb)
-    into uid, before
-    from auth.users
-   where phone = who;
+  foreach num in array who loop
+    select id, coalesce(raw_app_meta_data, '{}'::jsonb)
+      into uid, before
+      from auth.users
+     where phone = num;
 
-  if uid is null then
-    raise exception
-      'No auth user has the phone %. Sign in on the portal once first — '
-      'that is what creates the user — then run this again. Digits only, no +.',
-      who;
-  end if;
+    if uid is null then
+      raise exception
+        'No auth user has the phone %. Sign in on the portal once first — '
+        'that is what creates the user — then run this again. Digits only, no +.',
+        num;
+    end if;
 
-  if before ? 'ikan_role' and before->>'ikan_role' = 'admin' then
-    raise notice '% is already an office account. Nothing to change.', who;
-    return;
-  end if;
+    if before ? 'ikan_role' and before->>'ikan_role' = 'admin' then
+      raise notice '% is already an office account. Left alone.', num;
+      same := same + 1;
+    else
+      -- MERGE, never replace. `||` keeps provider and providers, which
+      -- are what the account signs in with.
+      update auth.users
+         set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
+                                 || '{"ikan_role":"admin"}'::jsonb
+       where id = uid;
+      raise notice 'Done. % is an office account.', num;
+      done := done + 1;
+    end if;
+  end loop;
 
-  -- MERGE, never replace. `||` keeps provider and providers, which are
-  -- what the account signs in with.
-  update auth.users
-     set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
-                             || '{"ikan_role":"admin"}'::jsonb
-   where id = uid;
-
-  raise notice 'Done. % is an office account. Sign out and in again.', who;
+  raise notice '% promoted, % already were. Everybody promoted must sign '
+               'out and in again before it counts.', done, same;
 end $$;
 
 

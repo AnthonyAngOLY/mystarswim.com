@@ -10,6 +10,22 @@ it", no "paste this block after that one". Select all, paste, deploy.
 Partial edits in a web editor are how a function ends up half-deployed
 with nobody sure which half.
 
+**Never "edit this line before you run it".** A file handed over is a
+file that runs exactly as it stands. Anthony said so on 31 December,
+after `supabase_ikan_make_admin.sql` asked him to change one `who` line
+inside a `do $$ ... $$` block: he pasted that line on its own, and
+Postgres answered `syntax error at or near "who"` — which reads like the
+file being broken and is not. It cost two rounds on one promotion, and
+the round before that had quietly promoted nobody, because the unedited
+file found its own number already an admin and reported success.
+
+So the values go **in** the file before it is handed over. Where a file
+needs a number, a name or a date, Claude puts it there and links the
+result. Where it needs several, it takes a list. The file's own header
+says *run it exactly as it is* and *ask for a new copy rather than
+editing this one*. `tests/sql.test.js` fails on a placeholder left in
+one.
+
 **Always a GitHub URL. Never an attached file.** Link the file on `main`
 and let him use GitHub's "Copy raw file" button. The file cards truncate
 — a 310-line Edge Function came back as 150 lines and Deno rejected it
@@ -768,6 +784,40 @@ is about who you are, so the sentence goes back to the login page where
 something can be done about it. A failed read is about the connection,
 and bouncing for that would tell an admin they are not an admin — a lie
 they would act on by going to find Anthony about their account.
+
+**The Ikan database IS reachable from a session, and I had this wrong.**
+For several rounds I told Anthony the meet's project was out of reach
+and that only he could inspect it. That was true of one route and not of
+the others, and it turned an answerable question — *is the claim
+actually set?* — into a guessing game played through screenshots.
+
+What is true, host by host:
+
+| Route | Works? |
+|---|---|
+| `api.supabase.com` Management API (the PAT) | **No.** `GET /v1/projects` returns the academy only, whatever the credential is labelled. So no SQL editor, no `/database/query`, no auth config. |
+| `jwrrvbtlsudbyjeorygp.supabase.co` REST + Auth admin, with the stored Ikan **secret key** | **Yes.** |
+
+The second one answers almost everything worth asking:
+
+```
+GET  /auth/v1/admin/users?per_page=50     every account, with app_metadata
+PUT  /auth/v1/admin/users/<uuid>          set a claim, as the merge below
+GET  /rest/v1/<table>?select=*            any ikan_ table, past RLS
+```
+
+Promoting somebody this way is one call, and it takes the same care the
+SQL file does — send `provider` and `providers` back alongside the new
+claim, because an admin update that drops them leaves an account that
+cannot sign in at all:
+
+```
+{"app_metadata":{"provider":"phone","providers":["phone"],"ikan_role":"admin"}}
+```
+
+**Check before reporting that something cannot be reached.** The label
+on a credential is not a test. `get_environment` lists what is saved;
+one `curl` says which of them actually answers.
 
 **There is no Edge Function and no single sign-on with the academy.** It
 was offered and it was the wrong idea: the meet now has its own proper

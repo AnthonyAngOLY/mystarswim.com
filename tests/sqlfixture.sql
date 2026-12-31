@@ -487,6 +487,16 @@ select '77777777-7777-7777-7777-777777777777', '60125243477',
        '{"provider":"phone","providers":["phone"]}'::jsonb
  where not exists (select 1 from auth.users where phone = '60125243477');
 
+-- The second office account. supabase_ikan_make_admin.sql now carries a
+-- LIST rather than one number, and it raises if any number on that list
+-- has no auth user -- so every number in the file needs one here, or the
+-- file refuses to install and the suite reads it as the file being
+-- broken rather than the fixture being short.
+insert into auth.users (id, phone, raw_app_meta_data)
+select '77777777-7777-7777-7777-777777777778', '60123052040',
+       '{"provider":"phone","providers":["phone"]}'::jsonb
+ where not exists (select 1 from auth.users where phone = '60123052040');
+
 -- ── invoice_lines, as the app actually writes it ───────────────────────
 -- This table had `qty` and `unit_price`, and the live one has neither.
 -- It was missing a dozen columns the app does write, including

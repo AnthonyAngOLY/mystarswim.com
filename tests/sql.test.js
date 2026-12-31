@@ -6261,6 +6261,15 @@ const FILES = [
               where id = '${uid}'`) !== 'admin')
         throw new Error('running it again changed what it had already set: ' + meta());
 
+      // EVERY NUMBER ON THE LIST IS PROMOTED, not just the first. The
+      // file carries a list now, because asking Anthony to edit one line
+      // inside a `do $$` block is what produced
+      // `syntax error at or near "who"` on a real promotion.
+      if (q(`select raw_app_meta_data->>'ikan_role' from auth.users
+              where phone = '60123052040'`) !== 'admin')
+        throw new Error('the second number on the list was not promoted, so a file '
+          + 'that looks like it did its job promoted one of two people');
+
       // A number nobody has signed in with must stop, loudly, rather than
       // quietly promoting nobody and reporting success.
       const edited = fs.readFileSync(path.join(WORK, 'supabase_ikan_make_admin.sql'), 'utf8')
@@ -6270,6 +6279,15 @@ const FILES = [
       if (!refused)
         throw new Error('a phone number with no auth user behind it was accepted, so '
           + 'a typo reads as success and nobody can get in');
+
+      // AND THE FILE MUST BE RUNNABLE AS IT STANDS. The whole point of
+      // the rewrite is that nobody has to edit it before running it, so
+      // a placeholder left in it would be the bug coming straight back.
+      const text = fs.readFileSync(path.join(WORK, 'supabase_ikan_make_admin.sql'), 'utf8');
+      for (const ph of ['60123456789', 'XXXXXXXXXXX', 'your number', 'EDIT THIS'])
+        if (text.includes(ph))
+          throw new Error('the file still carries the placeholder ' + JSON.stringify(ph)
+            + ', so it cannot be run as it stands');
 
       // Left in place: the fixture put it there, and the migration check
       // two entries down installs this file again.
